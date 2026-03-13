@@ -346,3 +346,8 @@ class EmbodimentTag(Enum):
     """
     The Mecka robot with hands.
     """
+
+    REAL_TELEOP_G1 = "real_teleop_g1"
+    """
+    Our real teleop G1 robot.
+    """
