@@ -64,7 +64,7 @@ VALID_EMBODIMENT_TAGS = [
     "agibot", "lapa", "oxe_mutex", "oxe_roboset", "oxe_plex",
     "dream", "yam", "xdof",
     "gr1_unified_segmentation", "language_table_sim", "gr1_isaac",
-    "sim_behavior_r1_pro", "mecka_hands", "real_r1_pro_sharpa",
+    "sim_behavior_r1_pro", "mecka_hands", "real_r1_pro_sharpa", "real_teleop_g1",
 ]
 
 
@@ -136,6 +136,7 @@ def build_modality_json(
     state_mapping: dict[str, list[int]] | None,
     action_mapping: dict[str, list[int]] | None,
     task_key: str | None,
+    non_absolute_feature_keys: list[str] | None,
 ) -> dict:
     """Build the modality.json structure expected by GEAR/DreamZero."""
     features = detected["features"]
@@ -151,7 +152,7 @@ def build_modality_json(
                 "start": start,
                 "end": end,
                 "rotation_type": None,
-                "absolute": True,
+                "absolute": False if name in non_absolute_feature_keys else True,
                 "dtype": dtype,
                 "range": None,
             }
@@ -164,7 +165,7 @@ def build_modality_json(
             "start": 0,
             "end": dim,
             "rotation_type": None,
-            "absolute": True,
+            "absolute": False if state_col in non_absolute_feature_keys else True,
             "dtype": dtype,
             "range": None,
         }
@@ -179,7 +180,7 @@ def build_modality_json(
                 "start": start,
                 "end": end,
                 "rotation_type": None,
-                "absolute": True,
+                "absolute": False if name in non_absolute_feature_keys else True,
                 "dtype": dtype,
                 "range": None,
             }
@@ -192,7 +193,7 @@ def build_modality_json(
             "start": 0,
             "end": dim,
             "rotation_type": None,
-            "absolute": True,
+            "absolute": False if action_col in non_absolute_feature_keys else True,
             "dtype": dtype,
             "range": None,
         }
@@ -260,6 +261,7 @@ def compute_relative_stats(
     """
     stats: dict = {}
     for rel_key in relative_action_keys:
+        # make sure the rel_key is in both of the action and state modality
         if rel_key not in modality["action"]:
             log.warning("Relative action key '%s' not found in action modality, skipping", rel_key)
             continue
@@ -440,7 +442,8 @@ def main():
     parser.add_argument("--task-key", type=str, default=None, help="Column name for language annotations (auto-detected if not set)")
     parser.add_argument("--fps", type=float, default=None, help="Override FPS (default: use dataset FPS from info.json)")
     parser.add_argument("--action-horizon", type=int, default=24, help="Action horizon for relative stats (default: 24)")
-    parser.add_argument("--force", action="store_true", help="Overwrite existing GEAR metadata files")
+    parser.add_argument("--force", default=True, help="Overwrite existing GEAR metadata files")
+    parser.add_argument("--non-absolute-feature-keys", type=str, nargs="*", default=[], help="Feature keys to be treated as non-absolute")
 
     args = parser.parse_args()
 
@@ -510,7 +513,7 @@ def main():
         log.info("  Auto-detected task key: %s", task_key)
 
     # 2. Build modality.json
-    modality = build_modality_json(info, detected, state_mapping, action_mapping, task_key)
+    modality = build_modality_json(info, detected, state_mapping, action_mapping, task_key, args.non_absolute_feature_keys)
 
     modality_path = meta_dir / "modality.json"
     if modality_path.exists() and not args.force:
