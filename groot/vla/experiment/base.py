@@ -690,7 +690,7 @@ class BaseExperiment(ABC):
         self.trainer = trainer
 
     def create_model(self, cfg, training_args):
-        model = instantiate(cfg.model)
+        model = instantiate(cfg.model) # groot.vla.model.dreamzero.base_vla.VLA
 
         if cfg.pretrained_model_path is not None:
             mprint(f"Loading pretrained weights from: {cfg.pretrained_model_path}")
@@ -733,14 +733,14 @@ class BaseExperiment(ABC):
 
     def create_train_dataset(self, cfg, model):
         assert torch.distributed.is_initialized()
-        train_dataset = instantiate(cfg.train_dataset)
+        train_dataset = instantiate(cfg.train_dataset) # groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
         return train_dataset
 
     def create_val_dataset(self, cfg, model):
         return None
 
     def create_data_collator(self, cfg, model):
-        return instantiate(cfg.data_collator)
+        return instantiate(cfg.data_collator) # groot.vla.model.dreamzero.transform.dreamzero_cotrain.DefaultDataCollator
 
     def create_trainer(
         self,
@@ -772,7 +772,7 @@ class BaseExperiment(ABC):
             )
 
         # Instantiate the partial trainer.
-        trainer_partial = instantiate(
+        trainer_partial = instantiate( # groot.vla.experiment.VLATrainer
             cfg.trainer,
             model=model,
             output_dir=training_args.output_dir,

@@ -166,9 +166,9 @@ class WANPolicyHead(ActionHead):
         self.num_frame_per_block = config.num_frame_per_block
         self.hidden_size = config.hidden_size
         self.num_frames = config.num_frames
-        self.text_encoder = instantiate(config.text_encoder_cfg)
-        self.image_encoder = instantiate(config.image_encoder_cfg)
-        self.vae = instantiate(config.vae_cfg)
+        self.text_encoder = instantiate(config.text_encoder_cfg) # groot.vla.model.dreamzero.modules.wan_video_text_encoder.WanTextEncoder
+        self.image_encoder = instantiate(config.image_encoder_cfg) # groot.vla.model.dreamzero.modules.wan_video_image_encoder.WanImageEncoder
+        self.vae = instantiate(config.vae_cfg) # groot.vla.model.dreamzero.modules.wan_video_vae.WanVideoVAE
         self.scheduler = FlowMatchScheduler(shift=5, sigma_min=0.0, extra_one_step=True)
         self.model_names = ['text_encoder']
 
@@ -229,7 +229,7 @@ class WANPolicyHead(ActionHead):
 
         self.cpu_offload = False
 
-        self.model = instantiate(config.diffusion_model_cfg)
+        self.model = instantiate(config.diffusion_model_cfg) # groot.vla.model.dreamzero.modules.wan_video_dit_action_casual_chunk.CausalWanModel
         self.action_dim = config.action_dim
         self.action_horizon = config.action_horizon
         self.num_inference_timesteps = config.num_inference_timesteps
@@ -748,7 +748,10 @@ class WANPolicyHead(ActionHead):
                 action_loss_per_sample = torch.nn.functional.mse_loss(
                     action_noise_pred.float(), training_target_action.float(), reduction='none'
                 ) * action_mask  # shape: [B, ...]
-                action_loss_per_sample = has_real_action[:, None].float() * action_loss_per_sample  # apply has_real_action
+                print("has_real_action.shape", has_real_action.shape)
+                print("action_loss_per_sample.shape", action_loss_per_sample.shape)
+                print("training_target_action.shape", training_target_action.shape)
+                action_loss_per_sample = has_real_action[:, None, None].float() * action_loss_per_sample  # apply has_real_action
                 weight_action = action_loss_per_sample.mean(dim=2) * self.scheduler.training_weight(
                     timestep_action.flatten(0, 1),
                 ).unflatten(0, (noise_action.shape[0], noise_action.shape[1])).to(self._device)
