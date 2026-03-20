@@ -119,6 +119,7 @@ def run_inference(model: LAM, video: torch.Tensor, device: torch.device, batch_s
 
         outputs = model.lam({"videos": clips})
         recon = outputs["recon"]  # (B, 1, H, W, C)
+        z_rep = outputs["z_rep"]  # (B, 1, 1, 32)
 
         for b in range(B):
             _, j = batch_pairs[b]
@@ -149,6 +150,7 @@ def save_comparison_video(
     writer = cv.VideoWriter(output_path, fourcc, fps, (out_w, H))
 
     for gt, pred in zip(gt_frames, pred_frames):
+        assert gt.shape == pred.shape
         side_by_side = np.concatenate([gt, pred], axis=1)  # (H, 2W, C)
         frame_bgr = cv.cvtColor(side_by_side, cv.COLOR_RGB2BGR)
         writer.write(frame_bgr)
