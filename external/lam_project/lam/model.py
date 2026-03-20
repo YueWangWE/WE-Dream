@@ -1,12 +1,11 @@
 from os import makedirs, path
-from typing import Callable, Dict, Iterable, Tuple
+from typing import Callable, Dict, Iterable, Tuple, Union
 
 import numpy as np
 import piq
 import torch
 from PIL import Image
 from einops import rearrange
-# from kmeans_pytorch import kmeans
 from lightning import LightningModule
 from torch import Tensor
 from torch.optim import AdamW, Optimizer
@@ -31,7 +30,8 @@ class LAM(LightningModule):
         beta: float = 0.01,
         log_interval: int = 1000,
         log_path: str = "log_imgs",
-        optimizer: OptimizerCallable = AdamW
+        optimizer: OptimizerCallable = AdamW,
+        ckpt_path: Union[None, str] = None,
     ) -> None:
         super(LAM, self).__init__()
         self.lam = LatentActionModel(
@@ -49,7 +49,22 @@ class LAM(LightningModule):
         self.log_path = log_path
         self.optimizer = optimizer
 
-        self.save_hyperparameters()
+        self.save_hyperparameters(ignore=["ckpt_path"])
+
+        if ckpt_path is not None:
+            self.reload_ckpt(ckpt_path)
+
+    def reload_ckpt(self, ckpt_path: str) -> None:
+        if path.exists(ckpt_path):
+            state_dict = torch.load(ckpt_path, map_location="cpu")["state_dict"]
+            missing, unexpected = self.load_state_dict(state_dict, assign=True)
+            print(f"Restored LAM from {ckpt_path} with {len(missing)} missing and {len(unexpected)} unexpected keys")
+            if len(missing) > 0:
+                print(f"Missing LAM keys: {missing}")
+            if len(unexpected) > 0:
+                print(f"Unexpected LAM keys: {unexpected}")
+        else:
+            print(f"LAM checkpoint {ckpt_path} does not exist")
 
     def shared_step(self, batch: Dict) -> Tuple:
         outputs = self.lam(batch)
