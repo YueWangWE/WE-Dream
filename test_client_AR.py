@@ -39,13 +39,13 @@ import numpy as np
 import eval_utils.policy_server as policy_server
 from eval_utils.policy_client import WebsocketClientPolicy
 
-VIDEO_DIR = os.path.join(os.path.dirname(__file__), "debug_image")
+# VIDEO_DIR = os.path.join(os.path.dirname(__file__), "debug_image")
+VIDEO_DIR = "/hfm/boqian/liboqian_data/data/real_data/gear/g1/Pick_bottle_and_turn_and_pour_into_cup/videos/chunk-000/egocentric"
+
 
 # roboarena key -> video filename
 CAMERA_FILES = {
-    "observation/exterior_image_0_left": "exterior_image_1_left.mp4",
-    "observation/exterior_image_1_left": "exterior_image_2_left.mp4",
-    "observation/wrist_image_left": "wrist_image_left.mp4",
+    "observation/egocentric": "episode_000001.mp4",
 }
 
 # Frame schedule constants (matching debug_inference.py)
@@ -119,9 +119,12 @@ def _make_obs_from_video(
             selected = selected[0]  # (H, W, 3)
         obs[cam_key] = selected
 
-    obs["observation/joint_position"] = np.zeros(7, dtype=np.float32)
-    obs["observation/cartesian_position"] = np.zeros(6, dtype=np.float32)
-    obs["observation/gripper_position"] = np.zeros(1, dtype=np.float32)
+    obs["observation/left_hand"] = np.zeros(7, dtype=np.float32)
+    obs["observation/right_hand"] = np.zeros(7, dtype=np.float32)
+    obs["observation/left_arm"] = np.zeros(7, dtype=np.float32)
+    obs["observation/right_arm"] = np.zeros(7, dtype=np.float32)
+    obs["observation/rpy"] = np.zeros(3, dtype=np.float32)
+    obs["observation/height"] = np.zeros(1, dtype=np.float32)
     obs["prompt"] = prompt
     obs["session_id"] = session_id
     return obs
@@ -208,8 +211,8 @@ def test_ar_droid_policy_server(
     
     # Validate expected AR_droid configuration
     logging.info(f"Server config: {server_config}")
-    assert server_config.n_external_cameras == 2, f"Expected 2 external cameras, got {server_config.n_external_cameras}"
-    assert server_config.needs_wrist_camera, "Expected wrist camera to be enabled"
+    assert server_config.n_external_cameras == 0, f"Expected 0 external cameras, got {server_config.n_external_cameras}"
+    assert server_config.needs_wrist_camera == False, "Expected wrist camera to be disabled"
     assert server_config.action_space == "joint_position", f"Expected joint_position action space, got {server_config.action_space}"
     
     logging.info("Server configuration validated for AR_droid")
@@ -278,7 +281,7 @@ def _log_action(actions: np.ndarray, dt: float) -> None:
     """Pretty-print action shape, range, and timing."""
     assert isinstance(actions, np.ndarray), f"Expected numpy array, got {type(actions)}"
     assert actions.ndim == 2, f"Expected 2D array, got shape {actions.shape}"
-    assert actions.shape[-1] == 8, (
+    assert actions.shape[-1] == 32, (
         f"Expected 8 action dims (7 joints + 1 gripper), got {actions.shape[-1]}"
     )
     logging.info(
@@ -302,7 +305,7 @@ def main():
     )
     parser.add_argument(
         "--prompt",
-        default="Move the pan forward and use the brush in the middle of the plates to brush the inside of the pan",
+        default="Pick the bottle and turn right and pour into cup.",
         help="Language prompt for the policy",
     )
     parser.add_argument(
