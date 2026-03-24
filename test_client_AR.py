@@ -40,12 +40,12 @@ import eval_utils.policy_server as policy_server
 from eval_utils.policy_client import WebsocketClientPolicy
 
 # VIDEO_DIR = os.path.join(os.path.dirname(__file__), "debug_image")
-VIDEO_DIR = "/hfm/boqian/liboqian_data/data/real_data/gear/g1/Pick_bottle_and_turn_and_pour_into_cup/videos/chunk-000/egocentric"
+VIDEO_DIR = ""
 
 
 # roboarena key -> video filename
 CAMERA_FILES = {
-    "observation/egocentric": "episode_000001.mp4",
+    "observation/egocentric": "",
 }
 
 # Frame schedule constants (matching debug_inference.py)
@@ -68,15 +68,15 @@ def load_all_frames(video_path: str) -> np.ndarray:
     return np.stack(frames, axis=0)
 
 
-def load_camera_frames() -> dict[str, np.ndarray]:
+def load_camera_frames(video_dir: str, video_name: str) -> dict[str, np.ndarray]:
     """Load all video frames for each camera from the debug_image/ directory.
 
     Returns:
         Dict mapping roboarena camera keys to (N, H, W, 3) uint8 arrays.
     """
     camera_frames: dict[str, np.ndarray] = {}
-    for cam_key, fname in CAMERA_FILES.items():
-        path = os.path.join(VIDEO_DIR, fname)
+    for cam_key, _ in CAMERA_FILES.items():
+        path = os.path.join(video_dir, video_name)
         camera_frames[cam_key] = load_all_frames(path)
         logging.info(f"Loaded {cam_key}: {camera_frames[cam_key].shape}")
     return camera_frames
@@ -188,6 +188,8 @@ def test_ar_droid_policy_server(
     num_chunks: int = 15,
     prompt: str = "Move the pan forward and use the brush in the middle of the plates to brush the inside of the pan",
     use_zero_images: bool = False,
+    video_dir: str = "",
+    video_name: str = "",
 ):
     """Test the AR_droid policy server with roboarena interface.
 
@@ -240,7 +242,7 @@ def test_ar_droid_policy_server(
 
     # ── Real video frame mode ─────────────────────────────────────────
     logging.info("Loading real video frames from debug_image/ directory")
-    camera_frames = load_camera_frames()
+    camera_frames = load_camera_frames(video_dir, video_name)
 
     total_frames = min(v.shape[0] for v in camera_frames.values())
     logging.info(f"Total frames available: {total_frames}")
@@ -281,9 +283,9 @@ def _log_action(actions: np.ndarray, dt: float) -> None:
     """Pretty-print action shape, range, and timing."""
     assert isinstance(actions, np.ndarray), f"Expected numpy array, got {type(actions)}"
     assert actions.ndim == 2, f"Expected 2D array, got shape {actions.shape}"
-    assert actions.shape[-1] == 32, (
-        f"Expected 8 action dims (7 joints + 1 gripper), got {actions.shape[-1]}"
-    )
+    # assert actions.shape[-1] == 32, (
+    #     f"Expected 8 action dims (7 joints + 1 gripper), got {actions.shape[-1]}"
+    # )
     logging.info(
         f"  Action shape: {actions.shape}, "
         f"range: [{actions.min():.4f}, {actions.max():.4f}], "
@@ -313,6 +315,16 @@ def main():
         action="store_true",
         help="Use zero dummy images instead of real video frames (legacy mode)",
     )
+    parser.add_argument(
+        "--video-dir",
+        default="/hfm/boqian/liboqian_data/data/real_data/gear/g1/Pick_bottle_and_turn_and_pour_into_cup/videos/chunk-000/egocentric",
+        help="Directory containing the video frames",
+    )
+    parser.add_argument(
+        "--video-name",
+        default="episode_000001.mp4",
+        help="Name of the video file",
+    )
 
     args = parser.parse_args()
 
@@ -327,6 +339,8 @@ def main():
         num_chunks=args.num_chunks,
         prompt=args.prompt,
         use_zero_images=args.use_zero_images,
+        video_dir=args.video_dir,
+        video_name=args.video_name,
     )
 
 

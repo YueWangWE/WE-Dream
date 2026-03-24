@@ -1,2 +1,12 @@
-export CUDA_VISIBLE_DEVICES=4
-python test_client_AR.py --port 5000
+#!/bin/bash
+
+HOST="localhost"
+PORT=8014
+TASK="Pick the bottle and turn right and pour into cup."
+
+cd "$(dirname "$0")/.."
+
+python deploy/client_AR.py \
+    --host "$HOST"
+    --port "$PORT" \
+    --task "$TASK"

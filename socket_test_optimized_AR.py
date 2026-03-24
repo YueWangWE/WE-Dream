@@ -150,6 +150,8 @@ class ARDroidRoboarenaPolicy:
             # Reshape to (1, 7) if needed
             if left_hand_pos.ndim == 1:
                 left_hand_pos = left_hand_pos.reshape(1, -1)
+            else:
+                assert left_hand_pos.ndim == 2, f"left_hand_pos has shape {left_hand_pos.shape}, expected 2D (1, 7)"
             converted["state.left_hand"] = left_hand_pos.astype(np.float64)
         else:
             assert False, "server receive None left_hand"
@@ -160,8 +162,11 @@ class ARDroidRoboarenaPolicy:
             # Reshape to (1, 7) if needed
             if right_hand_pos.ndim == 1:
                 right_hand_pos = right_hand_pos.reshape(1, -1)
+            else:
+                assert right_hand_pos.ndim == 2, f"right_hand_pos has shape {right_hand_pos.shape}, expected 2D (1, 7)"
             converted["state.right_hand"] = right_hand_pos.astype(np.float64)
         else:
+            assert False, "server receive None right_hand"
             converted["state.right_hand"] = np.zeros((1, 7), dtype=np.float64)
         
         if "observation/left_arm" in obs:
@@ -169,8 +174,11 @@ class ARDroidRoboarenaPolicy:
             # Reshape to (1, 7) if needed
             if left_arm_pos.ndim == 1:
                 left_arm_pos = left_arm_pos.reshape(1, -1)
+            else:
+                assert left_arm_pos.ndim == 2, f"left_arm_pos has shape {left_arm_pos.shape}, expected 2D (1, 7)"
             converted["state.left_arm"] = left_arm_pos.astype(np.float64)
         else:
+            assert False, "server receive None left_arm"
             converted["state.left_arm"] = np.zeros((1, 7), dtype=np.float64)
         
         if "observation/right_arm" in obs:
@@ -178,8 +186,11 @@ class ARDroidRoboarenaPolicy:
             # Reshape to (1, 7) if needed
             if right_arm_pos.ndim == 1:
                 right_arm_pos = right_arm_pos.reshape(1, -1)
+            else:
+                assert right_arm_pos.ndim == 2, f"right_arm_pos has shape {right_arm_pos.shape}, expected 2D (1, 7)"
             converted["state.right_arm"] = right_arm_pos.astype(np.float64)
         else:
+            assert False, "server receive None right_arm"
             converted["state.right_arm"] = np.zeros((1, 7), dtype=np.float64)
 
         if "observation/rpy" in obs:
@@ -187,24 +198,33 @@ class ARDroidRoboarenaPolicy:
             # Reshape to (1, 3) if needed
             if rpy.ndim == 1:
                 rpy = rpy.reshape(1, -1)
+            else:
+                assert rpy.ndim == 2, f"rpy has shape {rpy.shape}, expected 2D (1, 3)"
             converted["state.rpy"] = rpy.astype(np.float64)
         else:
+            assert False, "server receive None rpy"
             converted["state.rpy"] = np.zeros((1, 3), dtype=np.float64)
 
         
         if "observation/height" in obs:
             height = obs["observation/height"]
             # Reshape to (1, 1) if needed
+            if height.ndim == 0:
+                height = height.reshape(1, 1)
             if height.ndim == 1:
                 height = height.reshape(1, -1)
+            else:
+                assert height.ndim == 2, f"height has shape {height.shape}, expected 2D (1, 1)"
             converted["state.height"] = height.astype(np.float64)
         else:
+            assert False, "server receive None height"
             converted["state.height"] = np.zeros((1, 1), dtype=np.float64)
         
         # Convert prompt
         if "prompt" in obs:
             converted["annotation.language.language_instruction"] = obs["prompt"]
         else:
+            assert False, "server receive None prompt"
             converted["annotation.language.language_instruction"] = ""
         
         return converted
