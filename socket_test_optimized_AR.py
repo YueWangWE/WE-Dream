@@ -241,9 +241,23 @@ class ARDroidRoboarenaPolicy:
         """
 
         action = []
+
+        ORDERED_KEYS = [
+            "action.left_hand", 
+            "action.right_hand", 
+            "action.left_arm", 
+            "action.right_arm", 
+            "action.rpy", 
+            "action.height",
+            "action.torso_vx",
+            "action.torso_vy",
+            "action.torso_vyaw",
+            "action.torso_dyaw"
+        ]
         
         # Extract actions from dict
-        for key, value in action_dict.items():
+        for key in ORDERED_KEYS:
+            value = action_dict.get(key, None)
             assert value is not None, "check here policy generate receive None action "
             if isinstance(value, torch.Tensor):
                 value = value.cpu().numpy()

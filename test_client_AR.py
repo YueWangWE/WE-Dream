@@ -35,6 +35,7 @@ import uuid
 
 import cv2
 import numpy as np
+import pyarrow.parquet as pq
 
 import eval_utils.policy_server as policy_server
 from eval_utils.policy_client import WebsocketClientPolicy
@@ -106,6 +107,7 @@ def _make_obs_from_video(
     frame_indices: list[int],
     prompt: str,
     session_id: str,
+    state: np.ndarray = None,
 ) -> dict:
     """Build an observation dict from real video frames.
 
@@ -119,12 +121,15 @@ def _make_obs_from_video(
             selected = selected[0]  # (H, W, 3)
         obs[cam_key] = selected
 
-    obs["observation/left_hand"] = np.zeros(7, dtype=np.float32)
-    obs["observation/right_hand"] = np.zeros(7, dtype=np.float32)
-    obs["observation/left_arm"] = np.zeros(7, dtype=np.float32)
-    obs["observation/right_arm"] = np.zeros(7, dtype=np.float32)
-    obs["observation/rpy"] = np.zeros(3, dtype=np.float32)
-    obs["observation/height"] = np.zeros(1, dtype=np.float32)
+    if state is None:
+        assert False, "state is None. Using zero states."
+
+    obs["observation/left_hand"] = state[0:7].astype(np.float32)
+    obs["observation/right_hand"] = state[7:14].astype(np.float32)
+    obs["observation/left_arm"] = state[14:21].astype(np.float32)
+    obs["observation/right_arm"] = state[21:28].astype(np.float32)
+    obs["observation/rpy"] = state[28:31].astype(np.float32)
+    obs["observation/height"] = state[31:32].astype(np.float32)
     obs["prompt"] = prompt
     obs["session_id"] = session_id
     return obs
@@ -244,6 +249,24 @@ def test_ar_droid_policy_server(
     logging.info("Loading real video frames from debug_image/ directory")
     camera_frames = load_camera_frames(video_dir, video_name)
 
+    # Load corresponding parquet file for state and action
+    # example video_dir: .../videos/chunk-000/egocentric
+    # expected parquet_dir: .../data/chunk-000
+    parquet_dir = video_dir.replace("videos", "data").replace("/egocentric", "")
+    parquet_name = video_name.replace(".mp4", ".parquet")
+    parquet_path = os.path.join(parquet_dir, parquet_name)
+    
+    all_states = None
+    all_actions = None
+    if os.path.exists(parquet_path):
+        logging.info(f"Loading parquet data from: {parquet_path}")
+        table = pq.read_table(parquet_path)
+        all_states = np.array(table.column("observation.state").to_pylist(), dtype=np.float32)
+        all_actions = np.array(table.column("action").to_pylist(), dtype=np.float32)
+        logging.info(f"Loaded all_states shape: {all_states.shape}, all_actions shape: {all_actions.shape}")
+    else:
+        assert False, f"Parquet file not found at {parquet_path}. Using zero states."
+
     total_frames = min(v.shape[0] for v in camera_frames.values())
     logging.info(f"Total frames available: {total_frames}")
 
@@ -257,20 +280,37 @@ def test_ar_droid_policy_server(
 
     # Step 0: initial single frame
     logging.info("=== Initial: frame [0] ===")
-    obs = _make_obs_from_video(camera_frames, [0], prompt, session_id)
+    state_0 = all_states[0] if all_states is not None else None
+    obs = _make_obs_from_video(camera_frames, [0], prompt, session_id, state=state_0)
     t0 = time.time()
     actions = client.infer(obs)
     dt = time.time() - t0
     _log_action(actions, dt)
 
+
+    # compute l1 loss between predicted and gt actions
+    gt_actions = all_actions[0:ACTION_HORIZON]
+    assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
+    l1_loss = float(np.mean(np.abs(actions - gt_actions)))
+    logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
+
     # Subsequent chunks: send 4 frames at a time
     for chunk_idx, frame_indices in enumerate(chunks):
         logging.info(f"=== Chunk {chunk_idx}: frames {frame_indices} ===")
-        obs = _make_obs_from_video(camera_frames, frame_indices, prompt, session_id)
+        current_frame = frame_indices[-1]
+        state_curr = all_states[current_frame] if all_states is not None else None
+        
+        obs = _make_obs_from_video(camera_frames, frame_indices, prompt, session_id, state=state_curr)
         t0 = time.time()
         actions = client.infer(obs)
         dt = time.time() - t0
         _log_action(actions, dt)
+        
+        # GT actions corresponding to the predicted action horizon
+        gt_actions = all_actions[current_frame:current_frame + ACTION_HORIZON]
+        assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
+        l1_loss = float(np.mean(np.abs(actions - gt_actions)))
+        logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
 
     # Reset triggers video save on the server
     logging.info("Sending reset to save video...")
@@ -290,6 +330,7 @@ def _log_action(actions: np.ndarray, dt: float) -> None:
         f"  Action shape: {actions.shape}, "
         f"range: [{actions.min():.4f}, {actions.max():.4f}], "
         f"time: {dt:.2f}s"
+        f"actions: {actions}"
     )
 
 
