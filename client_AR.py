@@ -112,8 +112,6 @@ def main():
 
     sequence_done_event = Event()
     sequence_done_event.set() 
-
-    start_recording_event = Event()
     
 
     def make_obs(
@@ -145,41 +143,11 @@ def main():
         obs["session_id"] = session_id
         return obs
 
-    def get_observation_thread():
-        '''
-        Get observation from camera and save to image_buffer
-
-        Every 1/VIDEO_FREQ seconds, save to image_buffer, to make sure the image buffer is consistent with the training data video frequency
-        '''
-        print("[Observation] Thread started.")
-        counter = 0
-        
-        while running.is_set() and not kill_event.is_set():
-            if not start_recording_event.is_set():
-                print(f"from last start to this pause, get_observation_thread has recorded {counter} frames")
-                counter = 0
-                start_recording_event.wait()
-                next_tick = time.perf_counter()
-
-            try:
-                frame = camera.get_frame()
-                if frame is not None:
-                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    with image_buffer_lock:
-                        image_buffer.append(frame)
-                counter += 1
-                next_tick += 1.0 / VIDEO_FREQ
-                sleep_time = next_tick - time.perf_counter()
-                
-                if sleep_time > 0:
-                    time.sleep(sleep_time)
-                else:
-                    print("[Warning]: miss next tick, reset it.")
-                    next_tick = time.perf_counter()
-                
-            except Exception as e:
-                print(f"[Observation] Error: {e}")
-                time.sleep(0.1)
+    def get_observation():
+        frame = camera.get_frame()
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        with image_buffer_lock:
+            image_buffer.append(frame)
 
 
     def action_request_thread():
@@ -213,12 +181,13 @@ def main():
 
         try:
             # wait for image buffer to be filled
-            start_recording_event.set()
-            while True:
-                with image_buffer_lock:
-                    len_image_buffer = len(image_buffer)
-                if len_image_buffer == 0:
-                    print("[VLA] Image buffer is empty, waiting for image to be saved...")
+            while True:              
+                with state_lock:
+                    motor = shared_robot_state["motor"]
+                    hand = shared_robot_state["hand"]
+
+                if motor is None or hand is None:
+                    print("[VLA] robot state is empty, waiting for robot state to be updated...")
                     time.sleep(1)
                 else:
                     break
@@ -228,20 +197,14 @@ def main():
                     break
 
                 sequence_done_event.wait()
-                start_recording_event.clear()
 
                 try:
                     with state_lock:
-                        motor = shared_robot_state["motor"].copy() if shared_robot_state["motor"] is not None else None
-                        hand = shared_robot_state["hand"].copy() if shared_robot_state["hand"] is not None else None
+                        motor = shared_robot_state["motor"].copy()
+                        hand = shared_robot_state["hand"].copy()
                     
+                    assert motor is not None and hand is not None, "Motor or hand is None"
                     
-                    
-                    if motor is None or hand is None:
-                        print("[VLA] Waiting for robot state...")
-                        time.sleep(0.01)
-                        continue
-
                     arm_joints = motor[15:29]
                     hand_joints = hand
                     leg_joints = motor[:15]
@@ -250,9 +213,13 @@ def main():
                     if step == 0:
                         print(("=== Initial: frame [0] ==="))
                         frame_indices = [-1]
-                    
+                        get_observation()
+
                     else:
                         frame_indices = RELATIVE_OFFSETS # get previous 4 frames relative to current step
+                        with image_buffer_lock:
+                            len_image_buffer = len(image_buffer)
+                        assert len_image_buffer == ACTION_HORIZON, f"Expected {ACTION_HORIZON} frames in image buffer, got {len_image_buffer}"
                     
                     with pred_action_lock:
                         prev_rpy = pred_action_buffer["prev_rpy"].copy()
@@ -264,13 +231,11 @@ def main():
                     _log_action(actions, dt)
 
 
-
                     if len(actions.shape) != 2 or actions.shape[1] != 36:
                         print("[VLA] invalid action seq:", actions.shape)
-                        continue
+                        assert False
 
-                    start_recording_event.set()
-
+                    image_buffer.clear()
                     with pred_action_lock:
                         pred_action_buffer["actions"] = actions
                         pred_action_buffer["idx"] = 0
@@ -321,11 +286,16 @@ def main():
                     pred_action_buffer["idx"] += 1
 
                     next_real_idx = pred_action_buffer["idx"] // ACTION_REPEAT
+
+                    # [0, 7, 15, 23], [24, 31, 39, 47], ...
+                    if next_real_idx == real_idx:
+                        get_observation()
+                    
                     # last action in the sequence
                     if next_real_idx >= len(actions):
                         pred_action_buffer["actions"] = None
                         pred_action_buffer["idx"] = 0
-                        pred_action_buffer["prev_rpy"] = action[29:31]
+                        pred_action_buffer["prev_rpy"] = action[28:31]
                         pred_action_buffer["prev_height"] = action[31]
                         sequence_done_event.set()
                 else:
@@ -425,41 +395,15 @@ def main():
 
         return pd_target
 
-    
-    # def control_loop_thread():
-    #     dt = 1.0 / FREQ_CTRL
-    #     while running.is_set() and not kill_event.is_set():
-    #         try:
-    #             apply_action_from_buffer()
-    #         except Exception as e:
-    #             print("[CTRL] loop error:", e)
-    #         time.sleep(dt)
-    #     print("[CTRL] Control loop stopped.")
 
     def control_loop_thread():
-        print("[CTRL] Control loop started.")
-        next_tick = time.perf_counter()
         dt = 1.0 / FREQ_CTRL
-        
         while running.is_set() and not kill_event.is_set():
             try:
                 apply_action_from_buffer()
-                
-                # 计算下一个 tick 的时间点
-                next_tick += dt
-                sleep_time = next_tick - time.perf_counter()
-                
-                if sleep_time > 0:
-                    time.sleep(sleep_time)
-                else:
-                    # 如果单次 apply_action_from_buffer 耗时超过了 1/60s，
-                    # 则重置 next_tick，防止产生“追赶效应”导致机器人动作瞬间加速。
-                    print("[CTRL] Miss next tick, reset it.")
-                    next_tick = time.perf_counter()
-                    
             except Exception as e:
-                print(f"[CTRL] loop error: {e}")
-                time.sleep(0.01)
+                print("[CTRL] loop error:", e)
+            time.sleep(dt)
         print("[CTRL] Control loop stopped.")
 
     try:
@@ -473,10 +417,8 @@ def main():
 
         master.reset_yaw_offset = True
 
-        t_get_obs = threading.Thread(target=get_observation_thread, daemon=True)
         t_req = threading.Thread(target=action_request_thread, daemon=True)
         t_ctrl = threading.Thread(target=control_loop_thread, daemon=True)
-        t_get_obs.start()
         t_req.start()
         t_ctrl.start()
 

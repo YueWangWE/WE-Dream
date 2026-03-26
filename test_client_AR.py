@@ -293,6 +293,16 @@ def test_ar_droid_policy_server(
     assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
     l1_loss = float(np.mean(np.abs(actions - gt_actions)))
     logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
+    
+    # for i in range(ACTION_HORIZON):
+    #     pred_sample = actions[i]
+    #     gt_sample = gt_actions[i]
+    #     # np.set_printoptions can make this cleaner
+    #     with np.printoptions(precision=4, suppress=True, linewidth=200):
+    #         logging.info(f"  [Step {i:02d}]")
+    #         logging.info(f"\033[92m    Pred: {pred_sample}\033[0m")
+    #         logging.info(f"\033[94m    GT  : {gt_sample}\033[0m")
+    #         logging.info(f"\033[91m    Diff: {np.abs(pred_sample - gt_sample)}\033[0m")
 
     # Subsequent chunks: send 4 frames at a time
     for chunk_idx, frame_indices in enumerate(chunks):
@@ -312,6 +322,15 @@ def test_ar_droid_policy_server(
         l1_loss = float(np.mean(np.abs(actions - gt_actions)))
         logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
 
+        # for i in range(ACTION_HORIZON):
+        #     pred_sample = actions[i]
+        #     gt_sample = gt_actions[i]
+        #     with np.printoptions(precision=4, suppress=True, linewidth=200):
+        #         logging.info(f"  [Step {i:02d}]")
+        #         logging.info(f"\033[92m    Pred: {pred_sample}\033[0m")
+        #         logging.info(f"\033[94m    GT  : {gt_sample}\033[0m")
+        #         logging.info(f"\033[91m    Diff: {np.abs(pred_sample - gt_sample)}\033[0m")
+
     # Reset triggers video save on the server
     logging.info("Sending reset to save video...")
     client.reset({})
@@ -330,7 +349,7 @@ def _log_action(actions: np.ndarray, dt: float) -> None:
         f"  Action shape: {actions.shape}, "
         f"range: [{actions.min():.4f}, {actions.max():.4f}], "
         f"time: {dt:.2f}s"
-        f"actions: {actions}"
+        # f"actions: {actions}"
     )
 
 
