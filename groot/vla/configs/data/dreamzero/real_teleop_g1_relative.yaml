@@ -6,15 +6,15 @@ defaults:
 
 max_state_dim: 64
 use_global_metadata: false
-relative_action: true
+relative_action: false # true
 relative_action_per_horizon: false
-relative_action_keys:
-  - left_hand
-  - right_hand
-  - left_arm
-  - right_arm
-  - rpy
-  - height
+relative_action_keys: []
+  # - left_hand
+  # - right_hand
+  # - left_arm
+  # - right_arm
+  # - rpy
+  # - height
 max_chunk_size: 5
 # Use 10% of data in shards before moving to next shard
 dataset_shard_sampling_rate: 0.1
