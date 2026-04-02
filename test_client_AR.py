@@ -50,7 +50,8 @@ CAMERA_FILES = {
 }
 
 # Frame schedule constants (matching debug_inference.py)
-RELATIVE_OFFSETS = [-23, -16, -8, 0]
+# RELATIVE_OFFSETS = [-23, -16, -8, 0]
+RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24] # 8 frames
 ACTION_HORIZON = 24
 
 
@@ -89,7 +90,7 @@ def build_frame_schedule(total_frames: int, num_chunks: int) -> list[list[int]]:
     Returns a list of frame-index lists. Each inner list has 4 indices.
     """
     chunks: list[list[int]] = []
-    current_frame = 23  # first anchor frame
+    current_frame = 0  # first anchor frame
     for _ in range(num_chunks):
         indices = [max(current_frame + off, 0) for off in RELATIVE_OFFSETS]
         if indices[-1] >= total_frames:
@@ -278,6 +279,15 @@ def test_ar_droid_policy_server(
     for i, indices in enumerate(chunks):
         logging.info(f"  Chunk {i}: {indices}")
 
+    # Initial: [0]
+    # Chunk 0: [3, 6, 9, 12, 15, 18, 21, 24]
+    # Chunk 1: [27, 30, 33, 36, 39, 42, 45, 48]
+    # Chunk 2: [51, 54, 57, 60, 63, 66, 69, 72]
+    # Chunk 3: [75, 78, 81, 84, 87, 90, 93, 96]
+    # Chunk 4: [99, 102, 105, 108, 111, 114, 117, 120]
+    # Chunk 5: [123, 126, 129, 132, 135, 138, 141, 144]
+
+
     # Step 0: initial single frame
     logging.info("=== Initial: frame [0] ===")
     state_0 = all_states[0] if all_states is not None else None
@@ -305,11 +315,16 @@ def test_ar_droid_policy_server(
     #         logging.info(f"\033[91m    Diff: {np.abs(pred_sample - gt_sample)}\033[0m")
 
     # Subsequent chunks: send 4 frames at a time
+    last_indice = 0
     for chunk_idx, frame_indices in enumerate(chunks):
-        logging.info(f"=== Chunk {chunk_idx}: frames {frame_indices} ===")
-        current_frame = frame_indices[-1]
+        logging.info(f"=== Chunk {chunk_idx}: original frames {frame_indices} ===")
+        current_frame = frame_indices[-1] # anchor frame
         state_curr = all_states[current_frame] if all_states is not None else None
         
+        # 每次把上一次inference的最后一帧insert到最前面，这样一共1+8==9帧，有助于vae进行encode
+        frame_indices = [last_indice] + frame_indices
+        last_indice = frame_indices[-1]
+        logging.info(f"==== Inserted frames: {frame_indices}")
         obs = _make_obs_from_video(camera_frames, frame_indices, prompt, session_id, state=state_curr)
         t0 = time.time()
         actions = client.infer(obs)
