@@ -6,4 +6,4 @@ python -m torch.distributed.run \
     socket_test_optimized_AR.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path /hfm/boqian/liboqian_code/DreamZero-private/checkpoints/dreamzero_real_teleop_g1_full_finetune/checkpoint-20000/
+    --model-path /hfm/boqian/liboqian_code/DreamZero-private/checkpoints/dreamzero_real_teleop_g1_full_finetune_absolute/checkpoint-20000/
