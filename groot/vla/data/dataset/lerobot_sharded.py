@@ -10,8 +10,7 @@ import torch.distributed as dist
 from torch.utils.data import IterableDataset, get_worker_info
 import yaml
 
-from groot.vla.common.utils import get_frames_by_timestamps
-
+from groot.vla.common.utils import get_frames_by_timestamps, cprint
 from .lerobot import LE_ROBOT_EPISODE_FILENAME, LeRobotMixtureDataset, LeRobotSingleDataset
 
 
@@ -327,12 +326,14 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
         self,
         *args,
         num_steps_per_shard: int = int(1e4),
+        pad_to_max_frames_zero3: bool = False,
         **kwargs,
     ):
         self.args = args
         self.kwargs = kwargs
         super().__init__(*args, **kwargs)
         self.num_steps_per_shard = num_steps_per_shard
+        self.pad_to_max_frames_zero3 = pad_to_max_frames_zero3
         self.all_video_paths = self.get_all_video_paths()
         self.all_parquet_paths = self.get_all_parquet_paths()
         self.sharded_trajectories, self.shard_lengths = self.generate_shards()
@@ -578,6 +579,22 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
                     # Skip this sample if state or action data is empty
                     if data[key] is not None and hasattr(data[key], '__len__') and len(data[key]) == 0:
                         return None
+
+        # Attach num_valid_chunks so the model can mask padded chunks in the loss.
+        # When pad_to_max_frames_zero3 is False every chunk is valid (max_chunk_size).
+        if self.pad_to_max_frames_zero3:
+            key_ = self.modality_keys["video"][0]
+            # Only load the data if the key is in the indices
+            assert key_ in indices
+            trajectory_index = self.get_trajectory_index(trajectory_id)
+            trajectory_length = self.trajectory_lengths[trajectory_index]
+            first_idx = max(0, min(int(indices[key_][0]), trajectory_length - 1))
+
+            assert hasattr(self, '_num_valid_chunks') and first_idx in self._num_valid_chunks
+            data["num_valid_chunks"] = np.array(self._num_valid_chunks[first_idx], dtype=np.int32)
+        else:
+            data["num_valid_chunks"] = np.array(-1, dtype=np.int32) # means not using self.pad_to_max_frames_zero3
+
         return data
 
     def get_video(self, trajectory_id: int, key: str, step_indices: np.ndarray) -> np.ndarray:
@@ -633,7 +650,40 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
         sampled_indices = self._uniform_sample_from_language_ranges(
             step_indices, language_annotations, trajectory_length
         )
-        
+
+
+        if self.pad_to_max_frames_zero3:
+            target_frames = 8 * self.max_chunk_size + 1
+            if not hasattr(self, '_current_num_chunks'):
+                assert False, "must be overriding _current_num_chunks from _uniform_sample_from_language_ranges"
+            if not hasattr(self, '_num_valid_chunks'):
+                self._num_valid_chunks = {}
+            first_idx = max(0, min(int(step_indices[0]), trajectory_length - 1)) # copied 
+            if 0 < len(sampled_indices) < target_frames:
+                # Record the true number of valid chunks BEFORE padding so that the
+                # model can later mask out the padded (fake) chunks in the loss.
+                num_valid_chunks = (len(sampled_indices) - 1) // 8
+                pad_count = target_frames - len(sampled_indices)
+                sampled_indices = np.concatenate([
+                    sampled_indices,
+                    np.full(pad_count, sampled_indices[-1], dtype=sampled_indices.dtype)
+                ])
+                # Force action/state sampling to also use max_chunk_size so that
+                # every sample in the batch has the same shape after collation.
+                self._current_num_chunks[first_idx] = self.max_chunk_size
+                self._num_valid_chunks[first_idx] = num_valid_chunks
+            elif len(sampled_indices) == target_frames:
+                # Already full length (== target_frames): all chunks are valid.
+                # Still record so get_step_data can always find first_idx in the dict.
+                self._current_num_chunks[first_idx] = self.max_chunk_size
+                self._num_valid_chunks[first_idx] = self.max_chunk_size
+            elif len(sampled_indices) == 0:
+                cprint("=== Warning! len(sampled_indices) == 0, may caused by short video ===", color="yellow")
+                self._current_num_chunks[first_idx] = self.max_chunk_size
+                self._num_valid_chunks[first_idx] = 0
+            else:
+                assert False, f"why len(sampled_indices) equals {len(sampled_indices)}? check here"
+
         # Ensure the sampled indices are within the valid range
         sampled_indices = np.maximum(sampled_indices, 0)
         sampled_indices = np.minimum(sampled_indices, trajectory_length - 1)
