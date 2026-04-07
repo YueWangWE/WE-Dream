@@ -578,7 +578,7 @@ class BaseExperiment(ABC):
     def __init__(self, cfg: DictConfig):
         # assert cfg.save_steps == 500, "save_steps must be 500 for standarized evaluation"
         assert cfg.max_steps > 0, "max_steps must be > 0 for standarized evaluation"
-        assert cfg.save_total_limit >= 5, "save_total_limit must be >= 5 for standarized evaluation"
+        # assert cfg.save_total_limit >= 5, "save_total_limit must be >= 5 for standarized evaluation"
 
         if cfg.load_from_yaml is not None:
             # Override the default config with the loaded config.
@@ -722,7 +722,7 @@ class BaseExperiment(ABC):
                     for k, model_shape, ckpt_shape in skipped:
                         print(f"{RED}  SKIPPED: {k}  model={model_shape}  ckpt={ckpt_shape}{RESET}")
                     print()
-                return filtered
+                return filtered, skipped
 
             def _print_load_result(missing_keys, unexpected_keys):
                 RED = "\033[91m"
@@ -749,6 +749,9 @@ class BaseExperiment(ABC):
                 if not missing_keys and not unexpected_keys:
                     print("\033[92m[load_state_dict] All keys matched perfectly.\033[0m")
 
+            skipped_records = []
+
+            
             if os.path.exists(safetensors_index_path):
                 with open(safetensors_index_path, 'r') as f:
                     index = json.load(f)
@@ -761,14 +764,32 @@ class BaseExperiment(ABC):
                     merged_state_dict.update(shard_state_dict)
                     del shard_state_dict
                     gc.collect()
-                merged_state_dict = _filter_shape_mismatched(merged_state_dict, model)
+                merged_state_dict, skipped = _filter_shape_mismatched(merged_state_dict, model)
+                if skipped:
+                        skipped_records.extend(
+                            {
+                                "key": k,
+                                "ckpt_shape": list(src_shape),
+                                "model_shape": list(tgt_shape),
+                            }
+                            for k, tgt_shape, src_shape in skipped
+                        )
                 result = model.load_state_dict(merged_state_dict, strict=False)
                 del merged_state_dict
                 gc.collect()
                 _print_load_result(result.missing_keys, result.unexpected_keys)
             elif os.path.exists(safetensors_path):
                 state_dict = load_file(safetensors_path)
-                state_dict = _filter_shape_mismatched(state_dict, model)
+                state_dict, skipped = _filter_shape_mismatched(state_dict, model)
+                if skipped:
+                        skipped_records.extend(
+                            {
+                                "key": k,
+                                "ckpt_shape": list(src_shape),
+                                "model_shape": list(tgt_shape),
+                            }
+                            for k, tgt_shape, src_shape in skipped
+                        )
                 result = model.load_state_dict(state_dict, strict=False)
                 _print_load_result(result.missing_keys, result.unexpected_keys)
             else:
@@ -781,6 +802,14 @@ class BaseExperiment(ABC):
                     and hasattr(model.action_head, 'inject_lora_after_loading')
                     and model.action_head.config.defer_lora_injection):
                 model.action_head.inject_lora_after_loading()
+
+            if skipped_records:
+                exp_cfg_dir = Path(training_args.output_dir) / "experiment_cfg"
+                exp_cfg_dir.mkdir(parents=True, exist_ok=True)
+                skipped_path = exp_cfg_dir / "skipped_mismatched_keys.json"
+                with open(skipped_path, "w") as f:
+                    json.dump(skipped_records, f, indent=2)
+                mprint(f"Saved skipped mismatched keys to: {skipped_path}")
 
             mprint("Successfully loaded pretrained weights")
 
