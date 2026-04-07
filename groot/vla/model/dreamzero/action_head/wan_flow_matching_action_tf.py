@@ -16,6 +16,7 @@ from torch.distributed.device_mesh import DeviceMesh
 from safetensors.torch import load_file
 import json
 from huggingface_hub import hf_hub_download
+from groot.vla.common.utils import cprint
 
 
 logger = logging.getLogger(__name__)
@@ -761,13 +762,16 @@ class WANPolicyHead(ActionHead):
                 latent_mask[:, 0] = 1.0  # reference frame always valid
                 # action_chunk_mask: [B, num_real_blocks * num_action_per_block]
                 action_chunk_mask = torch.zeros(B, num_real_blocks * self.model.num_action_per_block, device=self._device)
+                total_nv = 0
                 for b in range(B):
                     nv = int(num_valid_chunks[b].item())
+                    total_nv += nv
                     assert nv <= num_real_blocks
                     # valid latent positions: 1 .. 1 + nv*num_frame_per_block
                     latent_mask[b, 1 : 1 + nv * self.num_frame_per_block] = 1.0
                     action_chunk_mask[b, : nv * self.model.num_action_per_block] = 1.0
                 video_full_mask = latent_mask  # [B, T_latent]
+                cprint(f"total_num_valid_chunks == {total_nv}, ratio: {total_nv / B*num_real_blocks}", color="yellow")
             else:
                 video_full_mask = None
                 action_chunk_mask = None
@@ -787,10 +791,10 @@ class WANPolicyHead(ActionHead):
                     action_noise_pred.float(), training_target_action.float(), reduction='none'
                 ) * action_mask  # shape: [B, T_action, D]
 
-                print("has_real_action.shape", has_real_action.shape)
-                print("action_loss_per_sample.shape", action_loss_per_sample.shape)
-                print("training_target_action.shape", training_target_action.shape)
-                print("dynamics_loss_per_sample.shape", dynamics_loss_per_sample.shape)
+                cprint("has_real_action.shape", has_real_action.shape, color="green")
+                cprint("action_loss_per_sample.shape", action_loss_per_sample.shape, color="green")
+                cprint("training_target_action.shape", training_target_action.shape, color="green")
+                cprint("dynamics_loss_per_sample.shape", dynamics_loss_per_sample.shape, color="green")
 
 
                 action_loss_per_sample = has_real_action[:, None, None].float() * action_loss_per_sample # apply has_real_action
