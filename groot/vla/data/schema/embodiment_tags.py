@@ -265,6 +265,11 @@ class EmbodimentTag(Enum):
     The Unitree G1 dataset with full body and height command and navigate command and oak stereo.
     """
 
+    G1_HEAD_SINGLE = "g1_head_single"
+    """
+    The Unitree G1 dataset with single head camera view for DreamZero training.
+    """
+
     XDOF = "xdof"
     """
     The XDOF robot.

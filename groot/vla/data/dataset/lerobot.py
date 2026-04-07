@@ -124,6 +124,7 @@ class LeRobotSingleDataset(Dataset):
         dataset_path: Path | str,
         modality_configs: dict[str, ModalityConfig],
         embodiment_tag: str | EmbodimentTag,
+        split: str = "all",
         use_global_metadata: bool = True,
         metadata_version: str | None = None,
         video_backend: str = "ffmpeg",
@@ -143,6 +144,8 @@ class LeRobotSingleDataset(Dataset):
             dataset_path (Path | str): The path to the dataset.
             modality_configs (dict[str, ModalityConfig]): The configuration for each modality. The keys are the modality names, and the values are the modality configurations.
                 See `ModalityConfig` for more details.
+            split (str): Dataset split name from meta/info.json["splits"].
+                Use "all" to load all episodes.
             use_global_metadata (bool): Whether to use global metadata for normalization.
             metadata_version (str): The version of the metadata, if `use_global_metadata` is True.
             video_backend (str): Backend for video reading.
@@ -161,6 +164,7 @@ class LeRobotSingleDataset(Dataset):
             raise FileNotFoundError(f"Dataset path {dataset_path} does not exist")
 
         self.modality_configs = modality_configs
+        self.split = split
         self.use_global_metadata = use_global_metadata
         self.metadata_version = metadata_version
         self.video_backend = video_backend
@@ -1125,11 +1129,34 @@ class LeRobotSingleDataset(Dataset):
         episode_path = self.dataset_path / LE_ROBOT_EPISODE_FILENAME
         with open(episode_path, "r") as f:
             episode_metadata = [json.loads(line) for line in f]
+        split_start = None
+        split_end = None
+        if self.split != "all":
+            splits = self.lerobot_info_meta.get("splits", {})
+            if self.split not in splits:
+                raise ValueError(
+                    f"Split '{self.split}' not found in {LE_ROBOT_INFO_FILENAME}. "
+                    f"Available splits: {list(splits.keys())}"
+                )
+            split_range = splits[self.split]
+            try:
+                split_start, split_end = [int(x) for x in split_range.split(":")]
+            except Exception as e:
+                raise ValueError(f"Invalid split range format for {self.split}: {split_range}") from e
+
         trajectory_ids = []
         trajectory_lengths = []
         for episode in episode_metadata:
-            trajectory_ids.append(episode["episode_index"])
-            trajectory_lengths.append(episode["length"])
+            ep_idx = int(episode["episode_index"])
+            if split_start is not None and split_end is not None:
+                if ep_idx < split_start or ep_idx >= split_end:
+                    continue
+            trajectory_ids.append(ep_idx)
+            trajectory_lengths.append(int(episode["length"]))
+        if len(trajectory_ids) == 0:
+            raise ValueError(
+                f"No episodes found for split='{self.split}' in dataset {self.dataset_path}"
+            )
         return np.array(trajectory_ids), np.array(trajectory_lengths)
 
     def _get_all_steps(self) -> list[tuple[int, int]]:

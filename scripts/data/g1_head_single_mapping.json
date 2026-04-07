@@ -1,0 +1,58 @@
+{
+  "embodiment": "g1_head_single",
+  "video": {
+    "video.head": {
+      "source_key": "head",
+      "description": "Head camera JPEG bytes in HDF5 object array"
+    }
+  },
+  "state": {
+    "state.body_core": {
+      "source_key": "state_body",
+      "start": 0,
+      "end": 31,
+      "dim": 31
+    },
+    "state.wuji_hand_left": {
+      "source_key": "state_wuji_hand_left",
+      "start": 31,
+      "end": 51,
+      "dim": 20
+    },
+    "state.wuji_hand_right": {
+      "source_key": "state_wuji_hand_right",
+      "start": 51,
+      "end": 71,
+      "dim": 20
+    }
+  },
+  "action": {
+    "action.body": {
+      "source_key": "action_body",
+      "start": 0,
+      "end": 35,
+      "dim": 35
+    },
+    "action.wuji_hand_left": {
+      "source_key": "action_wuji_qpos_target_left",
+      "start": 35,
+      "end": 55,
+      "dim": 20
+    },
+    "action.wuji_hand_right": {
+      "source_key": "action_wuji_qpos_target_right",
+      "start": 55,
+      "end": 75,
+      "dim": 20
+    }
+  },
+  "concat_dims": {
+    "observation.state": 71,
+    "action": 75
+  },
+  "relative_action_keys": [],
+  "notes": [
+    "relative_action_keys is empty for absolute-action training",
+    "action.body is kept as a full 35-dim channel and not split"
+  ]
+}
