@@ -771,7 +771,7 @@ class WANPolicyHead(ActionHead):
                     latent_mask[b, 1 : 1 + nv * self.num_frame_per_block] = 1.0
                     action_chunk_mask[b, : nv * self.model.num_action_per_block] = 1.0
                 video_full_mask = latent_mask  # [B, T_latent]
-                cprint(f"total_num_valid_chunks == {total_nv}, ratio: {total_nv / B*num_real_blocks}", color="yellow")
+                cprint(f"total_num_valid_chunks == {total_nv}, ratio: {total_nv / (B*num_real_blocks)}", color="yellow")
             else:
                 video_full_mask = None
                 action_chunk_mask = None
