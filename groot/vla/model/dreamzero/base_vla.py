@@ -59,7 +59,7 @@ class VLA(PreTrainedModel):
         assert isinstance(config.action_head_cfg, dict)
         super().__init__(config)
         self.backbone = instantiate(config.backbone_cfg)
-        self.action_head = instantiate(config.action_head_cfg)
+        self.action_head = instantiate(config.action_head_cfg) # groot.vla.model.dreamzero.action_head.wan_flow_matching_action_tf.WANPolicyHead
         self.action_horizon = config.action_horizon
         self.action_dim = config.action_dim
         self.compute_dtype = config.compute_dtype

@@ -16,6 +16,7 @@ from torch.distributed.device_mesh import DeviceMesh
 from safetensors.torch import load_file
 import json
 from huggingface_hub import hf_hub_download
+from groot.vla.common.utils import cprint
 
 
 logger = logging.getLogger(__name__)
@@ -166,9 +167,18 @@ class WANPolicyHead(ActionHead):
         self.num_frame_per_block = config.num_frame_per_block
         self.hidden_size = config.hidden_size
         self.num_frames = config.num_frames
-        self.text_encoder = instantiate(config.text_encoder_cfg)
-        self.image_encoder = instantiate(config.image_encoder_cfg)
-        self.vae = instantiate(config.vae_cfg)
+        self.text_encoder = instantiate(config.text_encoder_cfg) # groot.vla.model.dreamzero.modules.wan_video_text_encoder.WanTextEncoder
+        self.image_encoder = instantiate(config.image_encoder_cfg) # groot.vla.model.dreamzero.modules.wan_video_image_encoder.WanImageEncoder
+        self.vae = instantiate(config.vae_cfg) # groot.vla.model.dreamzero.modules.wan_video_vae.WanVideoVAE
+        # ZeRO-3 recursively attaches pre/post-forward hooks to every submodule for
+        # parameter all-gather/re-shard. The VAE encoder uses a stateful feat_cache
+        # indexed by feat_idx that must be accessed in strict sequential order across
+        # CausalConv3d layers. ZeRO-3's per-submodule hooks corrupt this ordering.
+        # Marking as leaf tells ZeRO-3 to gather all VAE params atomically before
+        # the VAE forward and release after, without any intra-module hooks.
+        self.vae._z3_leaf = True
+        self.text_encoder._z3_leaf = True
+        self.image_encoder._z3_leaf = True
         self.scheduler = FlowMatchScheduler(shift=5, sigma_min=0.0, extra_one_step=True)
         self.model_names = ['text_encoder']
 
@@ -229,7 +239,7 @@ class WANPolicyHead(ActionHead):
 
         self.cpu_offload = False
 
-        self.model = instantiate(config.diffusion_model_cfg)
+        self.model = instantiate(config.diffusion_model_cfg) # groot.vla.model.dreamzero.modules.wan_video_dit_action_casual_chunk.CausalWanModel
         self.action_dim = config.action_dim
         self.action_horizon = config.action_horizon
         self.num_inference_timesteps = config.num_inference_timesteps
@@ -621,7 +631,7 @@ class WANPolicyHead(ActionHead):
         
         latents = self.encode_video(videos, self.tiled, (self.tile_size_height, self.tile_size_width), (self.tile_stride_height, self.tile_stride_width))
 
-        # print("latents shape", latents.shape, self.dtype)
+        print("latents shape", latents.shape, self.dtype)
         _, _, num_frames, height, width = videos.shape
         image = videos[:, :, :1].transpose(1, 2)
 
@@ -736,19 +746,60 @@ class WANPolicyHead(ActionHead):
                     clean_x=latents.transpose(1, 2),
                 )
 
+
+            num_valid_chunks = data["num_valid_chunks"]  # shape [B] or None
+            if (num_valid_chunks != -1).any(): # means pad_to_max_frames_zero3 equals true, we are using zero3 padding
+                B = noise.shape[0]
+                # noise shape after transpose: [B, T_latent, C, H, W]
+                T_latent = noise.shape[1]              # e.g. 9
+                num_real_blocks = (T_latent - 1) // self.num_frame_per_block  # e.g. (9-1)//2 = 4
+                assert num_real_blocks == 4 # from boqian: hardcode here
+
+                # Build mask over all T_latent positions: ref frame always 1,
+                # each block contributes num_frame_per_block consecutive positions.
+                # latent_mask: [B, T_latent]
+                latent_mask = torch.zeros(B, T_latent, device=self._device)
+                latent_mask[:, 0] = 1.0  # reference frame always valid
+                # action_chunk_mask: [B, num_real_blocks * num_action_per_block]
+                action_chunk_mask = torch.zeros(B, num_real_blocks * self.model.num_action_per_block, device=self._device)
+                total_nv = 0
+                for b in range(B):
+                    nv = int(num_valid_chunks[b].item())
+                    total_nv += nv
+                    assert nv <= num_real_blocks
+                    # valid latent positions: 1 .. 1 + nv*num_frame_per_block
+                    latent_mask[b, 1 : 1 + nv * self.num_frame_per_block] = 1.0
+                    action_chunk_mask[b, : nv * self.model.num_action_per_block] = 1.0
+                video_full_mask = latent_mask  # [B, T_latent]
+                cprint(f"total_num_valid_chunks == {total_nv}, ratio: {total_nv / (B*num_real_blocks)}", color="yellow")
+            else:
+                video_full_mask = None
+                action_chunk_mask = None
+
             # Per-sample dynamics loss
             dynamics_loss_per_sample = torch.nn.functional.mse_loss(
                 video_noise_pred.float(), training_target.float(), reduction='none'
-            ).mean(dim=(1,3,4))  # shape: [B, ...]
+            ).mean(dim=(1,3,4))  # shape: [B, num_latent_frames]
 
+            if video_full_mask is not None:
+                dynamics_loss_per_sample = dynamics_loss_per_sample * video_full_mask
             weight_dynamics = dynamics_loss_per_sample * self.scheduler.training_weight(timestep.flatten(0, 1)).unflatten(0, (noise.shape[0], noise.shape[1])).to(self._device)
             weighted_dynamics_loss = weight_dynamics.mean()
             
             if actions.numel() > 0:
                 action_loss_per_sample = torch.nn.functional.mse_loss(
                     action_noise_pred.float(), training_target_action.float(), reduction='none'
-                ) * action_mask  # shape: [B, ...]
-                action_loss_per_sample = has_real_action[:, None].float() * action_loss_per_sample  # apply has_real_action
+                ) * action_mask  # shape: [B, T_action, D]
+
+                cprint("has_real_action.shape", has_real_action.shape, color="green")
+                cprint("action_loss_per_sample.shape", action_loss_per_sample.shape, color="green")
+                cprint("training_target_action.shape", training_target_action.shape, color="green")
+                cprint("dynamics_loss_per_sample.shape", dynamics_loss_per_sample.shape, color="green")
+
+
+                action_loss_per_sample = has_real_action[:, None, None].float() * action_loss_per_sample # apply has_real_action
+                if action_chunk_mask is not None:
+                    action_loss_per_sample = action_loss_per_sample * action_chunk_mask[:, :, None]
                 weight_action = action_loss_per_sample.mean(dim=2) * self.scheduler.training_weight(
                     timestep_action.flatten(0, 1),
                 ).unflatten(0, (noise_action.shape[0], noise_action.shape[1])).to(self._device)

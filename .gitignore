@@ -243,5 +243,6 @@ groot/control/envs/yam/data/eval/*
 /data
 
 checkpoints/
+teleop/
 
 results/
