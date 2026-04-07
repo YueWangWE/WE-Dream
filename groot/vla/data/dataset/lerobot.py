@@ -2101,7 +2101,7 @@ class LeRobotMixtureDataset(Dataset):
     def from_mixture_spec(
         cls: type[T_LeRobotMixtureDataset],
         mixture_spec: Sequence[MixtureSpecElement | dict],
-        dataset_class: type[LeRobotSingleDataset] | str,
+        dataset_class: type[LeRobotSingleDataset] | str, # groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
         all_modality_configs: dict[str, dict[str, ModalityConfig]],
         all_transforms: dict[str, ComposedModalityTransform],
         metadata_versions: dict[str, str],

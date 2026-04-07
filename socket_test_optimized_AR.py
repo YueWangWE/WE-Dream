@@ -66,9 +66,7 @@ class ARDroidRoboarenaPolicy:
         
         # Frame buffers for accumulation (per camera view)
         self._frame_buffers: dict[str, list[np.ndarray]] = {
-            "video.exterior_image_1_left": [],
-            "video.exterior_image_2_left": [],
-            "video.wrist_image_left": [],
+            "video.egocentric": [],
         }
         self._call_count = 0
         self._is_first_call = True
@@ -107,9 +105,7 @@ class ARDroidRoboarenaPolicy:
         
         # Map image keys (roboarena uses 0-indexed, AR_droid uses 1-indexed)
         image_key_mapping = {
-            "observation/exterior_image_0_left": "video.exterior_image_1_left",
-            "observation/exterior_image_1_left": "video.exterior_image_2_left",
-            "observation/wrist_image_left": "video.wrist_image_left",
+            "observation/egocentric": "video.egocentric",
         }
         
         # Accumulate frames for each camera view
@@ -149,29 +145,87 @@ class ARDroidRoboarenaPolicy:
                 converted[droid_key] = video
         
         # Convert state observations
-        if "observation/joint_position" in obs:
-            joint_pos = obs["observation/joint_position"]
+        if "observation/left_hand" in obs:
+            left_hand_pos = obs["observation/left_hand"]
             # Reshape to (1, 7) if needed
-            if joint_pos.ndim == 1:
-                joint_pos = joint_pos.reshape(1, -1)
-            converted["state.joint_position"] = joint_pos.astype(np.float64)
+            if left_hand_pos.ndim == 1:
+                left_hand_pos = left_hand_pos.reshape(1, -1)
+            else:
+                assert left_hand_pos.ndim == 2, f"left_hand_pos has shape {left_hand_pos.shape}, expected 2D (1, 7)"
+            converted["state.left_hand"] = left_hand_pos.astype(np.float64)
         else:
-            converted["state.joint_position"] = np.zeros((1, 7), dtype=np.float64)
+            assert False, "server receive None left_hand"
+            converted["state.left_hand"] = np.zeros((1, 7), dtype=np.float64)
+
+        if "observation/right_hand" in obs:
+            right_hand_pos = obs["observation/right_hand"]
+            # Reshape to (1, 7) if needed
+            if right_hand_pos.ndim == 1:
+                right_hand_pos = right_hand_pos.reshape(1, -1)
+            else:
+                assert right_hand_pos.ndim == 2, f"right_hand_pos has shape {right_hand_pos.shape}, expected 2D (1, 7)"
+            converted["state.right_hand"] = right_hand_pos.astype(np.float64)
+        else:
+            assert False, "server receive None right_hand"
+            converted["state.right_hand"] = np.zeros((1, 7), dtype=np.float64)
         
-        if "observation/gripper_position" in obs:
-            gripper_pos = obs["observation/gripper_position"]
-            # Reshape to (1, 1) if needed
-            if gripper_pos.ndim == 1:
-                gripper_pos = gripper_pos.reshape(1, -1)
-            converted["state.gripper_position"] = gripper_pos.astype(np.float64)
+        if "observation/left_arm" in obs:
+            left_arm_pos = obs["observation/left_arm"]
+            # Reshape to (1, 7) if needed
+            if left_arm_pos.ndim == 1:
+                left_arm_pos = left_arm_pos.reshape(1, -1)
+            else:
+                assert left_arm_pos.ndim == 2, f"left_arm_pos has shape {left_arm_pos.shape}, expected 2D (1, 7)"
+            converted["state.left_arm"] = left_arm_pos.astype(np.float64)
         else:
-            converted["state.gripper_position"] = np.zeros((1, 1), dtype=np.float64)
+            assert False, "server receive None left_arm"
+            converted["state.left_arm"] = np.zeros((1, 7), dtype=np.float64)
+        
+        if "observation/right_arm" in obs:
+            right_arm_pos = obs["observation/right_arm"]
+            # Reshape to (1, 7) if needed
+            if right_arm_pos.ndim == 1:
+                right_arm_pos = right_arm_pos.reshape(1, -1)
+            else:
+                assert right_arm_pos.ndim == 2, f"right_arm_pos has shape {right_arm_pos.shape}, expected 2D (1, 7)"
+            converted["state.right_arm"] = right_arm_pos.astype(np.float64)
+        else:
+            assert False, "server receive None right_arm"
+            converted["state.right_arm"] = np.zeros((1, 7), dtype=np.float64)
+
+        if "observation/rpy" in obs:
+            rpy = obs["observation/rpy"]
+            # Reshape to (1, 3) if needed
+            if rpy.ndim == 1:
+                rpy = rpy.reshape(1, -1)
+            else:
+                assert rpy.ndim == 2, f"rpy has shape {rpy.shape}, expected 2D (1, 3)"
+            converted["state.rpy"] = rpy.astype(np.float64)
+        else:
+            assert False, "server receive None rpy"
+            converted["state.rpy"] = np.zeros((1, 3), dtype=np.float64)
+
+        
+        if "observation/height" in obs:
+            height = obs["observation/height"]
+            # Reshape to (1, 1) if needed
+            if height.ndim == 0:
+                height = height.reshape(1, 1)
+            if height.ndim == 1:
+                height = height.reshape(1, -1)
+            else:
+                assert height.ndim == 2, f"height has shape {height.shape}, expected 2D (1, 1)"
+            converted["state.height"] = height.astype(np.float64)
+        else:
+            assert False, "server receive None height"
+            converted["state.height"] = np.zeros((1, 1), dtype=np.float64)
         
         # Convert prompt
         if "prompt" in obs:
-            converted["annotation.language.action_text"] = obs["prompt"]
+            converted["annotation.language.language_instruction"] = obs["prompt"]
         else:
-            converted["annotation.language.action_text"] = ""
+            assert False, "server receive None prompt"
+            converted["annotation.language.language_instruction"] = ""
         
         return converted
     
@@ -185,44 +239,43 @@ class ARDroidRoboarenaPolicy:
         Roboarena format:
             - action: (N, 8) - 7 joint positions + 1 gripper
         """
-        joint_action = None
-        gripper_action = None
+
+        action = []
+
+        ORDERED_KEYS = [
+            "action.left_hand", 
+            "action.right_hand", 
+            "action.left_arm", 
+            "action.right_arm", 
+            "action.rpy", 
+            "action.height",
+            "action.torso_vx",
+            "action.torso_vy",
+            "action.torso_vyaw",
+            "action.torso_dyaw"
+        ]
         
         # Extract actions from dict
-        for key, value in action_dict.items():
-            if "joint_position" in key:
-                joint_action = value
-            elif "gripper_position" in key or "gripper" in key:
-                gripper_action = value
-        
-        if joint_action is None:
-            # Fallback: return zeros
-            return np.zeros((1, 8), dtype=np.float32)
-        
-        # Convert to numpy if tensor
-        if isinstance(joint_action, torch.Tensor):
-            joint_action = joint_action.cpu().numpy()
-        
-        # Ensure 2D shape (N, 7)
-        if joint_action.ndim == 1:
-            joint_action = joint_action.reshape(1, -1)
-        
-        N = joint_action.shape[0]
-        
-        # Handle gripper action
-        if gripper_action is not None:
-            if isinstance(gripper_action, torch.Tensor):
-                gripper_action = gripper_action.cpu().numpy()
-            # Reshape to (N, 1) if needed
-            if gripper_action.ndim == 1:
-                gripper_action = gripper_action.reshape(-1, 1)
-            elif gripper_action.ndim == 0:
-                gripper_action = gripper_action.reshape(1, 1)
-        else:
-            gripper_action = np.zeros((N, 1), dtype=np.float32)
-        
-        # Concatenate: (N, 7) + (N, 1) -> (N, 8)
-        action = np.concatenate([joint_action, gripper_action], axis=-1).astype(np.float32)
+        for key in ORDERED_KEYS:
+            value = action_dict.get(key, None)
+            assert value is not None, "check here policy generate receive None action "
+            if isinstance(value, torch.Tensor):
+                value = value.cpu().numpy()
+            elif isinstance(value, np.ndarray):
+                pass
+            else:
+                raise ValueError(f"Invalid action type: {type(value)}")
+
+            # Ensure 2D shape (N, D)
+            if value.ndim == 0:
+                value = value.reshape(1, 1)
+            elif value.ndim == 1:
+                # (N,) → (N, 1): treat as N-step single-dim action
+                value = value.reshape(-1, 1)
+            
+            action.append(value)
+        # concatenate all actions from (N, 7) or (N, 1) or (N, 3) to (N, action_dim)
+        action = np.concatenate(action, axis=-1).astype(np.float32)
         
         return action
     
@@ -404,7 +457,7 @@ class WebsocketPolicyServer:
         except Exception:
             return
 
-        for key in ("video.exterior_image_1_left", "video.exterior_image_2_left", "video.wrist_image_left"):
+        for key in ("video.egocentric"):
             if key not in obs:
                 continue
             value = obs[key]
@@ -748,7 +801,7 @@ def main(args: Args) -> None:
     # to autoregressive nature of the model (several possible shapes).
     torch._dynamo.config.recompile_limit = 800
 
-    embodiment_tag = "oxe_droid"
+    embodiment_tag = "real_teleop_g1"
     model_path = args.model_path
     policy_metadata = {
         "embodiment": embodiment_tag,
@@ -798,8 +851,8 @@ def main(args: Args) -> None:
     # Configure server for AR_droid (2 external cameras, wrist camera, joint position actions)
     server_config = PolicyServerConfig(
         image_resolution=(180, 320),  # AR_droid expects 180x320 images
-        needs_wrist_camera=True,
-        n_external_cameras=2,
+        needs_wrist_camera=False,
+        n_external_cameras=0,
         needs_stereo_camera=False,
         needs_session_id=True,  # Track session to reset state for new clients
         action_space="joint_position",

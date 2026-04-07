@@ -142,6 +142,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         item = "A multi-view video shows that a robot " + str(item).lower() + " The video is split into four views: The top-left view shows the camera view from the robot's head, the top-right view shows the camera view from the right hand, the bottom-left view shows the camera view from the left hand, and the bottom-right view is a black screen (inactive view). The robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.YAM.value]:
                         item = "A multi-view video shows that a robot " + str(item).lower() + " The video is split into four views: The top-left view shows the top camera, the top-right view shows the right camera, the bottom-left view shows the left camera, and the bottom-right view is a black screen. The robot " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.REAL_TELEOP_G1.value]:
+                        item = "A single view video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_HEAD_SINGLE.value]:
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
                     else:
@@ -540,6 +542,12 @@ class DreamTransform(InvertibleModalityTransform):
             transformed_data[k] = v
 
         transformed_data["embodiment_id"] = self.get_embodiment_tag()
+
+        # Pass through num_valid_chunks so the model can mask padded chunks in the loss.
+        # When pad_to_max_frames_zero3 is off, num_valid_chunks == max_chunk_size (all valid).
+        transformed_data["num_valid_chunks"] = data.get(
+            "num_valid_chunks", np.array(-1, dtype=np.int32)
+        )
 
         if self.embodiment_tag == EmbodimentTag.MECKA_HANDS: 
             is_cotrain_instance = True

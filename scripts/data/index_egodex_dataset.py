@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import h5py
+from tqdm.auto import tqdm
 
 
 def parse_args() -> argparse.Namespace:
@@ -37,6 +39,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Fail if a .hdf5 file has no paired .mp4 file.",
     )
+    parser.add_argument(
+        "--progress_every",
+        type=int,
+        default=100,
+        help="Refresh tqdm postfix every N processed hdf5 files. Use 0 to disable postfix updates.",
+    )
     return parser.parse_args()
 
 
@@ -44,6 +52,15 @@ def _safe_attr_to_str(v: Any) -> str:
     if isinstance(v, bytes):
         return v.decode("utf-8", errors="replace")
     return str(v)
+
+
+def _format_duration(seconds: float) -> str:
+    total_seconds = max(0, int(seconds))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours > 0:
+        return f"{hours:d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
 
 
 def _read_hdf5_meta(h5_path: Path) -> dict[str, Any]:
@@ -88,12 +105,27 @@ def main() -> None:
         raise FileNotFoundError(f"egodex_root not found: {root}")
 
     h5_files = sorted(root.rglob("*.hdf5"))
+    total_h5 = len(h5_files)
     records: list[dict[str, Any]] = []
     split_counter: dict[str, int] = {}
     task_counter: dict[str, int] = {}
     missing_mp4 = 0
+    start_time = time.perf_counter()
 
-    for h5_path in h5_files:
+    print("[index_egodex_dataset] start", flush=True)
+    print(f"  root: {root}", flush=True)
+    print(f"  total_hdf5: {total_h5}", flush=True)
+
+    progress = tqdm(
+        h5_files,
+        total=total_h5,
+        desc="Indexing EgoDex",
+        unit="file",
+        dynamic_ncols=True,
+        miniters=max(args.progress_every, 1),
+    )
+
+    for idx, h5_path in enumerate(progress, start=1):
         rel = h5_path.relative_to(root)
         parts = rel.parts
         split = parts[0] if len(parts) >= 1 else "unknown_split"
@@ -139,9 +171,14 @@ def main() -> None:
         split_counter[split] = split_counter.get(split, 0) + 1
         task_counter[task] = task_counter.get(task, 0) + 1
 
+        if args.progress_every > 0 and (idx % args.progress_every == 0 or idx == total_h5):
+            progress.set_postfix(missing_mp4=missing_mp4, refresh=False)
+
+    progress.close()
+
     summary = {
         "egodex_root": str(root),
-        "num_hdf5": len(h5_files),
+        "num_hdf5": total_h5,
         "num_records": len(records),
         "missing_mp4_count": missing_mp4,
         "split_counts": dict(sorted(split_counter.items())),
@@ -163,7 +200,8 @@ def main() -> None:
 
     print("[index_egodex_dataset] done")
     print(f"  root: {root}")
-    print(f"  hdf5: {len(h5_files)}")
+    print(f"  hdf5: {total_h5}")
+    print(f"  elapsed: {_format_duration(time.perf_counter() - start_time)}")
     print(f"  missing_mp4: {missing_mp4}")
     print(f"  output_json: {out_json}")
     print(f"  output_jsonl: {out_jsonl}")

@@ -690,7 +690,7 @@ class BaseExperiment(ABC):
         self.trainer = trainer
 
     def create_model(self, cfg, training_args):
-        model = instantiate(cfg.model)
+        model = instantiate(cfg.model) # groot.vla.model.dreamzero.base_vla.VLA
 
         if cfg.pretrained_model_path is not None:
             mprint(f"Loading pretrained weights from: {cfg.pretrained_model_path}")
@@ -701,19 +701,76 @@ class BaseExperiment(ABC):
             safetensors_index_path = os.path.join(ckpt_dir, "model.safetensors.index.json")
             safetensors_path = os.path.join(ckpt_dir, "model.safetensors")
 
+            def _filter_shape_mismatched(state_dict, model):
+                """过滤掉 shape 与模型不匹配的 key，让它们保持随机初始化。"""
+                model_state = model.state_dict()
+                filtered = {}
+                skipped = []
+                for k, v in state_dict.items():
+                    if k in model_state and model_state[k].shape != v.shape:
+                        skipped.append((k, model_state[k].shape, v.shape))
+                    else:
+                        filtered[k] = v
+                if skipped:
+                    RED = "\033[91m"
+                    BOLD = "\033[1m"
+                    RESET = "\033[0m"
+                    print(f"\n{RED}{BOLD}{'='*60}")
+                    print(f"[SHAPE MISMATCH] {len(skipped)} keys skipped due to shape mismatch")
+                    print(f"(these layers keep their random init)")
+                    print(f"{'='*60}{RESET}")
+                    for k, model_shape, ckpt_shape in skipped:
+                        print(f"{RED}  SKIPPED: {k}  model={model_shape}  ckpt={ckpt_shape}{RESET}")
+                    print()
+                return filtered
+
+            def _print_load_result(missing_keys, unexpected_keys):
+                RED = "\033[91m"
+                RESET = "\033[0m"
+                BOLD = "\033[1m"
+                if missing_keys:
+                    print(f"\n{RED}{BOLD}{'='*60}")
+                    print(f"[MISSING KEYS] {len(missing_keys)} keys in model but NOT in checkpoint")
+                    print(f"(these layers keep their random init from instantiate)")
+                    print(f"{'='*60}{RESET}")
+                    for k in missing_keys:
+                        print(f"{RED}  MISSING: {k}{RESET}")
+                    print()
+                    import time; time.sleep(10)
+                if unexpected_keys:
+                    print(f"\n{RED}{BOLD}{'='*60}")
+                    print(f"[UNEXPECTED KEYS] {len(unexpected_keys)} keys in checkpoint but NOT in model")
+                    print(f"(these checkpoint weights were ignored)")
+                    print(f"{'='*60}{RESET}")
+                    for k in unexpected_keys:
+                        print(f"{RED}  UNEXPECTED: {k}{RESET}")
+                    print()
+                    import time; time.sleep(10)
+                if not missing_keys and not unexpected_keys:
+                    print("\033[92m[load_state_dict] All keys matched perfectly.\033[0m")
+
             if os.path.exists(safetensors_index_path):
                 with open(safetensors_index_path, 'r') as f:
                     index = json.load(f)
+                # Load all shards into a merged state_dict first, then load once
+                merged_state_dict = {}
                 for shard_file in sorted(set(index["weight_map"].values())):
                     shard_path = os.path.join(ckpt_dir, shard_file)
                     mprint(f"Loading shard: {shard_path}")
                     shard_state_dict = load_file(shard_path)
-                    model.load_state_dict(shard_state_dict, strict=False)
+                    merged_state_dict.update(shard_state_dict)
                     del shard_state_dict
                     gc.collect()
+                merged_state_dict = _filter_shape_mismatched(merged_state_dict, model)
+                result = model.load_state_dict(merged_state_dict, strict=False)
+                del merged_state_dict
+                gc.collect()
+                _print_load_result(result.missing_keys, result.unexpected_keys)
             elif os.path.exists(safetensors_path):
                 state_dict = load_file(safetensors_path)
-                model.load_state_dict(state_dict, strict=False)
+                state_dict = _filter_shape_mismatched(state_dict, model)
+                result = model.load_state_dict(state_dict, strict=False)
+                _print_load_result(result.missing_keys, result.unexpected_keys)
             else:
                 raise FileNotFoundError(
                     f"No weights found at '{ckpt_dir}'. "
@@ -733,14 +790,14 @@ class BaseExperiment(ABC):
 
     def create_train_dataset(self, cfg, model):
         assert torch.distributed.is_initialized()
-        train_dataset = instantiate(cfg.train_dataset)
+        train_dataset = instantiate(cfg.train_dataset) # groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
         return train_dataset
 
     def create_val_dataset(self, cfg, model):
         return None
 
     def create_data_collator(self, cfg, model):
-        return instantiate(cfg.data_collator)
+        return instantiate(cfg.data_collator) # groot.vla.model.dreamzero.transform.dreamzero_cotrain.DefaultDataCollator
 
     def create_trainer(
         self,
@@ -772,7 +829,7 @@ class BaseExperiment(ABC):
             )
 
         # Instantiate the partial trainer.
-        trainer_partial = instantiate(
+        trainer_partial = instantiate( # groot.vla.experiment.VLATrainer
             cfg.trainer,
             model=model,
             output_dir=training_args.output_dir,
@@ -860,6 +917,6 @@ class BaseExperiment(ABC):
         # Start training.
         self.trainer.train(resume_from_checkpoint=self.resume_from_checkpoint)
         self.trainer.save_state()
-        safe_save_model_for_hf_trainer(
-            trainer=self.trainer, output_dir=self.training_args.output_dir
-        )
+        # safe_save_model_for_hf_trainer(
+        #     trainer=self.trainer, output_dir=self.training_args.output_dir
+        # )

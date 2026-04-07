@@ -1,0 +1,959 @@
+#!/usr/bin/env python3
+"""Convert 30Hz frame manifest + latent table to LeRobot dataset format.
+
+This script builds one LeRobot episode per source episode_uid.
+Each output episode contains:
+- video: selected 30Hz frames
+- action: latent vectors aligned by (episode_uid, src_frame_idx)
+- state: zero vectors (configurable dim)
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import gc
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pandas as pd
+from tqdm import tqdm
+
+# pylint: disable=no-member
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Convert 30Hz manifest+latent to LeRobot dataset.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--manifest", default=None, help="30Hz frame manifest parquet/jsonl.")
+    parser.add_argument(
+        "--index_jsonl",
+        default=None,
+        help="EgoDex index JSONL (from index_egodex_dataset.py). "
+        "If provided, skips the manifest step and generates frame rows on-the-fly with stride=1.",
+    )
+    parser.add_argument("--latent_file", required=True, help="Latent file parquet/jsonl/csv/npz.")
+    parser.add_argument(
+        "--frame_source",
+        choices=["mp4", "egoverse_zarr"],
+        required=True,
+        help="Frame source used by manifest.",
+    )
+    parser.add_argument("--output_root", required=True, help="Output LeRobot dataset root.")
+    parser.add_argument("--fps", type=float, default=30.0, help="Output fps metadata.")
+    parser.add_argument("--video_key", default="front", help="Output video key suffix.")
+    parser.add_argument("--state_dim", type=int, default=1, help="Zero state vector dimension.")
+    parser.add_argument("--chunk_size", type=int, default=1000, help="Episodes per chunk folder.")
+    parser.add_argument("--max_episodes", type=int, default=None, help="Debug: cap episodes.")
+    parser.add_argument(
+        "--manifest_episode_batch",
+        type=int,
+        default=50,
+        help="When max_episodes is unset, stream manifest by this many episodes per batch.",
+    )
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite output_root if exists.")
+    parser.add_argument("--train_ratio", type=float, default=0.98, help="Train split ratio.")
+    parser.add_argument("--val_ratio", type=float, default=0.01, help="Val split ratio.")
+    parser.add_argument("--test_ratio", type=float, default=0.01, help="Test split ratio.")
+    parser.add_argument(
+        "--task_text_fallback",
+        default="pretrain with latent actions",
+        help="Fallback task text.",
+    )
+    parser.add_argument(
+        "--video_mode",
+        choices=["symlink", "reencode"],
+        default="symlink",
+        help="Video handling: 'symlink' creates symlinks to original MP4s (fast), "
+        "'reencode' decodes and re-encodes frames (slow but works for partial frames).",
+    )
+    parser.add_argument(
+        "--num_workers",
+        type=int,
+        default=0,
+        help="Number of parallel workers for video re-encoding. "
+        "0 = sequential (default). >0 = multiprocessing with N workers. "
+        "Useful for egoverse_zarr where reencode is required.",
+    )
+    return parser.parse_args()
+
+
+def _iter_manifest_episode_batches(path: Path, source_col: str, episode_batch_size: int) -> Any:
+    """Yield manifest DataFrame batches without splitting episodes."""
+    if episode_batch_size <= 0:
+        raise ValueError("manifest_episode_batch must be > 0")
+
+    base_cols = ["episode_uid", "src_frame_idx", source_col]
+    optional_cols = ["task", "active_prompt", "annotation.task"]
+
+    def _iter_rows():
+        suffix = path.suffix.lower()
+        if suffix == ".parquet":
+            import pyarrow.parquet as pq  # type: ignore
+
+            pf = pq.ParquetFile(path)
+            existing = set(pf.schema_arrow.names)
+            read_cols = [c for c in base_cols if c in existing] + [c for c in optional_cols if c in existing]
+            miss = set(base_cols) - set(read_cols)
+            if miss:
+                raise KeyError(f"manifest missing required columns: {sorted(miss)}")
+            for batch in pf.iter_batches(batch_size=200000, columns=read_cols):
+                for row in batch.to_pylist():
+                    yield row
+            return
+        if suffix == ".jsonl":
+            with path.open("r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    obj = json.loads(line)
+                    row = {k: obj.get(k) for k in base_cols if k in obj}
+                    for k in optional_cols:
+                        if k in obj:
+                            row[k] = obj[k]
+                    miss = [k for k in base_cols if k not in row]
+                    if miss:
+                        raise KeyError(f"manifest missing required columns: {sorted(miss)}")
+                    yield row
+            return
+        raise ValueError(f"Unsupported manifest suffix: {suffix}")
+
+    rows: list[dict[str, Any]] = []
+    batch_eps: set[str] = set()
+    last_ep: str | None = None
+    for row in _iter_rows():
+        ep = str(row["episode_uid"])
+        row["episode_uid"] = ep
+        row["src_frame_idx"] = int(row["src_frame_idx"])
+
+        # Keep whole episodes together in a batch.
+        if last_ep is not None and ep != last_ep and ep not in batch_eps and len(batch_eps) >= episode_batch_size:
+            yield pd.DataFrame(rows)
+            rows = []
+            batch_eps = set()
+
+        rows.append(row)
+        batch_eps.add(ep)
+        last_ep = ep
+
+    if rows:
+        yield pd.DataFrame(rows)
+
+
+def _load_manifest_with_episode_cap(path: Path, source_col: str, max_episodes: int) -> pd.DataFrame:
+    """Stream manifest and keep only first N episode_uids (low-memory path)."""
+    if max_episodes <= 0:
+        raise ValueError("max_episodes must be > 0")
+
+    keep_uids: set[str] = set()
+    rows: list[dict[str, Any]] = []
+    base_cols = ["episode_uid", "src_frame_idx", source_col]
+    optional_cols = ["task", "active_prompt", "annotation.task"]
+    stopped = False
+
+    def maybe_keep_row(row: dict[str, Any]) -> bool:
+        nonlocal stopped
+        ep = str(row["episode_uid"])
+        if ep in keep_uids:
+            return True
+        if len(keep_uids) < max_episodes:
+            keep_uids.add(ep)
+            return True
+        # Manifest rows are emitted episode by episode in current pipeline.
+        # Once we saw enough episodes and hit a new episode_uid, stop scanning.
+        stopped = True
+        return False
+
+    suffix = path.suffix.lower()
+    if suffix == ".parquet":
+        import pyarrow.parquet as pq  # type: ignore
+
+        pf = pq.ParquetFile(path)
+        existing = set(pf.schema.names)
+        read_cols = [c for c in base_cols if c in existing] + [c for c in optional_cols if c in existing]
+        miss = set(base_cols) - set(read_cols)
+        if miss:
+            raise KeyError(f"manifest missing required columns: {sorted(miss)}")
+
+        for batch in pf.iter_batches(batch_size=200000, columns=read_cols):
+            batch_rows = batch.to_pylist()
+            for r in batch_rows:
+                if maybe_keep_row(r):
+                    rows.append(r)
+                elif stopped:
+                    break
+            if stopped:
+                break
+        return pd.DataFrame(rows)
+
+    if suffix == ".jsonl":
+        with path.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                obj = json.loads(line)
+                row = {k: obj.get(k) for k in base_cols if k in obj}
+                for k in optional_cols:
+                    if k in obj:
+                        row[k] = obj[k]
+                miss = [k for k in base_cols if k not in row]
+                if miss:
+                    raise KeyError(f"manifest missing required columns: {sorted(miss)}")
+                if maybe_keep_row(row):
+                    rows.append(row)
+                elif stopped:
+                    break
+        return pd.DataFrame(rows)
+
+    raise ValueError(f"Unsupported manifest suffix: {suffix}")
+
+
+def _parse_latent_cell(v: Any) -> list[float]:
+    if isinstance(v, list):
+        return [float(x) for x in v]
+    if isinstance(v, np.ndarray):
+        return [float(x) for x in v.tolist()]
+    if isinstance(v, str):
+        vv = v.strip()
+        if not vv:
+            return []
+        try:
+            arr = json.loads(vv)
+        except json.JSONDecodeError:
+            arr = ast.literal_eval(vv)
+        if not isinstance(arr, list):
+            raise ValueError(f"latent cell is not list: {v}")
+        return [float(x) for x in arr]
+    raise ValueError(f"Unsupported latent cell type: {type(v)}")
+
+
+def _load_latent_table(path: Path, episode_uids: set[str] | None = None) -> pd.DataFrame:
+    latent_candidates = ("latent_action", "latent", "z_rep", "z_mu", "element")
+    if path.is_dir():
+        return _load_latent_table_from_shards(path, episode_uids, latent_candidates)
+    suffix = path.suffix.lower()
+    if suffix == ".parquet":
+        if episode_uids:
+            # Stream parquet and keep only selected episode_uids to avoid full-table OOM.
+            import pyarrow as pa  # type: ignore
+            import pyarrow.parquet as pq  # type: ignore
+
+            pf = pq.ParquetFile(path)
+            # Use Arrow schema names (logical/top-level columns). Parquet schema.names
+            # may expose nested list leaf names like "element".
+            names = set(pf.schema_arrow.names)
+            latent_col = next((c for c in latent_candidates if c in names), None)
+            if latent_col is None:
+                fallback_cols = [c for c in pf.schema_arrow.names if c not in ("episode_uid", "src_frame_idx")]
+                if fallback_cols:
+                    latent_col = fallback_cols[0]
+                    print(
+                        f"[WARN] latent column not found in standard names {latent_candidates}; "
+                        f"fallback to '{latent_col}'"
+                    )
+            need = {"episode_uid", "src_frame_idx"}
+            if latent_col is None:
+                need = {"episode_uid", "src_frame_idx", "latent_action"}
+            miss = need - names
+            if miss:
+                raise KeyError(f"latent table missing columns: {sorted(miss)}")
+
+            ep_buf: list[str] = []
+            src_buf: list[int] = []
+            lat_buf: list[Any] = []
+            keep = set(str(x) for x in episode_uids)
+            for rb in pf.iter_batches(
+                batch_size=200000, columns=["episode_uid", "src_frame_idx", latent_col]
+            ):
+                tb = pa.Table.from_batches([rb])
+                eps = [str(x) for x in tb.column("episode_uid").to_pylist()]
+                srcs = tb.column("src_frame_idx").to_pylist()
+                lats = tb.column(latent_col).to_pylist()
+                for ep, src, lat in zip(eps, srcs, lats):
+                    if ep in keep:
+                        ep_buf.append(ep)
+                        src_buf.append(int(src))
+                        lat_buf.append(lat)
+            df = pd.DataFrame(
+                {
+                    "episode_uid": ep_buf,
+                    "src_frame_idx": src_buf,
+                    "latent_action": lat_buf,
+                }
+            )
+        else:
+            df = pd.read_parquet(path)
+    elif suffix == ".csv":
+        df = pd.read_csv(path)
+    elif suffix == ".jsonl":
+        rows: list[dict[str, Any]] = []
+        with path.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+        df = pd.DataFrame(rows)
+    elif suffix == ".npz":
+        arr = np.load(path, allow_pickle=True)
+        for key in ("episode_uid", "src_frame_idx", "latent_action"):
+            if key not in arr:
+                raise KeyError(f"npz missing key: {key}")
+        lat = np.asarray(arr["latent_action"])
+        if lat.ndim != 2:
+            raise ValueError(f"npz latent_action must be [N, D], got {lat.shape}")
+        df = pd.DataFrame(
+            {
+                "episode_uid": np.asarray(arr["episode_uid"]).astype(str).tolist(),
+                "src_frame_idx": np.asarray(arr["src_frame_idx"]).astype(int).tolist(),
+                "latent_action": lat.tolist(),
+            }
+        )
+    else:
+        raise ValueError(f"Unsupported latent_file suffix: {suffix}")
+
+    need = {"episode_uid", "src_frame_idx", "latent_action"}
+    if "latent_action" not in df.columns:
+        alt = next((c for c in latent_candidates if c in df.columns), None)
+        if alt is None:
+            fallback_cols = [c for c in df.columns if c not in ("episode_uid", "src_frame_idx")]
+            if fallback_cols:
+                alt = fallback_cols[0]
+                print(
+                    f"[WARN] latent column not found in standard names {latent_candidates}; "
+                    f"fallback to '{alt}'"
+                )
+        if alt is not None:
+            df = df.rename(columns={alt: "latent_action"})
+    miss = need - set(df.columns)
+    if miss:
+        raise KeyError(f"latent table missing columns: {sorted(miss)}")
+    df = df.copy()
+    df["episode_uid"] = df["episode_uid"].astype(str)
+    df["src_frame_idx"] = df["src_frame_idx"].astype(int)
+    df["latent_action"] = df["latent_action"].map(_parse_latent_cell)
+    if episode_uids:
+        df = df[df["episode_uid"].isin(episode_uids)].copy()
+    return df
+
+
+def _stable_shard_id(uid: str, num_shards: int) -> int:
+    h = hashlib.md5(uid.encode("utf-8")).hexdigest()
+    return int(h, 16) % num_shards
+
+
+def _load_latent_table_from_shards(
+    shard_dir: Path, episode_uids: set[str] | None, latent_candidates: tuple[str, ...]
+) -> pd.DataFrame:
+    import pyarrow.parquet as pq  # type: ignore
+
+    shard_files = sorted(shard_dir.glob("shard_*.parquet"))
+    if not shard_files:
+        raise FileNotFoundError(f"No shard_*.parquet found in: {shard_dir}")
+
+    shard_ids = [
+        int(p.stem.split("_")[-1])
+        for p in shard_files
+        if p.stem.startswith("shard_") and p.stem.split("_")[-1].isdigit()
+    ]
+    if not shard_ids:
+        raise RuntimeError(f"No valid shard id found in: {shard_dir}")
+    # Keep hash modulus consistent with writer naming (e.g., shard_0000..0063 => mod 64).
+    num_shards = max(shard_ids) + 1
+
+    keep_by_sid: dict[int, list[str]] | None = None
+    if episode_uids:
+        keep_by_sid = {}
+        for uid in episode_uids:
+            sid = _stable_shard_id(str(uid), num_shards)
+            keep_by_sid.setdefault(sid, []).append(str(uid))
+        target_ids = set(keep_by_sid.keys())
+        use_files = [
+            p
+            for p in shard_files
+            if p.stem.startswith("shard_")
+            and p.stem.split("_")[-1].isdigit()
+            and int(p.stem.split("_")[-1]) in target_ids
+        ]
+        if not use_files:
+            return pd.DataFrame(columns=["episode_uid", "src_frame_idx", "latent_action"])
+    else:
+        use_files = shard_files
+
+    dfs: list[pd.DataFrame] = []
+    for fp in use_files:
+        sid = int(fp.stem.split("_")[-1])
+        pf = pq.ParquetFile(fp)
+        cols = list(pf.schema_arrow.names)
+        latent_col = "latent_action" if "latent_action" in cols else None
+        if latent_col is None:
+            latent_col = next((c for c in latent_candidates if c in cols), None)
+        if latent_col is None:
+            fallback_cols = [c for c in cols if c not in ("episode_uid", "src_frame_idx")]
+            if fallback_cols:
+                latent_col = fallback_cols[0]
+        if latent_col is None:
+            continue
+        need = {"episode_uid", "src_frame_idx", latent_col}
+        miss = need - set(cols)
+        if miss:
+            continue
+        read_cols = ["episode_uid", "src_frame_idx", latent_col]
+        filters = None
+        if keep_by_sid is not None:
+            want = keep_by_sid.get(sid, [])
+            if not want:
+                continue
+            filters = [("episode_uid", "in", want)]
+        try:
+            df = pd.read_parquet(fp, columns=read_cols, filters=filters)
+        except TypeError:
+            # Some engines may not support filters; fallback to post-filter.
+            df = pd.read_parquet(fp, columns=read_cols)
+            if keep_by_sid is not None:
+                want_set = set(keep_by_sid.get(sid, []))
+                if want_set:
+                    df = df[df["episode_uid"].astype(str).isin(want_set)].copy()
+                else:
+                    continue
+        if df.empty:
+            continue
+        if latent_col != "latent_action":
+            df = df.rename(columns={latent_col: "latent_action"})
+        dfs.append(df.loc[:, ["episode_uid", "src_frame_idx", "latent_action"]].copy())
+
+    if not dfs:
+        return pd.DataFrame(columns=["episode_uid", "src_frame_idx", "latent_action"])
+    out = pd.concat(dfs, axis=0, ignore_index=True)
+    out["episode_uid"] = out["episode_uid"].astype(str)
+    out["src_frame_idx"] = out["src_frame_idx"].astype(int)
+    out["latent_action"] = out["latent_action"].map(_parse_latent_cell)
+    return out
+
+
+def _pick_task_text(df: pd.DataFrame, fallback: str) -> str:
+    for key in ("task", "active_prompt", "annotation.task"):
+        if key in df.columns:
+            vals = df[key].dropna().astype(str)
+            vals = vals[vals.str.strip() != ""]
+            if len(vals):
+                return str(vals.iloc[0])
+    return fallback
+
+
+def _ndarray_to_bytes(arr: np.ndarray, idx: int) -> bytes:
+    if arr.shape == ():
+        scalar = arr.item()
+        if isinstance(scalar, (bytes, bytearray, memoryview, np.bytes_)):
+            return bytes(scalar)
+        if isinstance(scalar, np.void):
+            return bytes(scalar.tobytes())
+    if arr.dtype == np.uint8:
+        return np.ascontiguousarray(arr).reshape(-1).tobytes()
+    if np.issubdtype(arr.dtype, np.integer):
+        return np.ascontiguousarray(arr.astype(np.uint8, copy=False)).reshape(-1).tobytes()
+    if arr.dtype.kind in ("S", "a", "V"):
+        return np.ascontiguousarray(arr).reshape(-1).tobytes()
+    if arr.dtype == object:
+        flat = arr.reshape(-1).tolist()
+        chunks: list[bytes] = []
+        for x in flat:
+            if isinstance(x, (bytes, bytearray, memoryview, np.bytes_)):
+                chunks.append(bytes(x))
+            elif isinstance(x, np.ndarray):
+                chunks.append(_ndarray_to_bytes(x, idx))
+            else:
+                raise RuntimeError(f"Unexpected object payload at {idx}: {type(x)}")
+        return b"".join(chunks)
+    raise RuntimeError(f"Unexpected ndarray payload at {idx}: dtype={arr.dtype}, shape={arr.shape}")
+
+
+def _jpeg_item_to_bgr(item: Any, frame_idx: int) -> np.ndarray:
+    if isinstance(item, (bytes, bytearray, memoryview, np.bytes_)):
+        jpeg_bytes = bytes(item)
+    elif isinstance(item, np.ndarray):
+        if item.dtype == object and item.shape == ():
+            inner = item.item()
+            if isinstance(inner, (bytes, bytearray, memoryview, np.bytes_)):
+                jpeg_bytes = bytes(inner)
+            elif isinstance(inner, np.ndarray):
+                jpeg_bytes = _ndarray_to_bytes(inner, frame_idx)
+            else:
+                raise RuntimeError(f"Unexpected zarr scalar payload type: {type(inner)}")
+        else:
+            jpeg_bytes = _ndarray_to_bytes(item, frame_idx)
+    else:
+        raise RuntimeError(f"Unexpected zarr frame type: {type(item)}")
+
+    arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+    frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if frame is None:
+        raise RuntimeError(f"Failed to decode frame {frame_idx}")
+    return frame
+
+
+class ZarrFrontReader:
+    def __init__(self, episode_dir: str) -> None:
+        try:
+            import zarr  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError("zarr is required for egoverse_zarr frame source") from exc
+        group = zarr.open_group(episode_dir, mode="r")
+        if "images.front_1" not in group:
+            raise KeyError(f"{episode_dir} missing images.front_1")
+        self.images = group["images.front_1"]
+
+    def read_frame(self, frame_idx: int) -> np.ndarray:
+        return _jpeg_item_to_bgr(self.images[int(frame_idx)], frame_idx)
+
+
+def _write_video(frames_bgr: list[np.ndarray], out: Path, fps: float) -> tuple[int, int]:
+    if not frames_bgr:
+        raise ValueError("No frames to write")
+    h, w = frames_bgr[0].shape[:2]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    if not writer.isOpened():
+        raise RuntimeError(f"Failed to open video writer: {out}")
+    try:
+        for fr in frames_bgr:
+            if fr.shape[:2] != (h, w):
+                fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_LINEAR)
+            writer.write(fr)
+    finally:
+        writer.release()
+    return h, w
+
+
+def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
+    """Worker function: convert a single episode (read frames, encode video, write parquet).
+
+    Designed to be called from multiprocessing.Pool. All arguments packed in a dict
+    to support pool.map() easily.
+    """
+    ep_uid = task["ep_uid"]
+    ep_df_dict = task["ep_df_dict"]
+    episode_idx = task["episode_idx"]
+    global_index_start = task["global_index_start"]
+    out_root = Path(task["out_root"])
+    source_col = task["source_col"]
+    frame_source = task["frame_source"]
+    video_mode = task["video_mode"]
+    fps = task["fps"]
+    video_key = task["video_key"]
+    state_dim = task["state_dim"]
+    chunk_size = task["chunk_size"]
+    task_text = task["task_text"]
+
+    ep_df = pd.DataFrame(ep_df_dict)
+    ep_df = ep_df.sort_values("src_frame_idx").reset_index(drop=True)
+    src_path = str(ep_df[source_col].iloc[0])
+    frame_ids = ep_df["src_frame_idx"].astype(int).tolist()
+    t = len(ep_df)
+
+    chunk_idx = episode_idx // chunk_size
+    parquet_path = out_root / f"data/chunk-{chunk_idx:03d}/episode_{episode_idx:06d}.parquet"
+    video_path = (
+        out_root
+        / f"videos/chunk-{chunk_idx:03d}/observation.images.{video_key}/episode_{episode_idx:06d}.mp4"
+    )
+    parquet_path.parent.mkdir(parents=True, exist_ok=True)
+    video_path.parent.mkdir(parents=True, exist_ok=True)
+
+    image_hw: tuple[int, int] | None = None
+
+    if video_mode == "symlink" and frame_source == "mp4":
+        abs_src = str(Path(src_path).resolve())
+        if video_path.exists() or video_path.is_symlink():
+            video_path.unlink()
+        video_path.symlink_to(abs_src)
+        cap = cv2.VideoCapture(src_path)
+        if cap.isOpened():
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            cap.release()
+            if h > 0 and w > 0:
+                image_hw = (h, w)
+        else:
+            cap.release()
+    else:
+        writer: cv2.VideoWriter | None = None
+        h_w: int | None = None
+        w_w: int | None = None
+
+        def _write_frame(fr: np.ndarray) -> None:
+            nonlocal writer, h_w, w_w
+            if writer is None:
+                h_w, w_w = fr.shape[:2]
+                writer = cv2.VideoWriter(
+                    str(video_path), cv2.VideoWriter_fourcc(*"mp4v"), float(fps), (w_w, h_w)
+                )
+                if not writer.isOpened():
+                    raise RuntimeError(f"Failed to open video writer: {video_path}")
+            assert h_w is not None and w_w is not None
+            if fr.shape[:2] != (h_w, w_w):
+                fr = cv2.resize(fr, (w_w, h_w), interpolation=cv2.INTER_LINEAR)
+            writer.write(fr)
+
+        try:
+            if frame_source == "mp4":
+                cap = cv2.VideoCapture(src_path)
+                if not cap.isOpened():
+                    raise RuntimeError(f"Failed to open mp4: {src_path}")
+                try:
+                    cur_pos = int(frame_ids[0])
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, cur_pos)
+                    for fid in frame_ids:
+                        if fid < cur_pos:
+                            cap.set(cv2.CAP_PROP_POS_FRAMES, int(fid))
+                            cur_pos = int(fid)
+                        while cur_pos < fid:
+                            ok, _ = cap.read()
+                            if not ok:
+                                raise RuntimeError(f"Failed to skip frame {cur_pos} from {src_path}")
+                            cur_pos += 1
+                        ok, frame = cap.read()
+                        if not ok or frame is None:
+                            raise RuntimeError(f"Failed to decode frame {fid} from {src_path}")
+                        _write_frame(frame)
+                        cur_pos += 1
+                finally:
+                    cap.release()
+            else:
+                zr = ZarrFrontReader(src_path)
+                for fid in frame_ids:
+                    _write_frame(zr.read_frame(int(fid)))
+        finally:
+            if writer is not None:
+                writer.release()
+        if h_w is not None and w_w is not None:
+            image_hw = (h_w, w_w)
+
+    # Write parquet.
+    state = np.zeros((t, state_dim), dtype=np.float32)
+    action = np.asarray(ep_df["latent_action"].tolist(), dtype=np.float32)
+    out_df = pd.DataFrame(
+        {
+            "observation.state": list(state),
+            "action": [x.tolist() for x in action],
+            "annotation.task": [task_text] * t,
+            "timestamp": (ep_df["src_frame_idx"].to_numpy(dtype=np.float32) / float(fps)),
+            "episode_index": np.full(t, episode_idx, dtype=np.int64),
+            "frame_index": np.arange(t, dtype=np.int64),
+            "index": np.arange(global_index_start, global_index_start + t, dtype=np.int64),
+            "task_index": np.zeros(t, dtype=np.int64),
+            "source_episode_uid": [str(ep_uid)] * t,
+        }
+    )
+    out_df.to_parquet(parquet_path, index=False)
+
+    return {"image_hw": image_hw, "num_frames": t, "episode_idx": episode_idx}
+
+
+def _build_splits(total_episodes: int, train_ratio: float, val_ratio: float, test_ratio: float) -> dict[str, str]:
+    ratios = np.array([train_ratio, val_ratio, test_ratio], dtype=np.float64)
+    if np.any(ratios < 0):
+        raise ValueError("Split ratios must be non-negative")
+    ratios = ratios / max(float(np.sum(ratios)), 1e-12)
+    raw = ratios * total_episodes
+    counts = np.floor(raw).astype(int)
+    remainder = int(total_episodes - int(np.sum(counts)))
+    if remainder > 0:
+        order = np.argsort(-(raw - counts))
+        for i in range(remainder):
+            counts[order[i % 3]] += 1
+    out: dict[str, str] = {}
+    start = 0
+    for name, count in zip(("train", "val", "test"), counts):
+        end = start + int(count)
+        if count > 0:
+            out[name] = f"{start}:{end}"
+        start = end
+    return out
+
+
+def _iter_index_as_manifest_batches(
+    index_path: Path, source_col: str, episode_batch_size: int
+) -> Any:
+    """Expand index JSONL directly to manifest batches (stride=1, all frames).
+
+    This skips the separate build_egodex/egoverse_5hz_manifest.py step entirely.
+    Supports both EgoDex (mp4) and EgoVerse (egoverse_zarr) index formats.
+    """
+    rows: list[dict[str, Any]] = []
+    batch_eps: set[str] = set()
+    frame_source_is_mp4 = source_col == "mp4_path"
+
+    with index_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if rec.get("error"):
+                continue
+            n = int(rec.get("num_frames", -1))
+            if n <= 0 or n < 50:
+                continue
+            if frame_source_is_mp4 and not rec.get("mp4_exists", False):
+                continue
+            if not frame_source_is_mp4 and not rec.get("has_front_camera", False):
+                continue
+            ep_uid = str(rec["episode_uid"])
+            src_val = rec.get("mp4_path", "") if frame_source_is_mp4 else rec.get("episode_dir", "")
+            # Pick task text (EgoDex uses task/active_prompt, EgoVerse uses task_text).
+            task = rec.get("task_text", "") or rec.get("task", "") or rec.get("active_prompt", "")
+
+            # Yield batch before starting a new episode if batch is full.
+            if ep_uid not in batch_eps and len(batch_eps) >= episode_batch_size and rows:
+                yield pd.DataFrame(rows)
+                rows = []
+                batch_eps = set()
+
+            for fid in range(n):
+                rows.append(
+                    {
+                        "episode_uid": ep_uid,
+                        "src_frame_idx": fid,
+                        source_col: src_val,
+                        "task": task,
+                        "active_prompt": task,
+                    }
+                )
+            batch_eps.add(ep_uid)
+
+    if rows:
+        yield pd.DataFrame(rows)
+
+
+def main() -> None:
+    args = parse_args()
+    if args.state_dim <= 0:
+        raise ValueError("state_dim must be > 0")
+
+    if args.manifest is None and args.index_jsonl is None:
+        raise ValueError("Either --manifest or --index_jsonl must be provided")
+
+    latent_path = Path(args.latent_file)
+    if not latent_path.exists():
+        raise FileNotFoundError(f"latent_file not found: {latent_path}")
+
+    if args.index_jsonl is not None:
+        index_path = Path(args.index_jsonl)
+        if not index_path.exists():
+            raise FileNotFoundError(f"index_jsonl not found: {index_path}")
+    else:
+        manifest_path = Path(args.manifest)
+        if not manifest_path.exists():
+            raise FileNotFoundError(f"manifest not found: {manifest_path}")
+
+    out_root = Path(args.output_root)
+    if out_root.exists():
+        if not args.overwrite:
+            raise FileExistsError(f"{out_root} exists; pass --overwrite")
+        shutil.rmtree(out_root)
+    (out_root / "meta").mkdir(parents=True, exist_ok=True)
+
+    source_col = "mp4_path" if args.frame_source == "mp4" else "episode_dir"
+    print("[stage] loading manifest...")
+    if args.index_jsonl is not None:
+        # Fast path: expand index JSONL directly (skip Step 2).
+        print(f"[stage] expanding index JSONL directly (stride=1): {index_path}")
+        manifest_batches = _iter_index_as_manifest_batches(
+            index_path, source_col=source_col, episode_batch_size=int(args.manifest_episode_batch)
+        )
+    elif args.max_episodes is not None:
+        mf_cap = _load_manifest_with_episode_cap(
+            manifest_path, source_col=source_col, max_episodes=int(args.max_episodes)
+        )
+        print(f"[stage] manifest loaded: rows={len(mf_cap)}")
+        manifest_batches = [mf_cap]
+    else:
+        print(
+            f"[stage] stream manifest by episode batches: "
+            f"manifest_episode_batch={int(args.manifest_episode_batch)}"
+        )
+        manifest_batches = _iter_manifest_episode_batches(
+            manifest_path, source_col=source_col, episode_batch_size=int(args.manifest_episode_batch)
+        )
+
+    global_index = 0
+    total_frames = 0
+    total_episodes = 0
+    image_hw: tuple[int, int] | None = None
+    latent_dim: int | None = None
+    total_manifest_rows = 0
+    total_latent_rows = 0
+    total_joined_rows = 0
+    batch_idx = 0
+
+    for mf in manifest_batches:
+        if args.max_episodes is not None and total_episodes >= int(args.max_episodes):
+            break
+        if mf is None or mf.empty:
+            batch_idx += 1
+            continue
+
+        required = {"episode_uid", "src_frame_idx"}
+        miss = required - set(mf.columns)
+        if miss:
+            raise KeyError(f"manifest missing columns: {sorted(miss)}")
+        if source_col not in mf.columns:
+            raise KeyError(f"manifest missing {source_col} for frame_source={args.frame_source}")
+        mf["episode_uid"] = mf["episode_uid"].astype(str)
+        mf["src_frame_idx"] = mf["src_frame_idx"].astype(int)
+        mf[source_col] = mf[source_col].astype(str)
+        total_manifest_rows += int(len(mf))
+
+        keep_episode_uids = set(mf["episode_uid"].astype(str).drop_duplicates().tolist())
+        print(
+            f"[stage] batch {batch_idx}: manifest_rows={len(mf)}, "
+            f"episodes={len(keep_episode_uids)}"
+        )
+        print(f"[stage] batch {batch_idx}: loading latent table...")
+        lt = _load_latent_table(latent_path, episode_uids=keep_episode_uids)
+        print(f"[stage] batch {batch_idx}: latent loaded rows={len(lt)}")
+        total_latent_rows += int(len(lt))
+
+        print(f"[stage] batch {batch_idx}: joining manifest and latent...")
+        merged = mf.merge(lt, on=["episode_uid", "src_frame_idx"], how="inner")
+        if merged.empty:
+            print(f"[stage] batch {batch_idx}: join empty, skip")
+            batch_idx += 1
+            continue
+        merged = merged.sort_values(["episode_uid", "src_frame_idx"]).reset_index(drop=True)
+        print(f"[stage] batch {batch_idx}: join done rows={len(merged)}")
+        total_joined_rows += int(len(merged))
+
+        if latent_dim is None:
+            latent_dim = int(len(merged.iloc[0]["latent_action"]))
+            if latent_dim <= 0:
+                raise RuntimeError("latent dimension is zero")
+
+        # Build task list for this batch.
+        tasks_for_batch: list[dict[str, Any]] = []
+        num_groups = int(merged["episode_uid"].nunique())
+        for ep_uid, ep_df in merged.groupby("episode_uid", sort=True):
+            if args.max_episodes is not None and total_episodes >= int(args.max_episodes):
+                break
+            ep_df = ep_df.sort_values("src_frame_idx").reset_index(drop=True)
+            if ep_df.empty:
+                continue
+            t = len(ep_df)
+            tasks_for_batch.append(
+                {
+                    "ep_uid": str(ep_uid),
+                    "ep_df_dict": ep_df.to_dict(orient="list"),
+                    "episode_idx": total_episodes,
+                    "global_index_start": global_index,
+                    "out_root": str(out_root),
+                    "source_col": source_col,
+                    "frame_source": args.frame_source,
+                    "video_mode": args.video_mode,
+                    "fps": float(args.fps),
+                    "video_key": args.video_key,
+                    "state_dim": int(args.state_dim),
+                    "chunk_size": int(args.chunk_size),
+                    "task_text": _pick_task_text(ep_df, args.task_text_fallback),
+                }
+            )
+            total_episodes += 1
+            total_frames += t
+            global_index += t
+
+        if not tasks_for_batch:
+            batch_idx += 1
+            continue
+
+        # Dispatch: parallel or sequential.
+        use_mp = int(args.num_workers) > 0 and len(tasks_for_batch) > 1
+        if use_mp:
+            import multiprocessing as mp
+
+            pool_size = min(int(args.num_workers), len(tasks_for_batch))
+            print(
+                f"[stage] batch {batch_idx}: parallel converting {len(tasks_for_batch)} episodes "
+                f"with {pool_size} workers"
+            )
+            with mp.Pool(pool_size) as pool:
+                for result in tqdm(
+                    pool.imap_unordered(_convert_one_episode, tasks_for_batch),
+                    desc=f"Convert episodes (batch {batch_idx})",
+                    total=len(tasks_for_batch),
+                ):
+                    if image_hw is None and result["image_hw"] is not None:
+                        image_hw = tuple(result["image_hw"])
+        else:
+            for task_item in tqdm(
+                tasks_for_batch,
+                desc=f"Convert episodes (batch {batch_idx})",
+            ):
+                result = _convert_one_episode(task_item)
+                if image_hw is None and result["image_hw"] is not None:
+                    image_hw = tuple(result["image_hw"])
+
+        batch_idx += 1
+
+    if image_hw is None:
+        raise RuntimeError("No episodes converted")
+    if latent_dim is None:
+        raise RuntimeError("No latent action converted")
+
+    info = {
+        "codebase_version": "v2.0",
+        "robot_type": "dream",
+        "total_episodes": int(total_episodes),
+        "total_frames": int(total_frames),
+        "total_tasks": 1,
+        "fps": float(args.fps),
+        "splits": _build_splits(total_episodes, args.train_ratio, args.val_ratio, args.test_ratio),
+        "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+        "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+        "chunks_size": int(args.chunk_size),
+        "features": {
+            f"observation.images.{args.video_key}": {
+                "dtype": "video",
+                "shape": [int(image_hw[0]), int(image_hw[1]), 3],
+                "names": ["height", "width", "channel"],
+                "video_info": {
+                    "video.fps": float(args.fps),
+                    "video.codec": "mp4v",
+                    "video.pix_fmt": "yuv420p",
+                    "video.is_depth_map": False,
+                    "has_audio": False,
+                },
+            },
+            "observation.state": {"dtype": "float32", "shape": [int(args.state_dim)], "names": None},
+            "action": {"dtype": "float32", "shape": [int(latent_dim)], "names": None},
+            "annotation.task": {"dtype": "string", "shape": [1], "names": None},
+            "episode_index": {"dtype": "int64", "shape": [1], "names": None},
+            "frame_index": {"dtype": "int64", "shape": [1], "names": None},
+            "index": {"dtype": "int64", "shape": [1], "names": None},
+            "task_index": {"dtype": "int64", "shape": [1], "names": None},
+            "timestamp": {"dtype": "float32", "shape": [1], "names": None},
+        },
+    }
+    with (out_root / "meta" / "info.json").open("w", encoding="utf-8") as f:
+        json.dump(info, f, ensure_ascii=False, indent=2)
+
+    print("[convert_30hz_manifest_to_lerobot] done")
+    print(f"  manifest_rows: {total_manifest_rows}")
+    print(f"  latent_rows: {total_latent_rows}")
+    print(f"  joined_rows: {total_joined_rows}")
+    print(f"  total_episodes: {total_episodes}")
+    print(f"  total_frames: {total_frames}")
+    print(f"  latent_dim: {int(latent_dim) if latent_dim is not None else -1}")
+    print(f"  output_root: {out_root}")
+
+
+if __name__ == "__main__":
+    main()
+
