@@ -1,0 +1,46 @@
+{
+  "embodiment": "g1_sonic",
+  "video": {
+    "video.head": {
+      "source_key": "color",
+      "description": "Head camera JPG frames from color/ directory"
+    }
+  },
+  "state": {
+    "state.qpos": {
+      "source_key": "states.qpos",
+      "start": 0,
+      "end": 29,
+      "dim": 29
+    },
+    "state.hand_joints": {
+      "source_key": "states.hand_joints",
+      "start": 29,
+      "end": 43,
+      "dim": 14
+    }
+  },
+  "action": {
+    "action.hand_joints": {
+      "source_key": "actions.hand_joints",
+      "start": 0,
+      "end": 14,
+      "dim": 14
+    },
+    "action.token": {
+      "source_key": "actions.token",
+      "start": 14,
+      "end": 78,
+      "dim": 64
+    }
+  },
+  "concat_dims": {
+    "observation.state": 43,
+    "action": 78
+  },
+  "relative_action_keys": [],
+  "notes": [
+    "states.quat, actions.qpos, and top-level token are NOT used",
+    "action.token is quantized at 0.0625 step, range [-0.5, 0.5]"
+  ]
+}

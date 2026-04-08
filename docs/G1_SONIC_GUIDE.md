@@ -1,0 +1,259 @@
+# G1 Sonic 脚本使用文档
+
+本文档对应 `g1_sonic` embodiment 的端到端流程：
+
+- 将 JSON+JPG 原始数据转换成 DreamZero 可训练格式
+- 生成 GEAR 元数据
+- 启动训练
+- 做离线 open-loop 评估
+
+---
+
+## 1. 数据约定
+
+以 `scripts/data/g1_sonic_mapping.json` 为准：
+
+- 视频：仅 `video.head`（来自 `color/` 目录的 JPG 帧）
+- 状态（总 43 维）：
+  - `state.qpos`: `[0, 29)` — 关节角度
+  - `state.hand_joints`: `[29, 43)` — 手部关节
+- 动作（总 78 维）：
+  - `action.hand_joints`: `[0, 14)` — 目标手部关节
+  - `action.token`: `[14, 78)` — tokenized action（量化步长 0.0625）
+- **不使用** `states.quat`、`actions.qpos`、顶层 `token`
+
+原始数据格式：
+
+```
+data/pour_water/
+├── demonstration_YYYY-MM-DD_HH-MM-SS/
+│   ├── episode_0/
+│   │   ├── data.json
+│   │   └── color/
+│   │       ├── frame_000000.jpg
+│   │       └── ...
+│   └── episode_1/
+└── demonstration_.../
+```
+
+---
+
+## 2. 脚本清单与职责
+
+### 2.1 `scripts/data/g1_sonic_mapping.json`
+
+定义字段映射、拼接顺序、维度。
+
+### 2.2 `scripts/data/convert_g1_sonic_to_lerobot.py`
+
+将原始 JSON+JPG 转换成 LeRobot 样式目录：
+
+- `data/chunk-xxx/episode_xxxxxx.parquet`
+- `videos/chunk-xxx/observation.images.head/episode_xxxxxx.mp4`
+- `meta/info.json`
+- `meta/g1_sonic_mapping.json`
+
+### 2.3 `scripts/data/convert_lerobot_to_gear.py`
+
+在 `meta/` 下生成 DreamZero 训练所需元数据：
+
+- `modality.json`、`embodiment.json`、`stats.json`
+- `relative_stats_dreamzero.json`、`tasks.jsonl`、`episodes.jsonl`
+
+### 2.4 `scripts/train/g1_sonic_training.sh`
+
+启动 G1 Sonic 训练（支持 `SMOKE_TEST=1` 快速冒烟）。
+
+### 2.5 `scripts/open_loop_g1_sonic.py`
+
+离线 open-loop 推理评估，输出 `mse.txt` 和 `all_action_dims.png`。
+
+---
+
+## 3. 环境前提
+
+- 建议使用 `dreamzero` conda 环境
+- 可执行 `python`、`torch.distributed`、`opencv-python`、`pandas`、`pyarrow`
+- 本地模型目录可用：
+  - `./checkpoints/Wan2.1-I2V-14B-480P`
+  - `./checkpoints/umt5-xxl`
+  - `./checkpoints/DreamZero-AgiBot`
+
+---
+
+## 4. 端到端命令
+
+以下命令默认在仓库根目录执行。
+
+### Step A: JSON+JPG -> LeRobot
+
+```bash
+python scripts/data/convert_g1_sonic_to_lerobot.py \
+  --input-dir data/pour_water \
+  --output-root data/g1_sonic_lerobot \
+  --task-text "pour water" \
+  --fps 30 \
+  --train-ratio 0.8 \
+  --val-ratio 0.1 \
+  --test-ratio 0.1 \
+  --overwrite
+```
+
+调试小样本可加 `--max-episodes 1`。
+
+说明：
+
+- `--task-text "pour water"` 会把所有帧的 `annotation.task` 统一写成该文本。
+- 若不指定 `--task-text`，默认使用输入目录名（如 `pour water`）。
+- `--train-ratio/--val-ratio/--test-ratio` 会写入 `meta/info.json` 的 `splits`。
+
+### Step B: LeRobot -> GEAR 元数据
+
+```bash
+python scripts/data/convert_lerobot_to_gear.py \
+  --dataset-path data/g1_sonic_lerobot \
+  --embodiment-tag g1_sonic \
+  --state-keys '{"qpos":[0,29],"hand_joints":[29,43]}' \
+  --action-keys '{"hand_joints":[0,14],"token":[14,78]}' \
+  --task-key annotation.task \
+  --force
+```
+
+### Step C: 训练
+
+先做 smoke test：
+
+```bash
+G1_SONIC_DATA_ROOT=./data/g1_sonic_lerobot \
+SMOKE_TEST=1 \
+<!-- Historical resource-allocation detail omitted. -->
+bash scripts/train/g1_sonic_training.sh
+```
+
+正式训练：
+
+```bash
+G1_SONIC_DATA_ROOT=./data/g1_sonic_lerobot \
+<!-- Historical resource-allocation detail omitted. -->
+bash scripts/train/g1_sonic_training.sh
+```
+
+### Step D: 离线评估
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+MASTER_PORT=29572 \
+python scripts/open_loop_g1_sonic.py \
+  --model_path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000 \
+  --dataset_path ./data/g1_sonic_lerobot \
+  --device cuda:0 \
+  --num_samples 20 \
+  --split test \
+  --use_dataset_prompt \
+  --save_video_pred \
+  --save_gt_video \
+  --obs_frames 1 \
+  --random_sample \
+  --random_seed 42 \
+  --output_dir results_g1_sonic/sample
+```
+
+导出一个完整 episode 的对比视频：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+MASTER_PORT=29601 \
+python scripts/open_loop_g1_sonic.py \
+  --model_path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000 \
+  --dataset_path ./data/g1_sonic_lerobot \
+  --device cuda:0 \
+  --split test \
+  --obs_frames 1 \
+  --use_dataset_prompt \
+  --export_episode_id 0 \
+  --episode_pred_pick last \
+  --episode_output_name episode_000000_test.mp4 \
+  --output_dir results_g1_sonic \
+  --video_pred_fps 30
+```
+
+### Step E: 真机推理（Server / Client / Test Client）
+
+三个脚本位于 `scripts/serve/`：
+
+**E1. 启动推理服务器**
+
+```bash
+<!-- Historical resource-allocation detail omitted. -->
+    scripts/serve/g1_sonic_server.py \
+    --port 5000 \
+    --enable-dit-cache \
+    --model-path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000
+```
+
+服务器会在 `ws://0.0.0.0:5000` 上监听，接收 observation 后返回 `(N, 78)` 动作序列。
+
+**E2. 真机 Client（连接机器人）**
+
+```bash
+python scripts/serve/g1_sonic_client.py \
+    --host localhost \
+    --port 5000 \
+    --prompt "pour water"
+```
+
+注意：`g1_sonic_client.py` 中的 `RSCamera` 和动作执行部分需要根据实际机器人接口修改（标注了 `TODO`）。
+
+**E3. Open-loop Test Client（无需机器人）**
+
+用已转换的 LeRobot 视频回放测试，比对 GT：
+
+```bash
+export CUDA_VISIBLE_DEVICES=4
+python scripts/serve/g1_sonic_test_client.py \
+    --port 5000 \
+    --video-dir data/g1_sonic_lerobot/videos/chunk-000/observation.images.head \
+    --video-name episode_000000.mp4 \
+    --num-chunks 20 \
+    --prompt "pour water"
+```
+
+会输出 overall MSE、hand_joints MSE 和 token MSE。
+
+---
+
+## 5. 关键配置位置
+
+- 数据配置：`groot/vla/configs/data/dreamzero/g1_sonic_relative.yaml`
+- 基础模态注册：`groot/vla/configs/data/dreamzero/base_48_wan_fine_aug_relative.yaml`
+- Embodiment 枚举：`groot/vla/data/schema/embodiment_tags.py`
+- projector index 映射：`groot/vla/configs/model/dreamzero/transform/base.yaml`
+
+---
+
+## 6. 常见问题
+
+### 6.1 维度不一致
+
+确保：
+- `max_state_dim=43`
+- `max_action_dim=78`
+
+### 6.2 加载 AgiBot 权重时 size mismatch
+
+正常现象。训练脚本通过 `++action_head_cfg.config.skip_component_loading=true` 跳过不匹配层，冷启动学习。
+
+### 6.3 `frame_seqlen` 断言失败
+
+当前 `176x320` 配置下使用 `frame_seqlen=220`，不要使用 `880`。
+
+---
+
+## 7. 最小自检清单
+
+- `meta/embodiment.json` 中是 `g1_sonic`
+- `meta/modality.json` 动作 key 为 `hand_joints / token`
+- parquet 中 `observation.state` 向量长度是 `43`
+- parquet 中 `action` 向量长度是 `78`
+- 训练脚本能在 `SMOKE_TEST=1` 下跑通初始化
+- 评估脚本可生成 `mse.txt` 与 `all_action_dims.png`

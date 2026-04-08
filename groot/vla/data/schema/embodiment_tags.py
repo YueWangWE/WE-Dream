@@ -270,6 +270,11 @@ class EmbodimentTag(Enum):
     The Unitree G1 dataset with single head camera view for DreamZero training.
     """
 
+    G1_SONIC = "g1_sonic"
+    """
+    The G1 Sonic dataset with qpos+hand_joints state and hand_joints+token action.
+    """
+
     XDOF = "xdof"
     """
     The XDOF robot.

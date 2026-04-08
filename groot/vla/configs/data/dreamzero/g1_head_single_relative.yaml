@@ -13,6 +13,7 @@ relative_action_keys: []
 max_chunk_size: 5
 # Use 10% of data in shards before moving to next shard
 dataset_shard_sampling_rate: 0.1
+pad_to_max_frames_zero3: false
 mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
 single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
 

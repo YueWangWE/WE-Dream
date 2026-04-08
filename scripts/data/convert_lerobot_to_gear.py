@@ -63,7 +63,7 @@ VALID_EMBODIMENT_TAGS = [
     "gr1_unified", "robocasa_gr1_arms_waist_fourier_hands",
     "agibot", "lapa", "oxe_mutex", "oxe_roboset", "oxe_plex",
     "dream", "yam", "xdof",
-    "g1_head_single",
+    "g1_head_single", "g1_sonic",
     "gr1_unified_segmentation", "language_table_sim", "gr1_isaac",
     "sim_behavior_r1_pro", "mecka_hands", "real_r1_pro_sharpa", "real_teleop_g1",
 ]

@@ -513,6 +513,77 @@ transform_g1_head_single:
     - ${model_specific_transform}
 
 ################################################################################
+# g1_sonic (G1 Sonic single view, state 43 dims, action 78 dims)
+################################################################################
+
+modality_config_g1_sonic:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys:
+      - video.head
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - state.qpos
+      - state.hand_joints
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys:
+      - action.hand_joints
+      - action.token
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - annotation.task
+
+transform_g1_sonic:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    # Video transforms
+    - <<: *totensor_cfg
+      apply_to: ${modality_config_g1_sonic.video.modality_keys}
+    - <<: *crop_cfg
+      apply_to: ${modality_config_g1_sonic.video.modality_keys}
+    - <<: *resize_cfg
+      apply_to: ${modality_config_g1_sonic.video.modality_keys}
+    - <<: *color_jitter_cfg
+      apply_to: ${modality_config_g1_sonic.video.modality_keys}
+    - <<: *to_numpy_cfg
+      apply_to: ${modality_config_g1_sonic.video.modality_keys}
+
+    # State transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_g1_sonic.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_g1_sonic.state.modality_keys}
+      normalization_modes:
+        state.qpos: q99
+        state.hand_joints: q99
+
+    # Action transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_g1_sonic.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_g1_sonic.action.modality_keys}
+      normalization_modes:
+        action.hand_joints: q99
+        action.token: q99
+
+    # ConcatTransform
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order: ${modality_config_g1_sonic.video.modality_keys}
+      state_concat_order: ${modality_config_g1_sonic.state.modality_keys}
+      action_concat_order: ${modality_config_g1_sonic.action.modality_keys}
+
+    # Model-specific transform
+    - ${model_specific_transform}
+
+################################################################################
 # Modality Configs
 ################################################################################
 
@@ -522,6 +593,7 @@ modality_configs:
   yam: ${modality_config_yam}
   real_teleop_g1: ${modality_config_real_teleop_g1}
   g1_head_single: ${modality_config_g1_head_single}
+  g1_sonic: ${modality_config_g1_sonic}
 
 ################################################################################
 # Transforms
@@ -533,6 +605,7 @@ transforms:
   yam: ${transform_yam}
   real_teleop_g1: ${transform_real_teleop_g1}
   g1_head_single: ${transform_g1_head_single}
+  g1_sonic: ${transform_g1_sonic}
 
 ################################################################################
 # Metadata Versions
@@ -544,6 +617,7 @@ metadata_versions:
   yam: '0221'
   real_teleop_g1: '0221'
   g1_head_single: '0221'
+  g1_sonic: '0221'
 
 ################################################################################
 # FPS (per embodiment, null means use dataset default)
@@ -553,3 +627,4 @@ fps:
   yam: 30
   real_teleop_g1: 30
   g1_head_single: 30
+  g1_sonic: 30
