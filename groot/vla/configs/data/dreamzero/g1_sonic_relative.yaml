@@ -44,6 +44,7 @@ train_dataset:
     relative_action: ${relative_action}
     relative_action_keys: ${relative_action_keys}
     relative_action_per_horizon: ${relative_action_per_horizon}
+    pad_to_max_frames_zero3: ${pad_to_max_frames_zero3}
   mixture_kwargs:
     training: true
     balance_dataset_weights: false
