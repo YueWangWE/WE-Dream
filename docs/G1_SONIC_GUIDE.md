@@ -89,13 +89,13 @@ data/pour_water/
 
 ```bash
 python scripts/data/convert_g1_sonic_to_lerobot.py \
-  --input-dir data/pour_water \
-  --output-root data/g1_sonic_lerobot \
-  --task-text "pour water" \
+  --input-dir data/pick_bottle_and_turn_and_pour_into_cup \
+  --output-root data/g1_sonic_lerobot_pickbottle \
+  --task-text "pick the bottle and turn and pour into cup" \
   --fps 30 \
-  --train-ratio 0.8 \
-  --val-ratio 0.1 \
-  --test-ratio 0.1 \
+  --train-ratio 1.0 \
+  --val-ratio 0.0 \
+  --test-ratio 0.0 \
   --overwrite
 ```
 
@@ -111,12 +111,12 @@ python scripts/data/convert_g1_sonic_to_lerobot.py \
 
 ```bash
 python scripts/data/convert_lerobot_to_gear.py \
-  --dataset-path data/g1_sonic_lerobot \
+  --dataset-path data/g1_sonic_lerobot_pickbottle \
   --embodiment-tag g1_sonic \
   --state-keys '{"qpos":[0,29],"hand_joints":[29,43]}' \
   --action-keys '{"hand_joints":[0,14],"token":[14,78]}' \
   --task-key annotation.task \
-  --force
+  --force true
 ```
 
 ### Step C: 训练

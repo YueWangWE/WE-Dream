@@ -185,12 +185,25 @@ def _build_info_json(
 
 
 def _discover_episodes(input_dir: Path) -> list[Path]:
-    """Find all episode directories sorted by demonstration then episode index."""
+    """Find all episode directories sorted by demonstration then episode index.
+
+    Supports two layouts:
+      1. input_dir/demonstration_*/episode_*   (nested)
+      2. input_dir/episode_*                   (flat)
+    """
     episodes = []
+    # Try nested layout first
     for demo_dir in sorted(input_dir.glob("demonstration_*")):
         if not demo_dir.is_dir():
             continue
         for ep_dir in sorted(demo_dir.glob("episode_*")):
+            if not ep_dir.is_dir():
+                continue
+            if (ep_dir / "data.json").exists() and (ep_dir / "color").is_dir():
+                episodes.append(ep_dir)
+    # Fall back to flat layout
+    if not episodes:
+        for ep_dir in sorted(input_dir.glob("episode_*")):
             if not ep_dir.is_dir():
                 continue
             if (ep_dir / "data.json").exists() and (ep_dir / "color").is_dir():
@@ -202,6 +215,12 @@ def _load_episode(ep_dir: Path) -> tuple[np.ndarray, np.ndarray, list[np.ndarray
     """Load one episode, return (state [T,43], action [T,78], frames_bgr)."""
     with open(ep_dir / "data.json") as f:
         data = json.load(f)
+
+    # Filter out frames missing required fields
+    valid_data = [f for f in data if "image" in f]
+    if len(valid_data) < len(data):
+        print(f"  [WARN] {ep_dir.name}: skipped {len(data) - len(valid_data)} frames missing 'image' field")
+    data = valid_data
 
     t = len(data)
     state = np.zeros((t, STATE_DIM), dtype=np.float32)
