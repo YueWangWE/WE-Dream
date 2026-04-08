@@ -62,7 +62,6 @@ from eval_utils.policy_server import PolicyServerConfig
 
 logger = logging.getLogger(__name__)
 
-
 @dataclasses.dataclass
 class Args:
     port: int = 5000
@@ -95,14 +94,21 @@ class G1SonicRoboarenaPolicy:
         self._policy = groot_policy
         self._signal_group = signal_group
         self._output_dir = output_dir
-
-        self._frame_buffers: dict[str, list[np.ndarray]] = {"video.head": []}
+        
+        # Frame buffers for accumulation (per camera view)
+        self._frame_buffers: dict[str, list[np.ndarray]] = {
+            "video.head": [],
+        }
         self._call_count = 0
         self._is_first_call = True
+        # Session tracking - reset state when new session starts
         self._current_session_id: str | None = None
+        
+        # Video across time for saving (similar to original server)
         self.video_across_time = []
         self._msg_index = 0
-
+        
+        # Create output directory if specified
         if self._output_dir:
             os.makedirs(self._output_dir, exist_ok=True)
 
@@ -116,11 +122,19 @@ class G1SonicRoboarenaPolicy:
             data = obs["observation/head"]
             if isinstance(data, np.ndarray):
                 if data.ndim == 4:
+                    # Multiple frames (T, H, W, 3)
                     self._frame_buffers["video.head"].extend(list(data))
                 else:
+                    # Single frame (H, W, 3)
                     self._frame_buffers["video.head"].append(data)
 
-        num_frames = 1 if self._is_first_call else FRAMES_PER_CHUNK
+        # Determine how many frames to use
+        if self._is_first_call:
+            # First call: use only 1 frame
+            num_frames = 1
+        else:
+            # Subsequent calls: use exactly FRAMES_PER_CHUNK frames
+            num_frames = self.FRAMES_PER_CHUNK
 
         for droid_key, buffer in self._frame_buffers.items():
             if len(buffer) > 0:
@@ -130,21 +144,32 @@ class G1SonicRoboarenaPolicy:
                     frames_to_use = buffer.copy()
                     while len(frames_to_use) < num_frames:
                         frames_to_use.insert(0, buffer[0])
-                converted[droid_key] = np.stack(frames_to_use, axis=0)
+                # Stack to (T, H, W, C)
+                video = np.stack(frames_to_use, axis=0)
+                converted[droid_key] = video
 
         # State: observation/qpos -> state.qpos  (1, 29)
         if "observation/qpos" in obs:
             qpos = obs["observation/qpos"]
             if qpos.ndim == 1:
                 qpos = qpos.reshape(1, -1)
+            else:
+                assert qpos.ndim == 2, f"qpos has shape {qpos.shape}, expected 2D (1, d)"
             converted["state.qpos"] = qpos.astype(np.float64)
+        else:
+            assert False, "server receive None qpos"
+           
 
         # State: observation/hand_joints -> state.hand_joints  (1, 14)
         if "observation/hand_joints" in obs:
             hand = obs["observation/hand_joints"]
             if hand.ndim == 1:
                 hand = hand.reshape(1, -1)
+            else:
+                assert hand.ndim == 2, f"hand has shape {hand.shape}, expected 2D (1, d)"
             converted["state.hand_joints"] = hand.astype(np.float64)
+        else:
+            assert False, "server receive None hand_joints"
 
         # Prompt
         if "prompt" in obs:
@@ -162,60 +187,92 @@ class G1SonicRoboarenaPolicy:
             assert value is not None, f"Missing action key: {key}"
             if isinstance(value, torch.Tensor):
                 value = value.cpu().numpy()
+            elif isinstance(value, np.ndarray):
+                pass
+            else:
+                raise ValueError(f"Invalid action type: {type(value)}")
+            # Ensure 2D shape (N, D)
             if value.ndim == 0:
                 value = value.reshape(1, 1)
             elif value.ndim == 1:
+                # (N,) → (N, 1): treat as N-step single-dim action
                 value = value.reshape(-1, 1)
             parts.append(value)
+        # concatenate all actions from (N, d) to (N, action_dim)
         return np.concatenate(parts, axis=-1).astype(np.float32)
 
     # ---- distributed helpers ----
 
     def _broadcast_batch_to_workers(self, obs: dict) -> None:
+        """Broadcast batch data from rank 0 to all other ranks."""
         import pickle
+        
+        # Serialize the obs
         serialized = pickle.dumps(obs)
-        size_tensor = torch.tensor([len(serialized)], dtype=torch.int64, device="cuda")
+        data_size = len(serialized)
+        
+        # Broadcast size first
+        size_tensor = torch.tensor([data_size], dtype=torch.int64, device='cuda')
         dist.broadcast(size_tensor, src=0)
+        
+        # Broadcast data
         data_tensor = torch.frombuffer(serialized, dtype=torch.uint8).cuda()
         dist.broadcast(data_tensor, src=0)
 
     # ---- main infer ----
 
     def infer(self, obs: dict) -> np.ndarray:
-        session_id = obs.get("session_id")
+        # Check for session change - reset state if new session
+        session_id = obs.get("session_id", None)
         if session_id is not None and session_id != self._current_session_id:
             if self._current_session_id is not None:
-                logger.info(f"Session changed, resetting state")
+                logger.info(f"Session changed from '{self._current_session_id}' to '{session_id}', resetting state")
+                # Reset state for new session
                 self._reset_state()
+            else:
+                logger.info(f"New session started: '{session_id}'")
             self._current_session_id = session_id
-
+        
         self._msg_index += 1
         self._call_count += 1
-
+        
+        # Convert observation format
         converted_obs = self._convert_observation(obs)
-
-        signal_tensor = torch.zeros(1, dtype=torch.int32, device="cpu")
+        
+        # Signal workers to continue (0 = continue)
+        signal_tensor = torch.zeros(1, dtype=torch.int32, device='cpu')
         dist.broadcast(signal_tensor, src=0, group=self._signal_group)
+        
+        # Broadcast obs to workers
         self._broadcast_batch_to_workers(converted_obs)
-
+        
+        # Create batch for policy
         batch = Batch(obs=converted_obs)
+        
+        # Distributed forward pass
         dist.barrier()
         with torch.no_grad():
             result_batch, video_pred = self._policy.lazy_joint_forward_causal(batch)
         dist.barrier()
-
+        
+        # Store video predictions for potential saving
         self.video_across_time.append(video_pred)
-
+        
+        # Extract and convert action
+        action_chunk_dict = result_batch.act
+        
+        # Convert Batch to dict
         action_dict = {}
-        for k in dir(result_batch.act):
+        for k in dir(action_chunk_dict):
             if k.startswith("action."):
-                action_dict[k] = getattr(result_batch.act, k)
-
+                action_dict[k] = getattr(action_chunk_dict, k)
+        
         action = self._convert_action(action_dict)
-
+        
+        # Update first call flag
         if self._is_first_call:
             self._is_first_call = False
-
+        
         return action
 
     # ---- reset ----
@@ -241,7 +298,7 @@ class G1SonicRoboarenaPolicy:
                 logger.info(f"Saved video to: {path}")
             except Exception as e:
                 logger.warning(f"Failed to save video on reset: {e}")
-
+        # Clear frame buffers
         for key in self._frame_buffers:
             self._frame_buffers[key] = []
         self._call_count = 0
@@ -249,10 +306,12 @@ class G1SonicRoboarenaPolicy:
         self.video_across_time = []
 
     def reset(self, reset_info: dict) -> None:
+        """Reset the policy state for a new episode.
+        
+        Clears frame buffers and resets call count.
+        """
         self._reset_state(save_video=True)
 
-
-# ---- Reuse the WebsocketPolicyServer for worker loop ----
 
 class WorkerWebsocketServer:
     """Minimal server for non-rank-0 processes: just participates in distributed forward."""
@@ -265,45 +324,77 @@ class WorkerWebsocketServer:
         asyncio.run(self._worker_loop())
 
     async def _worker_loop(self):
-        import pickle
+        """Worker loop for non-rank-0 processes to participate in distributed inference."""
         logger.info(f"Worker loop started for rank {dist.get_rank()}")
         signal_tensor = torch.zeros(1, dtype=torch.int32, device="cpu")
         while True:
             try:
+                # Wait for obs broadcast from rank 0
+                # Create a dummy obs dict structure - will be filled by broadcast
+                # obs = {}
+
                 dist.broadcast(signal_tensor, src=0, group=self._signal_group)
+
                 signal = signal_tensor.item()
                 if signal == 1:
+                    logger.info(f"Rank {dist.get_rank()} received shutdown signal")
                     break
+
+                # --- ADD THIS ELIF BLOCK ---
                 elif signal == 2:
+                    logger.info(f"Rank {dist.get_rank()} received idle signal. Waiting for next client.")
+                    # Loop back to the top and wait for the next signal
                     continue
 
-                # Receive obs from rank 0
-                size_tensor = torch.zeros(1, dtype=torch.int64, device="cuda")
-                dist.broadcast(size_tensor, src=0)
-                data_tensor = torch.zeros(size_tensor.item(), dtype=torch.uint8, device="cuda")
-                dist.broadcast(data_tensor, src=0)
-                obs = pickle.loads(data_tensor.cpu().numpy().tobytes())
-                batch = Batch(obs=obs)
-
+                # Receive the batch data via broadcast/gather mechanism
+                # This is a simplified version - the actual obs structure needs to be broadcasted
+                batch = self._receive_batch_from_rank0()
+                # Participate in distributed forward pass
                 dist.barrier()
                 with torch.no_grad():
-                    self._policy.lazy_joint_forward_causal(batch)
+                    result_batch, video_pred = self._policy.lazy_joint_forward_causal(batch)
                 dist.barrier()
+
             except Exception as e:
-                logger.error(f"Worker error rank {dist.get_rank()}: {e}")
+                logger.error(f"Worker loop error on rank {dist.get_rank()}: {e}")
                 traceback.print_exc()
                 break
 
+    def _receive_batch_from_rank0(self):
+        """Receive batch data from rank 0 using torch.distributed primitives."""
+        import pickle
+
+        # Receive the size of the pickled data first
+        size_tensor = torch.zeros(1, dtype=torch.int64, device='cuda')
+        dist.broadcast(size_tensor, src=0)
+        data_size = size_tensor.item()
+
+        # Receive the actual data
+        data_tensor = torch.zeros(data_size, dtype=torch.uint8, device='cuda')
+        dist.broadcast(data_tensor, src=0)
+
+        # Deserialize
+        obs = pickle.loads(data_tensor.cpu().numpy().tobytes())
+        return Batch(obs=obs)
 
 # ---- Mesh init ----
 
 def init_mesh() -> DeviceMesh:
+    # env vars set by torchrun
     dist.init_process_group("nccl")
     rank = dist.get_rank()
     world_size = dist.get_world_size()
+    print(f"Rank {rank}/{world_size} (PID: {os.getpid()}) setting device to {rank}")
+
     torch.cuda.set_device(rank)
-    mesh = init_device_mesh("cuda", mesh_shape=(world_size,), mesh_dim_names=("ip",))
-    print(f"Rank {rank}/{world_size} using cuda:{rank}")
+    device = torch.device(f"cuda:{rank}")
+
+    mesh = init_device_mesh(
+        device_type="cuda",
+        mesh_shape=(world_size, ),
+        mesh_dim_names=("ip", ),
+    )
+    print(f"Rank {rank}/{world_size} (PID: {os.getpid()}) using device {device}")
     return mesh
 
 
@@ -316,8 +407,14 @@ def _health_check(connection, request):
 # ---- Main ----
 
 def main(args: Args) -> None:
+    # Set environment variable for DIT cache.
     os.environ["ENABLE_DIT_CACHE"] = "true" if args.enable_dit_cache else "false"
+
+    # Use TE cuDNN backend for attention.
     os.environ["ATTENTION_BACKEND"] = "TE"
+
+    # Increase the recompile limit to 100 for inference due
+    # to autoregressive nature of the model (several possible shapes).
     torch._dynamo.config.recompile_limit = 800
 
     device_mesh = init_mesh()
@@ -325,6 +422,7 @@ def main(args: Args) -> None:
 
     timeout_delta = datetime.timedelta(seconds=args.timeout_seconds)
     signal_group = dist.new_group(backend="gloo", timeout=timeout_delta)
+    logger.info(f"Rank {rank} initialized signal_group (gloo)")
 
     policy = GrootSimPolicy(
         embodiment_tag=EmbodimentTag(EMBODIMENT_TAG),
@@ -333,7 +431,14 @@ def main(args: Args) -> None:
         device_mesh=device_mesh,
     )
 
+    # Create server for all ranks - rank 0 handles websocket, others run worker loop
+    hostname = socket.gethostname()
+    local_ip = socket.gethostbyname(hostname)
+
     if rank == 0:
+        logging.info("Creating server (host: %s, ip: %s)", hostname, local_ip)
+        # Create output directory for videos
+        # Extract parent directory and checkpoint name from model_path
         parent_dir = os.path.dirname(args.model_path)
         date_suffix = datetime.datetime.now().strftime("%Y%m%d")
         ckpt_name = os.path.basename(args.model_path)
@@ -350,16 +455,17 @@ def main(args: Args) -> None:
     )
 
     server_config = PolicyServerConfig(
-        image_resolution=(180, 320),
+        image_resolution=(180, 320),  # AR_droid expects 180x320 images
         needs_wrist_camera=False,
         n_external_cameras=0,
         needs_stereo_camera=False,
-        needs_session_id=True,
+        needs_session_id=True,  # Track session to reset state for new clients
         action_space="joint_position",
     )
 
     if rank == 0:
         logging.info(f"Starting G1 Sonic server on port {args.port}")
+        logging.info(f"Server config: {server_config}")
         roboarena_server = RoboarenaServer(
             policy=wrapper,
             server_config=server_config,
@@ -373,5 +479,6 @@ def main(args: Args) -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, force=True)
     args = tyro.cli(Args)
     main(args)
