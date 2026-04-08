@@ -138,6 +138,19 @@ G1_SONIC_DATA_ROOT=./data/g1_sonic_lerobot \
 bash scripts/train/g1_sonic_training.sh
 ```
 
+for boqian:
+```bash
+G1_SONIC_DATA_ROOT=/hfm/boqian/liboqian_data/data/real_data/gear/g1/Pick_bottle_and_turn_and_pour_into_cup_sonic \
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_pickbottle \
+<!-- Historical resource-allocation detail omitted. -->
+WAN_CKPT_DIR=/hfm/boqian/liboqian_data/checkpoints/Wan2.1-I2V-14B-480P \
+TOKENIZER_DIR=/hfm/boqian/liboqian_data/checkpoints/umt5-xxl \
+PRETRAINED_MODEL_PATH=/hfm/boqian/liboqian_data/checkpoints/DreamZero-AgiBot \
+MAX_STATE_DIM=43 \
+MAX_ACTION_DIM=78 \
+bash scripts/train/g1_sonic_training.sh # don't forget to check all args in it. 
+```
+
 ### Step D: 离线评估
 
 ```bash
