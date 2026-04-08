@@ -40,6 +40,7 @@ import shutil
 from typing import Any
 
 import cv2
+import imageio.v3 as iio
 import numpy as np
 import pandas as pd
 
@@ -93,16 +94,10 @@ def _write_video_mp4(frames_bgr: list[np.ndarray], output_path: Path, fps: float
     if not frames_bgr:
         raise ValueError(f"No frames to write: {output_path}")
     height, width = frames_bgr[0].shape[:2]
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    writer = cv2.VideoWriter(str(output_path), fourcc, fps, (width, height))
-    if not writer.isOpened():
-        raise RuntimeError(f"Failed to open video writer: {output_path}")
-    for frame in frames_bgr:
-        if frame.shape[:2] != (height, width):
-            raise ValueError("Inconsistent frame size inside one episode")
-        writer.write(frame)
-    writer.release()
+    # Convert BGR -> RGB for imageio
+    frames_rgb = [cv2.cvtColor(f, cv2.COLOR_BGR2RGB) for f in frames_bgr]
+    iio.imwrite(output_path, frames_rgb, fps=fps, codec="libx264")
     return height, width
 
 
@@ -166,7 +161,7 @@ def _build_info_json(
                 "names": ["height", "width", "channel"],
                 "video_info": {
                     "video.fps": fps,
-                    "video.codec": "mp4v",
+                    "video.codec": "h264",
                     "video.pix_fmt": "yuv420p",
                     "video.is_depth_map": False,
                     "has_audio": False,
