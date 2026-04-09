@@ -57,8 +57,8 @@ def load_all_frames(video_path: str) -> np.ndarray:
 
 
 def build_frame_schedule(total_frames: int, num_chunks: int) -> list[list[int]]:
-    chunks = []
-    current_frame = 0
+    chunks: list[list[int]] = []
+    current_frame = 0  # first anchor frame
     for _ in range(num_chunks):
         indices = [max(current_frame + off, 0) for off in RELATIVE_OFFSETS]
         if indices[-1] >= total_frames:
@@ -125,13 +125,26 @@ def main():
         all_actions = np.array(table.column("action").to_pylist(), dtype=np.float32)
         logging.info(f"States: {all_states.shape}, Actions: {all_actions.shape}")
     else:
-        logging.warning(f"Parquet not found: {parquet_path}, using zero states")
+        assert False, f"Parquet file not found at {parquet_path}. Using zero states."
 
     # Build schedule
     chunks = build_frame_schedule(total_frames, args.num_chunks)
     logging.info(f"Schedule: {len(chunks)} chunks")
 
-    # --- Initial frame ---
+    logging.info("Frame schedule:")
+    logging.info("  Initial: [0]")
+    for i, indices in enumerate(chunks):
+        logging.info(f"  Chunk {i}: {indices}")
+
+    # Initial: [0]
+    # Chunk 0: [3, 6, 9, 12, 15, 18, 21, 24]
+    # Chunk 1: [27, 30, 33, 36, 39, 42, 45, 48]
+    # Chunk 2: [51, 54, 57, 60, 63, 66, 69, 72]
+    # Chunk 3: [75, 78, 81, 84, 87, 90, 93, 96]
+    # Chunk 4: [99, 102, 105, 108, 111, 114, 117, 120]
+    # Chunk 5: [123, 126, 129, 132, 135, 138, 141, 144]
+
+    # --- Initial single frame ---
     logging.info("=== Initial: frame [0] ===")
     obs = {
         CAMERA_KEY: all_frames[0],  # (H, W, 3)
@@ -142,6 +155,7 @@ def main():
         obs["observation/qpos"] = all_states[0, :29]
         obs["observation/hand_joints"] = all_states[0, 29:43]
     else:
+        assert False, "all_states not fould"
         obs["observation/qpos"] = np.zeros(29, dtype=np.float32)
         obs["observation/hand_joints"] = np.zeros(14, dtype=np.float32)
 
@@ -151,13 +165,21 @@ def main():
     logging.info(f"Initial inference:")
     _log_action(actions, dt)
 
+
+    # compute l1 loss between predicted and gt actions
+    gt_actions = all_actions[0:ACTION_HORIZON]
+    assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
+    l1_loss = float(np.mean(np.abs(actions - gt_actions)))
+    logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
+
+
     # --- Subsequent chunks ---
     all_pred = [actions]
-    all_gt = []
+    all_gt = [gt_actions]
 
     for i, indices in enumerate(chunks):
-        anchor = (i + 1) * ACTION_HORIZON
-        logging.info(f"=== Chunk {i + 1}/{len(chunks)}: frames {indices}, anchor={anchor} ===")
+        anchor = indices[-1]
+        logging.info(f"=== Chunk {i}: frames {indices}, anchor={anchor} ===")
 
         selected = all_frames[indices]  # (T, H, W, 3)
         obs = {
@@ -181,11 +203,15 @@ def main():
         all_pred.append(actions)
 
         # Collect GT for this chunk
-        if all_actions is not None:
-            gt_start = anchor
-            gt_end = min(anchor + ACTION_HORIZON, len(all_actions))
-            if gt_start < len(all_actions):
-                all_gt.append(all_actions[gt_start:gt_end])
+        gt_start = anchor
+        gt_end = min(anchor + ACTION_HORIZON, len(all_actions))
+        gt_actions = all_actions[gt_start:gt_end]
+
+        all_gt.append(gt_actions)
+        
+        assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
+        l1_loss = float(np.mean(np.abs(actions - gt_actions)))
+        logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
 
     # --- Summary ---
     logging.info("Sending reset...")
@@ -193,16 +219,23 @@ def main():
 
     if all_gt:
         gt_cat = np.concatenate(all_gt, axis=0)
-        pred_cat = np.concatenate([p[:ACTION_HORIZON] for p in all_pred[1:]], axis=0)
-        min_len = min(len(gt_cat), len(pred_cat))
-        mse = np.mean((gt_cat[:min_len] - pred_cat[:min_len]) ** 2)
-        logging.info(f"Overall MSE ({min_len} steps): {mse:.6f}")
+        pred_cat = np.concatenate(all_pred, axis=0)
+        # min_len = min(len(gt_cat), len(pred_cat))
+        mse = np.mean((gt_cat - pred_cat) ** 2)
+        l1_loss = np.mean(np.abs(gt_cat - pred_cat))
+        logging.info(f"Overall MSE : {mse:.6f}")
+        logging.info(f"Overall L1 Loss: {l1_loss:.6f}")
+
 
         # Per-component MSE
-        mse_hand = np.mean((gt_cat[:min_len, :14] - pred_cat[:min_len, :14]) ** 2)
-        mse_token = np.mean((gt_cat[:min_len, 14:] - pred_cat[:min_len, 14:]) ** 2)
+        mse_hand = np.mean((gt_cat[:, :14] - pred_cat[:, :14]) ** 2)
+        mse_token = np.mean((gt_cat[:, 14:] - pred_cat[:, 14:]) ** 2)
+        l1_loss_hand = np.mean(np.abs(gt_cat[:, :14] - pred_cat[:, :14]))
+        l1_loss_token = np.mean(np.abs(gt_cat[:, 14:] - pred_cat[:, 14:]))
         logging.info(f"  hand_joints MSE: {mse_hand:.6f}")
         logging.info(f"  token MSE:       {mse_token:.6f}")
+        logging.info(f"  hand_joints L1 Loss: {l1_loss_hand:.6f}")
+        logging.info(f"  token L1 Loss:       {l1_loss_token:.6f}")
 
     logging.info("Done.")
 
