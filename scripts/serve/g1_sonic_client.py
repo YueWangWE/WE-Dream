@@ -522,10 +522,12 @@ class TokenPolicyClient:
 
                 # First tick after chunk exhausted (1/30s after last token was sent):
                 # now capture observation and trigger policy inference
-                print(f"[PublishLoop] Chunk done ({len(chunk)} tokens), "
-                        f"triggering policy inference...")
+                if idx == len(chunk):
+                    print(f"[PublishLoop] Chunk done ({len(chunk)} tokens), "
+                            f"triggering policy inference...")
+                    self._sequence_done_event.set()
+                    idx += 1
 
-                self._sequence_done_event.set()
                 if not self._sequence_done_event.is_set(): # means inference done
                     with self._chunk_lock:
                         chunk = self._pending_chunk
