@@ -545,12 +545,12 @@ class TokenPolicyClient:
 
             self._token_publisher.publish_token(action)
             
-            # Maintain 30 Hz with absolute time alignment
-            t_next = t_start + dt
-            sleep_time = t_next - time.perf_counter()
+            # Maintain 30 Hz with relative delay
+            elapsed = time.perf_counter() - t_start
+            sleep_time = dt - elapsed
             if sleep_time > 0:
                 time.sleep(sleep_time)
-            
+
             if not using_last_action:
                 self._get_image()
 
