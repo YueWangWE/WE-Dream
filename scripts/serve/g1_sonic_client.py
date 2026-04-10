@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-client_token.py
+g1_sonic_client.py
 Usage:
-    python client_token.py --policy-host localhost --policy-port 8014 \\
+    python g1_sonic_client.py --policy-host localhost --policy-port 8014 \\
                            --zmq-host "*" --zmq-port 5556 \\
                            --prompt "Your task prompt here"
 """
