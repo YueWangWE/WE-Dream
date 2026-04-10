@@ -207,11 +207,20 @@ def main():
         gt_end = min(anchor + ACTION_HORIZON, len(all_actions))
         gt_actions = all_actions[gt_start:gt_end]
 
-        all_gt.append(gt_actions)
-        
         assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
-        l1_loss = float(np.mean(np.abs(actions - gt_actions)))
-        logging.info(f"  --> L1 Loss vs GT action: {l1_loss:.6f}")
+        # GT may be truncated at end of episode; compare only the overlap.
+        valid_len = gt_actions.shape[0]
+        actions_trimmed = actions[:valid_len]
+        all_pred[-1] = actions_trimmed
+        all_gt.append(gt_actions)
+
+        if valid_len == 0:
+            logging.info("  --> GT exhausted, skipping L1 computation")
+        else:
+            l1_loss = float(np.mean(np.abs(actions_trimmed - gt_actions)))
+            logging.info(
+                f"  --> L1 Loss vs GT action: {l1_loss:.6f} (over {valid_len}/{ACTION_HORIZON} steps)"
+            )
 
     # --- Summary ---
     logging.info("Sending reset...")

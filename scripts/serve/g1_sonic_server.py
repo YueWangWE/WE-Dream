@@ -134,7 +134,7 @@ class G1SonicRoboarenaPolicy:
             num_frames = 1
         else:
             # Subsequent calls: use exactly FRAMES_PER_CHUNK frames
-            num_frames = self.FRAMES_PER_CHUNK
+            num_frames = FRAMES_PER_CHUNK
 
         for droid_key, buffer in self._frame_buffers.items():
             if len(buffer) > 0:

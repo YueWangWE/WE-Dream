@@ -197,11 +197,12 @@ python scripts/open_loop_g1_sonic.py \
 **E1. 启动推理服务器**
 
 ```bash
+export CUDA_VISIBLE_DEVICES=0
 <!-- Historical resource-allocation detail omitted. -->
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000
+    --model-path ./checkpoints/dreamzero_g1_sonic_pickbottle/checkpoint-6000
 ```
 
 服务器会在 `ws://0.0.0.0:5000` 上监听，接收 observation 后返回 `(N, 78)` 动作序列。
@@ -222,13 +223,14 @@ python scripts/serve/g1_sonic_client.py \
 用已转换的 LeRobot 视频回放测试，比对 GT：
 
 ```bash
-export CUDA_VISIBLE_DEVICES=4
-python scripts/serve/g1_sonic_test_client.py \
+export CUDA_VISIBLE_DEVICES=0
+PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
+    --host localhost \
     --port 5000 \
-    --video-dir data/g1_sonic_lerobot/videos/chunk-000/observation.images.head \
+    --video-dir ./data/g1_sonic_lerobot_pickbottle/videos/chunk-000/observation.images.head \
     --video-name episode_000000.mp4 \
     --num-chunks 20 \
-    --prompt "pour water"
+    --prompt "pick the bottle and turn and pour into cup"
 ```
 
 会输出 overall MSE、hand_joints MSE 和 token MSE。
