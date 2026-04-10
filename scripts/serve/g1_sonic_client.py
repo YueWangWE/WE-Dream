@@ -1,303 +1,642 @@
+#!/usr/bin/env python3
 """
-Real-robot client for G1 Sonic policy server.
-
-Connects to the G1 Sonic inference server, reads camera frames from the robot,
-sends observations, and applies predicted actions to the robot.
-
-g1_sonic observation keys sent to server:
-    observation/head:        (H, W, 3) or (T, H, W, 3) RGB
-    observation/qpos:        (29,) joint positions
-    observation/hand_joints: (14,) hand joint positions
-    prompt:                  str
-    session_id:              str
-
-g1_sonic action received from server: (N, 78)
-    [0:14)  -> hand_joints target
-    [14:78) -> token (64-dim quantized action)
-
+client_token.py
 Usage:
-    python scripts/serve/g1_sonic_client.py --host localhost --port 5000 --prompt "pour water"
+    python client_token.py --policy-host localhost --policy-port 8014 \\
+                           --zmq-host "*" --zmq-port 5556 \\
+                           --prompt "Your task prompt here"
 """
 
+import argparse
+import json
 import os
+import sys
 import time
 import threading
-import json
 from collections import deque
 
 import cv2
 import numpy as np
-import json_numpy
-from multiprocessing import Array, Event
-
 import zmq
-import eval_utils.policy_server as policy_server
-from eval_utils.policy_client import WebsocketClientPolicy
+import msgpack
 
-HOST = None
-PORT = None
-PROMPT = None
+_GROOT_ROOT = os.path.expanduser("~/hsc/GR00T-WholeBodyControl")
+sys.path.insert(0, _GROOT_ROOT)
 
-FREQ_VLA = 30
-FREQ_CTRL = 60
-ACTION_REPEAT = max(1, int(round(FREQ_CTRL / FREQ_VLA)))
+from gear_sonic.utils.teleop.zmq.zmq_planner_sender import (
+    build_command_message,
+    pack_pose_message,
+)
 
-MAX_STEPS = 500
-IMAGE_BUFFER_SIZE = 100
+# Policy client imports
+try:
+    import eval_utils.policy_server as policy_server
+    from eval_utils.policy_client import WebsocketClientPolicy
+    POLICY_CLIENT_AVAILABLE = True
+except ImportError:
+    print("⚠️  Warning: Policy client not available. Make sure eval_utils is in the path.")
+    POLICY_CLIENT_AVAILABLE = False
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Configuration
+# ──────────────────────────────────────────────────────────────────────────────
+
+# RealSense camera configuration
+REALSENSE_HOST = "192.168.123.164"
+REALSENSE_PORT = 5558
+
+# WBC state subscriber configuration
+WBC_HOST = "localhost"
+WBC_PORT = 5557
+WBC_TOPIC = "g1_debug"
+
+# ZMQ publisher configuration (to onnx policy)
+DEFAULT_ZMQ_HOST = "*"
+DEFAULT_ZMQ_PORT = 5556
+DEFAULT_ZMQ_TOPIC = "pose"
+
+# Policy server configuration
+DEFAULT_POLICY_HOST = "localhost"
+DEFAULT_POLICY_PORT = 8014
+
+# Control frequencies
+FREQ_POLICY = 30  # Hz - frequency to query policy server
+
 VIDEO_FREQ = 30
 CAMERA_KEY = "observation/head"
 
+
+# FSQ configuration
+FSQ_MIN = -0.625
+FSQ_MAX = 0.625
+FSQ_STEP = 0.0625  # = 1/16
+FSQ_LEVELS = 21 
+
+# Action configuration
 RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1]
 ACTION_HORIZON = 24
 
-# g1_sonic action layout: hand_joints(14) + token(64) = 78
+    # g1_sonic action layout: hand_joints(14) + token(64) = 78
 ACTION_DIM = 78
 
-json_numpy.patch()
+# Image buffer
+IMAGE_BUFFER_SIZE = 100
+
+def fsq_quantize(continuous_value, fsq_min=FSQ_MIN, fsq_max=FSQ_MAX, fsq_step=FSQ_STEP):
+    clipped = np.clip(continuous_value, fsq_min, fsq_max)
+
+    quantized = np.round(clipped / fsq_step) * fsq_step
+
+    quantized = np.clip(quantized, fsq_min, fsq_max)
+
+    return quantized
+
 
 
 class RSCamera:
-    def __init__(self):
+    """RealSense camera client - matches client_AR.py implementation."""
+
+    def __init__(self, host=REALSENSE_HOST, port=REALSENSE_PORT):
         self.context = zmq.Context()
         self.socket = self.context.socket(zmq.REQ)
-        self.socket.connect("tcp://192.168.123.164:5556")
+        self.socket.connect(f"tcp://{host}:{port}")
+        print(f"[RSCamera] Connected to {host}:{port}")
 
     def get_frame(self):
+        """Get RGB frame from RealSense server."""
         self.socket.send(b"get_frame")
         rgb_bytes, _, _ = self.socket.recv_multipart()
         rgb_array = np.frombuffer(rgb_bytes, np.uint8)
         rgb_image = cv2.imdecode(rgb_array, cv2.IMREAD_COLOR)
         return rgb_image
 
-
-def _log_action(actions: np.ndarray, dt: float) -> None:
-    assert isinstance(actions, np.ndarray), f"Expected numpy array, got {type(actions)}"
-    assert actions.ndim == 2, f"Expected 2D array, got shape {actions.shape}"
-    assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
-    print(
-        f"  Action shape: {actions.shape}, "
-        f"range: [{actions.min():.4f}, {actions.max():.4f}], "
-        f"time: {dt:.2f}s"
-    )
+    def close(self):
+        if self.socket:
+            self.socket.close()
+        if self.context:
+            self.context.term()
 
 
-def main():
-    shared_data = {
-        "kill_event": Event(),
-        "session_start_event": Event(),
-        "failure_event": Event(),
-        "end_event": Event(),
-        "dirname": None,
-    }
-    kill_event = shared_data["kill_event"]
+# ──────────────────────────────────────────────────────────────────────────────
+# WBC State Subscriber
+# ──────────────────────────────────────────────────────────────────────────────
 
-    # TODO: Replace with actual G1 Sonic robot interface
-    # robot_shm_array = Array("d", 512, lock=False)
-    # teleop_shm_array = Array("d", 64, lock=False)
-    # master = RobotTaskmaster(...)
 
-    camera = RSCamera()
+class WBCStateReader:
+    """
+    Background-thread subscriber to the deploy's ZMQ state publisher.
+    Provides access to robot state (qpos, quat, hand_joints, etc.)
+    """
 
-    pred_action_buffer = {"actions": None, "idx": 0}
-    pred_action_lock = threading.Lock()
+    def __init__(self, host=WBC_HOST, port=WBC_PORT, topic=WBC_TOPIC):
+        self._topic_bytes = topic.encode()
+        self._topic_len = len(self._topic_bytes)
 
-    image_buffer = deque(maxlen=IMAGE_BUFFER_SIZE)
-    image_buffer_lock = threading.Lock()
+        self._ctx = zmq.Context()
+        self._sock = self._ctx.socket(zmq.SUB)
+        self._sock.setsockopt(zmq.SUBSCRIBE, self._topic_bytes)
+        self._sock.setsockopt(zmq.RCVTIMEO, 200)
+        self._sock.setsockopt(zmq.RCVHWM, 1)  # always get latest
+        self._sock.connect(f"tcp://{host}:{port}")
 
-    state_lock = threading.Lock()
-    shared_robot_state = {
-        "qpos": None,         # (29,)
-        "hand_joints": None,  # (14,)
-    }
+        self._lock = threading.Lock()
+        self._latest = None
+        self._ref_quat = None
+        self._stop = threading.Event()
 
-    running = Event()
-    running.set()
+        self._thread = threading.Thread(target=self._recv_loop, daemon=True)
+        self._thread.start()
+        print(f"[WBCState] Subscribed to {host}:{port} topic={topic}")
 
-    sequence_done_event = Event()
-    sequence_done_event.set()
+    def _recv_loop(self):
+        while not self._stop.is_set():
+            try:
+                raw = self._sock.recv()
+                payload = raw[self._topic_len:]
+                data = msgpack.unpackb(payload, raw=False)
 
-    def make_obs(
-        frame_indices: list[int],
-        prompt: str,
-        session_id: str,
-        **kwargs,
-    ) -> dict:
-        obs: dict = {}
-        with image_buffer_lock:
-            selected = [image_buffer[i].copy() for i in frame_indices]
-        selected = np.stack(selected, axis=0)
-        if len(frame_indices) == 1:
-            selected = selected[0]
-        obs[CAMERA_KEY] = selected
+                with self._lock:
+                    self._latest = {
+                        "qpos": np.array(data["body_q_measured"], dtype=np.float32),
+                        "left_hand_q": np.array(data.get("left_hand_q_measured", [0]*7), dtype=np.float32),
+                        "right_hand_q": np.array(data.get("right_hand_q_measured", [0]*7), dtype=np.float32),
+                    }
+            except zmq.Again:
+                pass
+            except Exception as e:
+                print(f"[WBCState] Recv error: {e}")
 
-        obs["observation/qpos"] = kwargs["qpos"].astype(np.float32)
-        obs["observation/hand_joints"] = kwargs["hand_joints"].astype(np.float32)
-        obs["prompt"] = prompt
-        obs["session_id"] = session_id
-        return obs
+    def reset_ref(self):
+        """Reset the quaternion reference frame."""
+        with self._lock:
+            self._ref_quat = None
 
-    def get_observation():
-        frame = camera.get_frame()
-        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        with image_buffer_lock:
-            image_buffer.append(frame)
+    def get_state(self):
+        """
+        Returns state dict or None if no data yet.
+        State includes: qpos(29), left_hand_q(7), right_hand_q(7)
+        """
+        with self._lock:
+            if self._latest is None:
+                return None
 
-    def action_request_thread():
-        print(f"Connecting to G1 Sonic server at {HOST}:{PORT}...")
-        client = WebsocketClientPolicy(host=HOST, port=PORT)
-        metadata = client.get_server_metadata()
-        print(f"Server metadata: {metadata}")
+            qpos = self._latest["qpos"].copy()
+            left_hand_q = self._latest["left_hand_q"].copy()
+            right_hand_q = self._latest["right_hand_q"].copy()
+
+            return {
+                "qpos": qpos,
+                "left_hand_q": left_hand_q,
+                "right_hand_q": right_hand_q,
+            }
+
+    def close(self):
+        self._stop.set()
+        if self._sock:
+            self._sock.close()
+        self._ctx.term()
+
+
+
+class TokenPublisher:
+    """ZMQ publisher for token-only streaming (Protocol v4)."""
+
+    def __init__(self, host="*", port=5556, topic="pose"):
+        self._context = zmq.Context()
+        self._socket = self._context.socket(zmq.PUB)
+        self._socket.bind(f"tcp://{host}:{port}")
+        self._topic = topic
+        self._frame_index = 0
+
+    def send_command(self, start=False, stop=False, planner=False):
+        msg = build_command_message(start=start, stop=stop, planner=planner)
+        self._socket.send(msg)
+        print(f"[TokenPublisher] Command: start={start} stop={stop} planner={planner}")
+
+    def publish_token(self, action):
+        """
+        Publish action-only message (Protocol v4).
+
+        Args:
+            action: np.ndarray of shape (14+64,) - latent vector from encoder
+        """
+        action = action.reshape(1, -1)
+        pose_data = {
+            "token_state": action[:, 14:], # (1, 64)
+            "left_hand_joints": action[:, :7], # (1, 7)
+            "right_hand_joints": action[:, 7:14], # (1, 7)
+        }
+
+        msg = pack_pose_message(pose_data, topic=self._topic, version=4)
+        self._socket.send(msg)
+        self._frame_index += 1
+
+    def stop(self):
+        if self._socket:
+            self._socket.close()
+        if self._context:
+            self._context.term()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Policy Client Manager
+# ──────────────────────────────────────────────────────────────────────────────
+
+class PolicyClientManager:
+    """Manages communication with autonomous policy server."""
+
+    def __init__(self, host, port, prompt):
+        if not POLICY_CLIENT_AVAILABLE:
+            raise RuntimeError("Policy client not available!")
+
+        self._host = host
+        self._port = port
+        self._prompt = prompt
+        self._client = None
+        self._session_id = None
+
+    def connect(self):
+        """Connect to policy server and initialize session."""
+        print(f"[PolicyClient] Connecting to {self._host}:{self._port}...")
+        self._client = WebsocketClientPolicy(host=self._host, port=self._port)
+
+        metadata = self._client.get_server_metadata()
+        print(f"[PolicyClient] Server metadata: {metadata}")
 
         try:
             server_config = policy_server.PolicyServerConfig(**metadata)
+            print(f"[PolicyClient] Server config: {server_config}")
         except Exception as e:
-            print(f"Error parsing metadata: {e}")
+            print(f"[PolicyClient] Error parsing metadata: {e}")
             raise
 
-        print(f"Server config: {server_config}")
-
+        # Generate unique session ID
         import uuid
-        session_id = str(uuid.uuid4())
-        print(f"Session ID: {session_id}")
+        self._session_id = str(uuid.uuid4())
+        print(f"[PolicyClient] Session ID: {self._session_id}")
+        print(f"[PolicyClient] Connected successfully!")
 
+    def get_action(self, images, state):
+        """
+        Send observation to policy server and get action.
+
+        Args:
+            images: RGB images (T, H, W, 3) or (H, W, 3)
+            state: dict with robot state
+
+        Returns:
+            action dict with 'token' and 'hand_states'
+        """
+        if self._client is None:
+            raise RuntimeError("Not connected to policy server")
+
+        # Build observation dict (similar to client_AR.py)
+        obs = {
+            CAMERA_KEY: images,
+            "observation/hand_joints": np.concatenate([state["left_hand_q"], state["right_hand_q"]], axis=-1),
+            "observation/qpos": state["qpos"],
+            "prompt": self._prompt,
+            "session_id": self._session_id,
+        }
+
+        # Get action from policy server
         try:
-            # Wait for robot state
-            while True:
-                with state_lock:
-                    qpos = shared_robot_state["qpos"]
-                    hand = shared_robot_state["hand_joints"]
-                if qpos is None or hand is None:
-                    print("[VLA] Waiting for robot state...")
-                    time.sleep(1)
-                else:
-                    break
+            action_from_policy = self._client.infer(obs)
 
-            for step in range(MAX_STEPS):
-                if not running.is_set():
-                    break
+            hand_joints = action_from_policy[:, :14] # (N, 14)
+            token_ori = action_from_policy[:, 14:] # (N, 64)
 
-                sequence_done_event.wait()
+            
+            # 量化token到FSQ级别
+            token_qtz = fsq_quantize(token_ori) # (N, 64)
+            print(f"[PolicyClient] Token quantized: shape={token_ori.shape}, "
+                    f"original_range=[{token_ori.min():.4f},{token_ori.max():.4f}], "
+                    f"quantized_range=[{token_qtz.min():.4f},{token_qtz.max():.4f}]")
 
-                try:
-                    with state_lock:
-                        qpos = shared_robot_state["qpos"].copy()
-                        hand = shared_robot_state["hand_joints"].copy()
+            action = np.concatenate([hand_joints, token_qtz], axis=-1) # (N, 14+64)
 
-                    if step == 0:
-                        print("=== Initial: frame [0] ===")
-                        frame_indices = [-1]
-                        get_observation()
-                    else:
-                        frame_indices = RELATIVE_OFFSETS
-                        with image_buffer_lock:
-                            assert len(image_buffer) == ACTION_HORIZON, \
-                                f"Expected {ACTION_HORIZON} frames, got {len(image_buffer)}"
+            return action
+        except Exception as e:
+            print(f"[PolicyClient] Error getting action: {e}")
+            return None
 
-                    obs = make_obs(
-                        frame_indices=frame_indices,
-                        prompt=PROMPT,
-                        session_id=session_id,
-                        qpos=qpos,
-                        hand_joints=hand,
-                    )
-                    t0 = time.time()
-                    actions = client.infer(obs)
-                    dt = time.time() - t0
-                    _log_action(actions, dt)
-
-                    if len(actions.shape) != 2 or actions.shape[1] != ACTION_DIM:
-                        print(f"[VLA] Invalid action shape: {actions.shape}, expected (*, {ACTION_DIM})")
-                        assert False
-
-                    image_buffer.clear()
-                    with pred_action_lock:
-                        pred_action_buffer["actions"] = actions
-                        pred_action_buffer["idx"] = 0
-                    print(f"[VLA] Got {len(actions)} actions.")
-                    sequence_done_event.clear()
-
-                except Exception as e:
-                    print(f"[VLA] step {step} failed: {e}")
-                    time.sleep(1)
-
-        except KeyboardInterrupt:
-            print("\n[VLA] Ctrl+C detected, stopping...")
-        finally:
-            print("[VLA] Sending reset to server...")
+    def reset(self):
+        """Send reset signal to policy server."""
+        if self._client:
             try:
-                client.reset({})
-                print("[VLA] Reset sent.")
+                self._client.reset({})
+                print("[PolicyClient] Reset signal sent successfully.")
             except Exception as e:
-                print(f"[VLA] Failed to send reset: {e}")
-            kill_event.set()
+                print(f"[PolicyClient] Failed to send reset: {e}")
 
-    def apply_action_from_buffer():
-        """Read robot state, apply buffered action. Call at FREQ_CTRL Hz."""
-        # TODO: Read actual robot state here
-        # with state_lock:
-        #     shared_robot_state["qpos"] = robot.get_qpos()        # (29,)
-        #     shared_robot_state["hand_joints"] = robot.get_hand()  # (14,)
+    def close(self):
+        """Clean up resources."""
+        if self._client:
+            self.reset()
+            self._client = None
 
-        with pred_action_lock:
-            actions = pred_action_buffer["actions"]
-            idx = pred_action_buffer["idx"]
 
-            if actions is not None:
-                real_idx = idx // ACTION_REPEAT
-                if real_idx < len(actions):
-                    action = actions[real_idx]
-                    pred_action_buffer["idx"] += 1
+# ──────────────────────────────────────────────────────────────────────────────
+# Main Client
+# ──────────────────────────────────────────────────────────────────────────────
 
-                    next_real_idx = pred_action_buffer["idx"] // ACTION_REPEAT
-                    if next_real_idx == real_idx:
-                        get_observation()
+class TokenPolicyClient:
+    """Main client that orchestrates camera, state, policy, and ZMQ publishing."""
 
-                    if next_real_idx >= len(actions):
-                        pred_action_buffer["actions"] = None
-                        pred_action_buffer["idx"] = 0
-                        sequence_done_event.set()
+    def __init__(self, policy_host, policy_port, prompt,
+                 zmq_host, zmq_port, zmq_topic,
+                 camera_host, camera_port,
+                 wbc_host, wbc_port, wbc_topic):
+        # Initialize components
+        self._camera = RSCamera(host=camera_host, port=camera_port)
+        self._state_reader = WBCStateReader(host=wbc_host, port=wbc_port, topic=wbc_topic)
+        self._token_publisher = TokenPublisher(host=zmq_host, port=zmq_port, topic=zmq_topic)
+        self._policy_client = PolicyClientManager(host=policy_host, port=policy_port, prompt=prompt)
 
-                    # action layout: hand_joints(14) + token(64)
-                    hand_joints_cmd = action[0:14]
-                    token_cmd = action[14:78]
+        # Threading components
+        self._running = threading.Event()
+        self._sequence_done_event = threading.Event()
 
-                    # TODO: Apply hand_joints_cmd and token_cmd to robot
-                    # robot.set_hand_joints(hand_joints_cmd)
-                    # robot.apply_token(token_cmd)
+        self._pending_chunk: np.ndarray | None = None  # latest chunk from inference worker
+        self._chunk_lock = threading.Lock()
 
-    # ---- Main loop ----
-    vla_thread = threading.Thread(target=action_request_thread, daemon=True)
-    vla_thread.start()
+        self.image_buffer = deque(maxlen=IMAGE_BUFFER_SIZE)
+        self.image_buffer_lock = threading.Lock()
 
-    print("[CTRL] Starting control loop...")
-    ctrl_dt = 1.0 / FREQ_CTRL
-    try:
-        while not kill_event.is_set():
-            t0 = time.time()
-            apply_action_from_buffer()
-            elapsed = time.time() - t0
-            sleep_time = ctrl_dt - elapsed
+    def start(self):
+        """Start the client."""
+        print("[TokenPolicyClient] Starting...")
+
+        # Connect to policy server
+        try:
+            self._policy_client.connect()
+        except Exception as e:
+            print(f"[TokenPolicyClient] Failed to connect to policy server: {e}")
+            return False
+
+        self._running.set()
+
+        # Background Autonomous Policy inference thread
+        self._inference_thread = threading.Thread(target=self._inference_worker, daemon=True)
+        self._inference_thread.start()
+
+        # Main 30Hz publish/execute thread
+        self._publish_thread = threading.Thread(target=self._publish_loop, daemon=True)
+        self._publish_thread.start()
+
+        print("[TokenPolicyClient] Started successfully!")
+        return True
+
+    def _get_image(self,):
+        frame = self._camera.get_frame()
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+        with self.image_buffer_lock:
+            self.image_buffer.append(frame_rgb)
+
+
+    def _get_policy_chunk(self, frame_indices):
+        """
+        Capture current observation and query policy server.
+        Returns np.ndarray of shape (N, action_dim), or None on failure.
+        """
+        
+        with self.image_buffer_lock:
+            selected = [self.image_buffer[i].copy() for i in frame_indices]  # (T, H, W, 3)
+        selected = np.stack(selected, axis=0) # (T, H, W, 3) or (1, H, W, 3)
+        if len(frame_indices) == 1:
+            selected = selected[0]  # (H, W, 3)
+
+        state = self._state_reader.get_state()
+        assert state is not None
+
+        action = self._policy_client.get_action(selected, state)
+        return action
+
+    def _log_action(self, actions: np.ndarray, dt: float) -> None:
+
+        """Pretty-print action shape, range, and timing."""
+        assert isinstance(actions, np.ndarray), f"Expected numpy array, got {type(actions)}"
+        assert actions.ndim == 2, f"Expected 2D array, got shape {actions.shape}"
+        assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
+        # assert actions.shape[-1] == 32, (
+        #     f"Expected 8 action dims (7 joints + 1 gripper), got {actions.shape[-1]}"
+        # )
+        print(
+            f"  Action shape: {actions.shape}, "
+            f"range: [{actions.min():.4f}, {actions.max():.4f}], "
+            f"time: {dt:.2f}s"
+        )
+
+    def _inference_worker(self):
+        """
+        Background thread: waits for an inference request, runs policy, posts result.
+        Retries automatically on failure.
+        """
+
+        # wait for state ready
+        while True:
+            time.sleep(1)
+            state = self._state_reader.get_state()
+            if state is not None:
+                break
+            print("[VLA] robot state is empty, waiting for robot state to be updated...")
+
+        
+        step = 0 # step counter
+        while self._running.is_set():
+            self._sequence_done_event.wait()
+            try:
+                # Step 0: initial single frame
+                if step == 0:
+                    print(("=== Initial: frame [0] ==="))
+                    frame_indices = [-1]
+                    self._get_image() # append first image into image buffer
+
+                else:
+                    frame_indices = RELATIVE_OFFSETS # get previous 4 frames relative to current step
+                    with self.image_buffer_lock:
+                        len_image_buffer = len(self.image_buffer)
+                    assert len_image_buffer == ACTION_HORIZON, f"Expected {ACTION_HORIZON} frames in image buffer, got {len_image_buffer}"
+                
+                t0 = time.time()
+                chunk = self._get_policy_chunk(frame_indices)
+                dt = time.time() - t0
+                self._log_action(chunk, dt)
+                if chunk is not None:
+                    with self._chunk_lock:
+                        self._pending_chunk = chunk
+                    self.image_buffer.clear()
+                    step += 1
+                    self._sequence_done_event.clear()
+                else:
+                    raise RuntimeError("[Inference] Failed to get chunk.")
+            except RuntimeError as e:
+                print(f"[Inference] {e}")
+                self._running.clear()
+                return
+
+    def _publish_loop(self):
+        """
+        Main 30 Hz control loop.
+
+        State machine:
+          - EXECUTING: iterate through action chunk, one token per tick (1/30 s)
+          - WAITING:   chunk exhausted; repeat last token until new chunk arrives
+        """
+        dt = 1.0 / FREQ_POLICY  # 1/30 s
+
+        # Warm-up: send start command
+        time.sleep(1.0)
+        self._token_publisher.send_command(start=True, stop=False, planner=True)
+        time.sleep(0.2)
+
+        # Request and block until first chunk arrives
+        print("[PublishLoop] Requesting first policy inference...")
+        self._sequence_done_event.set()
+        while True:
+            if not self._sequence_done_event.is_set(): # means inference done
+                with self._chunk_lock:
+                    chunk = self._pending_chunk
+                break
+            else:
+                time.sleep(5)
+
+
+        idx = 0
+        using_last_action = False
+        print(f"[PublishLoop] First chunk: shape={chunk.shape}. Starting execution.")
+
+        while self._running.is_set():
+            t_start = time.perf_counter()
+
+            if idx < len(chunk):
+                # ── EXECUTING ──────────────────────────────────────────────
+                action = chunk[idx]
+                last_action = action.copy()
+                idx += 1
+                using_last_action = False
+            else:
+                # ── WAITING for next chunk ─────────────────────────────────
+                action = last_action
+
+                # First tick after chunk exhausted (1/30s after last token was sent):
+                # now capture observation and trigger policy inference
+                print(f"[PublishLoop] Chunk done ({len(chunk)} tokens), "
+                        f"triggering policy inference...")
+
+                self._sequence_done_event.set()
+                if not self._sequence_done_event.is_set(): # means inference done
+                    with self._chunk_lock:
+                        chunk = self._pending_chunk
+                    idx = 0
+                    print(f"[PublishLoop] New chunk received: shape={chunk.shape}. "
+                          f"Resuming execution.")
+                    
+                    # don't wait, directly execute the first action
+                    action = chunk[idx]
+                    last_action = action.copy()
+                    idx += 1
+                    using_last_action = False
+                else:
+                    using_last_action = True
+
+            self._token_publisher.publish_token(action)
+            
+            # Maintain 30 Hz with absolute time alignment
+            t_next = t_start + dt
+            sleep_time = t_next - time.perf_counter()
             if sleep_time > 0:
                 time.sleep(sleep_time)
-    except KeyboardInterrupt:
-        print("\n[CTRL] Ctrl+C, shutting down...")
-        running.clear()
-        kill_event.set()
+            
+            if not using_last_action:
+                self._get_image()
 
-    vla_thread.join(timeout=5)
-    print("[CTRL] Done.")
+    def stop(self):
+        """Stop the client."""
+        print("[TokenPolicyClient] Stopping...")
+        self._running.clear()
+
+        # Send stop command
+        self._token_publisher.send_command(start=False, stop=True, planner=False)
+
+        # Wait for threads to finish
+        time.sleep(0.5)
+
+        # Clean up
+        self._camera.close()
+        self._state_reader.close()
+        self._token_publisher.stop()
+        self._policy_client.close()
+
+        print("[TokenPolicyClient] Stopped!")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Entry Point
+# ──────────────────────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Client that queries autonomous policy server and sends tokens to onnx policy"
+    )
+    parser.add_argument("--policy-host", type=str, default=DEFAULT_POLICY_HOST,
+                       help="Policy server host (default: localhost)")
+    parser.add_argument("--policy-port", type=int, default=DEFAULT_POLICY_PORT,
+                       help="Policy server port (default: 8014)")
+    parser.add_argument("--prompt", type=str, required=True,
+                       help="Task prompt for policy server")
+
+    parser.add_argument("--zmq-host", type=str, default=DEFAULT_ZMQ_HOST,
+                       help="ZMQ publisher bind host (default: *)")
+    parser.add_argument("--zmq-port", type=int, default=DEFAULT_ZMQ_PORT,
+                       help="ZMQ publisher port (default: 5556)")
+    parser.add_argument("--zmq-topic", type=str, default=DEFAULT_ZMQ_TOPIC,
+                       help="ZMQ topic (default: pose)")
+
+    parser.add_argument("--camera-host", type=str, default=REALSENSE_HOST,
+                       help="RSCamera server host (default: 192.168.123.164)")
+    parser.add_argument("--camera-port", type=int, default=REALSENSE_PORT,
+                       help="RSCamera server port (default: 5558)")
+
+    parser.add_argument("--wbc-host", type=str, default=WBC_HOST,
+                       help="WBC state publisher host (default: localhost)")
+    parser.add_argument("--wbc-port", type=int, default=WBC_PORT,
+                       help="WBC state publisher port (default: 5557)")
+    parser.add_argument("--wbc-topic", type=str, default=WBC_TOPIC,
+                       help="WBC state topic (default: g1_debug)")
+
+    args = parser.parse_args()
+
+    # Create and start client
+    client = TokenPolicyClient(
+        policy_host=args.policy_host,
+        policy_port=args.policy_port,
+        prompt=args.prompt,
+        zmq_host=args.zmq_host,
+        zmq_port=args.zmq_port,
+        zmq_topic=args.zmq_topic,
+        camera_host=args.camera_host,
+        camera_port=args.camera_port,
+        wbc_host=args.wbc_host,
+        wbc_port=args.wbc_port,
+        wbc_topic=args.wbc_topic,
+    )
+
+    try:
+        if not client.start():
+            print("Failed to start client")
+            return
+
+        print("[Main] Running. Press Ctrl+C to stop.")
+        while True:
+            time.sleep(1)
+
+    except KeyboardInterrupt:
+        print("\n[Main] Caught Ctrl+C, stopping...")
+    finally:
+        client.stop()
 
 
 if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="G1 Sonic real-robot client")
-    parser.add_argument("--host", type=str, default="localhost")
-    parser.add_argument("--port", type=int, default=5000)
-    parser.add_argument("--prompt", type=str, default="pour water")
-    args = parser.parse_args()
-
-    HOST = args.host
-    PORT = args.port
-    PROMPT = args.prompt
-
     main()
