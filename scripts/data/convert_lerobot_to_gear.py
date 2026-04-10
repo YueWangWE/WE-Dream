@@ -62,7 +62,7 @@ VALID_EMBODIMENT_TAGS = [
     "real_panda_single_arm", "hot3d_hands_only",
     "gr1_unified", "robocasa_gr1_arms_waist_fourier_hands",
     "agibot", "lapa", "oxe_mutex", "oxe_roboset", "oxe_plex",
-    "dream", "yam", "xdof",
+    "dream", "dream_pretrain", "yam", "xdof",
     "g1_head_single", "g1_sonic",
     "gr1_unified_segmentation", "language_table_sim", "gr1_isaac",
     "sim_behavior_r1_pro", "mecka_hands", "real_r1_pro_sharpa", "real_teleop_g1",
@@ -220,33 +220,148 @@ def build_modality_json(
 # Stats computation
 # ---------------------------------------------------------------------------
 
-def compute_stats(parquet_paths: list[Path], columns: list[str]) -> dict:
-    """Compute mean/std/min/max/q01/q99 for numeric columns across all episodes."""
-    all_data: dict[str, list] = {col: [] for col in columns}
-    for pp in tqdm(parquet_paths, desc="Computing stats"):
+def compute_all_metadata(
+    parquet_paths: list[Path],
+    columns: list[str],
+    task_key: str | None,
+) -> tuple[dict, list[dict], list[dict]]:
+    """Single-pass computation of stats, tasks, and episodes.
+
+    Returns (stats_dict, tasks_list, episodes_list).
+
+    Uses Welford for mean/std, streaming min/max, and appends to binary
+    files on disk for exact quantiles -- all in one traversal.
+    """
+    import tempfile
+
+    tmpdir_obj = tempfile.TemporaryDirectory()
+    tmpdir = tmpdir_obj.name
+
+    # --- Stats accumulators ---
+    n_count: dict[str, int] = {col: 0 for col in columns}
+    dim_map: dict[str, int] = {}
+    mean_acc: dict[str, np.ndarray | None] = {col: None for col in columns}
+    M2_acc: dict[str, np.ndarray | None] = {col: None for col in columns}
+    min_acc: dict[str, np.ndarray | None] = {col: None for col in columns}
+    max_acc: dict[str, np.ndarray | None] = {col: None for col in columns}
+    bin_files: dict[str, list] = {}
+
+    # --- Tasks & episodes accumulators ---
+    task_set: dict[str, int] = {}
+    episodes: list[dict] = []
+
+    for ep_idx, pp in enumerate(tqdm(parquet_paths, desc="Computing metadata")):
         df = pd.read_parquet(pp)
+
+        # --- Stats ---
         for col in columns:
             if col not in df.columns:
                 continue
-            arr = np.stack(df[col].values)
+            arr = np.stack(df[col].values).astype(np.float64)
             if arr.ndim == 1:
                 arr = arr.reshape(-1, 1)
-            all_data[col].append(arr)
+
+            if col not in dim_map:
+                dim_map[col] = arr.shape[1]
+                bin_files[col] = []
+                for d in range(arr.shape[1]):
+                    f = open(Path(tmpdir) / f"{col}_d{d}.bin", "ab")
+                    bin_files[col].append(f)
+
+            # Batch Welford
+            batch_n = arr.shape[0]
+            batch_mean = arr.mean(axis=0)
+            batch_var = arr.var(axis=0) * batch_n
+            old_n = n_count[col]
+            new_n = old_n + batch_n
+            if mean_acc[col] is None:
+                mean_acc[col] = batch_mean.copy()
+                M2_acc[col] = batch_var.copy()
+            else:
+                delta = batch_mean - mean_acc[col]
+                mean_acc[col] = (old_n * mean_acc[col] + batch_n * batch_mean) / new_n
+                M2_acc[col] = M2_acc[col] + batch_var + delta ** 2 * old_n * batch_n / new_n
+            n_count[col] = new_n
+
+            batch_min = arr.min(axis=0)
+            batch_max = arr.max(axis=0)
+            if min_acc[col] is None:
+                min_acc[col] = batch_min.copy()
+                max_acc[col] = batch_max.copy()
+            else:
+                np.minimum(min_acc[col], batch_min, out=min_acc[col])
+                np.maximum(max_acc[col], batch_max, out=max_acc[col])
+
+            for d, f in enumerate(bin_files[col]):
+                arr[:, d].tofile(f)
+
+        # --- Tasks ---
+        ep_tasks: list[str] = []
+        if task_key and task_key in df.columns:
+            for val in df[task_key].unique():
+                text = str(val) if not isinstance(val, str) else val
+                if text not in task_set:
+                    task_set[text] = len(task_set)
+                if text:
+                    ep_tasks.append(text)
+        if not ep_tasks:
+            ep_tasks = [""]
+
+        # --- Episodes ---
+        episodes.append({
+            "episode_index": ep_idx,
+            "tasks": ep_tasks,
+            "length": len(df),
+        })
+
+    # Close all binary files
+    for col in bin_files:
+        for f in bin_files[col]:
+            f.close()
+
+    # Compute exact quantiles from disk
+    quantiles: dict[str, dict] = {}
+    for col in columns:
+        if n_count[col] == 0:
+            continue
+        dim = dim_map[col]
+        total_n = n_count[col]
+        q01_vals = np.zeros(dim)
+        q99_vals = np.zeros(dim)
+        for d in range(dim):
+            mm = np.memmap(
+                Path(tmpdir) / f"{col}_d{d}.bin",
+                dtype=np.float64, mode="r+", shape=(total_n,),
+            )
+            mm.sort()
+            q01_vals[d] = float(mm[int(total_n * 0.01)])
+            q99_vals[d] = float(mm[int(min(total_n * 0.99, total_n - 1))])
+            del mm
+        quantiles[col] = {"q01": q01_vals, "q99": q99_vals}
+
+    tmpdir_obj.cleanup()
 
     stats = {}
     for col in columns:
-        if not all_data[col]:
+        if n_count[col] == 0:
             continue
-        data = np.concatenate(all_data[col], axis=0).astype(np.float64)
+        variance = M2_acc[col] / n_count[col] if n_count[col] > 1 else np.zeros_like(mean_acc[col])
         stats[col] = {
-            "mean": np.mean(data, axis=0).tolist(),
-            "std": np.std(data, axis=0).tolist(),
-            "min": np.min(data, axis=0).tolist(),
-            "max": np.max(data, axis=0).tolist(),
-            "q01": np.quantile(data, 0.01, axis=0).tolist(),
-            "q99": np.quantile(data, 0.99, axis=0).tolist(),
+            "mean": mean_acc[col].tolist(),
+            "std": np.sqrt(variance).tolist(),
+            "min": min_acc[col].tolist(),
+            "max": max_acc[col].tolist(),
+            "q01": quantiles[col]["q01"].tolist(),
+            "q99": quantiles[col]["q99"].tolist(),
         }
-    return stats
+
+    # Build tasks list
+    if not task_set:
+        tasks = [{"task_index": 0, "task": ""}]
+    else:
+        tasks = [{"task_index": idx, "task": text} for text, idx in sorted(task_set.items(), key=lambda x: x[1])]
+
+    return stats, tasks, episodes
 
 
 def compute_relative_stats(
@@ -542,20 +657,35 @@ def main():
         sys.exit(1)
     log.info("  Found %d parquet files", len(parquet_paths))
 
-    # 5. Compute stats.json
+    # 5. Compute stats + tasks + episodes in a single pass
     stats_path = meta_dir / "stats.json"
+    tasks_path = meta_dir / "tasks.jsonl"
+    episodes_path = meta_dir / "episodes.jsonl"
+
     numeric_cols = detected["state"] + detected["action"]
     if "timestamp" in info.get("features", {}):
         numeric_cols.append("timestamp")
 
-    if stats_path.exists() and not args.force:
-        log.info("  stats.json already exists, skipping")
-    else:
-        log.info("  Computing dataset statistics...")
-        stats = compute_stats(parquet_paths, numeric_cols)
+    need_compute = args.force or not (stats_path.exists() and tasks_path.exists() and episodes_path.exists())
+    if need_compute:
+        log.info("  Computing stats, tasks, and episodes (single pass)...")
+        stats, tasks, episodes = compute_all_metadata(parquet_paths, numeric_cols, task_key)
+
         with open(stats_path, "w") as f:
             json.dump(stats, f, indent=4)
         log.info("  Wrote stats.json (%d features)", len(stats))
+
+        with open(tasks_path, "w") as f:
+            for t in tasks:
+                f.write(json.dumps(t) + "\n")
+        log.info("  Wrote tasks.jsonl (%d tasks)", len(tasks))
+
+        with open(episodes_path, "w") as f:
+            for ep in episodes:
+                f.write(json.dumps(ep) + "\n")
+        log.info("  Wrote episodes.jsonl (%d episodes)", len(episodes))
+    else:
+        log.info("  stats.json, tasks.jsonl, episodes.jsonl already exist, skipping")
 
     # 6. Compute relative_stats_dreamzero.json
     rel_stats_path = meta_dir / "relative_stats_dreamzero.json"
@@ -576,35 +706,6 @@ def main():
                 log.warning("  No relative stats computed (check key names match between state and action)")
     else:
         log.info("  Skipping relative stats (no --relative-action-keys provided)")
-
-    # 7. Build tasks.jsonl
-    tasks_path = meta_dir / "tasks.jsonl"
-    if tasks_path.exists() and not args.force:
-        log.info("  tasks.jsonl already exists, skipping")
-    else:
-        tasks = build_tasks(parquet_paths, task_key)
-        with open(tasks_path, "w") as f:
-            for t in tasks:
-                f.write(json.dumps(t) + "\n")
-        log.info("  Wrote tasks.jsonl (%d tasks)", len(tasks))
-
-    # 8. Build episodes.jsonl
-    episodes_path = meta_dir / "episodes.jsonl"
-    if episodes_path.exists() and not args.force:
-        log.info("  episodes.jsonl already exists, skipping")
-    else:
-        tasks = []
-        if tasks_path.exists():
-            with open(tasks_path) as f:
-                for line in f:
-                    tasks.append(json.loads(line.strip()))
-        if not tasks:
-            tasks = [{"task_index": 0, "task": ""}]
-        episodes = build_episodes(parquet_paths, info, task_key, tasks)
-        with open(episodes_path, "w") as f:
-            for ep in episodes:
-                f.write(json.dumps(ep) + "\n")
-        log.info("  Wrote episodes.jsonl (%d episodes)", len(episodes))
 
     # 9. Validation
     warnings = validate_dataset(output_path, info, modality)

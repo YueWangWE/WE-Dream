@@ -122,6 +122,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC.value]:
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
+                        processed_item = "A single-view video shows that a human " + processed_item.lower()
                     else:
                         raise ValueError(f"Embodiment ID {elem['embodiment_id']} not supported.")
                     output_values.append(processed_item)  
@@ -150,6 +152,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC.value]:
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
+                        item = "A single-view video shows that a human " + str(item).lower()
                     else:
                         raise ValueError(f"Embodiment ID {elem['embodiment_id']} not supported.")
                     output_values.append(item)
@@ -164,6 +168,12 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
             batch['text_attention_mask_negative'] = mask
         else:
             values = [elem[key] for elem in features]
+            shapes = [v.shape for v in values if hasattr(v, 'shape')]
+            if shapes and len(set(shapes)) > 1:
+                raise ValueError(
+                    f"Shape mismatch in collate for key='{key}': "
+                    f"shapes={shapes[:8]}, embodiment_ids={[e.get('embodiment_id','?') for e in features[:8]]}"
+                )
             batch[key] = torch.from_numpy(np.stack(values))
     return batch
 

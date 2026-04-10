@@ -943,6 +943,46 @@ class BaseExperiment(ABC):
         return trainer
 
     def train(self):
+        # Compute and persist epoch / steps info.
+        import json as _json
+        train_dl = self.trainer.get_train_dataloader()
+        steps_per_epoch = len(train_dl)
+        # Compute real data stats from the underlying datasets
+        real_total_steps = 0
+        real_num_shards = 0
+        shard_sampling_rate = None
+        if hasattr(self.train_dataset, 'datasets'):
+            for ds in self.train_dataset.datasets:
+                if hasattr(ds, 'shard_lengths'):
+                    real_total_steps += int(sum(ds.shard_lengths))
+                    real_num_shards += len(ds.shard_lengths)
+            if hasattr(self.train_dataset, 'shard_sampling_rate'):
+                shard_sampling_rate = float(self.train_dataset.shard_sampling_rate)
+        global_bs = (
+            self.training_args.per_device_train_batch_size
+            * self.training_args.world_size
+            * self.training_args.gradient_accumulation_steps
+        )
+        real_steps_per_epoch = int(real_total_steps * (shard_sampling_rate or 1.0)) // global_bs if global_bs > 0 else 0
+        train_info = {
+            "dataset_len_schedule": len(self.train_dataset),
+            "steps_per_epoch_schedule": steps_per_epoch,
+            "real_total_steps": real_total_steps,
+            "real_num_shards": real_num_shards,
+            "shard_sampling_rate": shard_sampling_rate,
+            "real_steps_per_epoch": real_steps_per_epoch,
+            "global_batch_size": global_bs,
+            "per_device_train_batch_size": self.training_args.per_device_train_batch_size,
+            "world_size": self.training_args.world_size,
+            "gradient_accumulation_steps": self.training_args.gradient_accumulation_steps,
+            "max_steps": self.training_args.max_steps,
+        }
+        output_dir = Path(self.training_args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        train_info_path = output_dir / "train_info.json"
+        with open(train_info_path, "w") as _f:
+            _json.dump(train_info, _f, indent=2)
+        print(f"[info] real_steps_per_epoch={real_steps_per_epoch}, global_bs={global_bs}, wrote {train_info_path}", flush=True)
         # Start training.
         self.trainer.train(resume_from_checkpoint=self.resume_from_checkpoint)
         self.trainer.save_state()

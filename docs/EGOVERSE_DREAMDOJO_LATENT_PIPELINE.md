@@ -102,7 +102,7 @@ print('Merged', sum(len(t) for t in tables), 'rows')
 ```bash
 python scripts/data/convert_30hz_manifest_to_lerobot.py \
   --index_jsonl data/egoverse/index/egoverse_index.jsonl \
-  --latent_file data/egoverse/manifests/dreamdojo_latent_actions.parquet \
+  --latent_file data/egoverse/manifests/lam_shards_30hz_16 \
   --frame_source egoverse_zarr \
   --video_mode reencode \
   --num_workers 16 \

@@ -440,7 +440,7 @@ def _load_latent_table_from_shards(
 
 
 def _pick_task_text(df: pd.DataFrame, fallback: str) -> str:
-    for key in ("task", "active_prompt", "annotation.task"):
+    for key in ("active_prompt", "annotation.task", "task"):
         if key in df.columns:
             vals = df[key].dropna().astype(str)
             vals = vals[vals.str.strip() != ""]
@@ -520,16 +520,13 @@ def _write_video(frames_bgr: list[np.ndarray], out: Path, fps: float) -> tuple[i
         raise ValueError("No frames to write")
     h, w = frames_bgr[0].shape[:2]
     out.parent.mkdir(parents=True, exist_ok=True)
-    writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
-    if not writer.isOpened():
-        raise RuntimeError(f"Failed to open video writer: {out}")
-    try:
-        for fr in frames_bgr:
-            if fr.shape[:2] != (h, w):
-                fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_LINEAR)
-            writer.write(fr)
-    finally:
-        writer.release()
+    import imageio.v3 as iio
+    frames_rgb = []
+    for fr in frames_bgr:
+        if fr.shape[:2] != (h, w):
+            fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_LINEAR)
+        frames_rgb.append(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))
+    iio.imwrite(out, frames_rgb, fps=fps, codec="libx264")
     return h, w
 
 
@@ -585,56 +582,45 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
         else:
             cap.release()
     else:
-        writer: cv2.VideoWriter | None = None
-        h_w: int | None = None
-        w_w: int | None = None
+        import imageio.v3 as iio
+        frames_bgr: list[np.ndarray] = []
 
-        def _write_frame(fr: np.ndarray) -> None:
-            nonlocal writer, h_w, w_w
-            if writer is None:
-                h_w, w_w = fr.shape[:2]
-                writer = cv2.VideoWriter(
-                    str(video_path), cv2.VideoWriter_fourcc(*"mp4v"), float(fps), (w_w, h_w)
-                )
-                if not writer.isOpened():
-                    raise RuntimeError(f"Failed to open video writer: {video_path}")
-            assert h_w is not None and w_w is not None
-            if fr.shape[:2] != (h_w, w_w):
-                fr = cv2.resize(fr, (w_w, h_w), interpolation=cv2.INTER_LINEAR)
-            writer.write(fr)
-
-        try:
-            if frame_source == "mp4":
-                cap = cv2.VideoCapture(src_path)
-                if not cap.isOpened():
-                    raise RuntimeError(f"Failed to open mp4: {src_path}")
-                try:
-                    cur_pos = int(frame_ids[0])
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, cur_pos)
-                    for fid in frame_ids:
-                        if fid < cur_pos:
-                            cap.set(cv2.CAP_PROP_POS_FRAMES, int(fid))
-                            cur_pos = int(fid)
-                        while cur_pos < fid:
-                            ok, _ = cap.read()
-                            if not ok:
-                                raise RuntimeError(f"Failed to skip frame {cur_pos} from {src_path}")
-                            cur_pos += 1
-                        ok, frame = cap.read()
-                        if not ok or frame is None:
-                            raise RuntimeError(f"Failed to decode frame {fid} from {src_path}")
-                        _write_frame(frame)
-                        cur_pos += 1
-                finally:
-                    cap.release()
-            else:
-                zr = ZarrFrontReader(src_path)
+        if frame_source == "mp4":
+            cap = cv2.VideoCapture(src_path)
+            if not cap.isOpened():
+                raise RuntimeError(f"Failed to open mp4: {src_path}")
+            try:
+                cur_pos = int(frame_ids[0])
+                cap.set(cv2.CAP_PROP_POS_FRAMES, cur_pos)
                 for fid in frame_ids:
-                    _write_frame(zr.read_frame(int(fid)))
-        finally:
-            if writer is not None:
-                writer.release()
-        if h_w is not None and w_w is not None:
+                    if fid < cur_pos:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, int(fid))
+                        cur_pos = int(fid)
+                    while cur_pos < fid:
+                        ok, _ = cap.read()
+                        if not ok:
+                            raise RuntimeError(f"Failed to skip frame {cur_pos} from {src_path}")
+                        cur_pos += 1
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        raise RuntimeError(f"Failed to decode frame {fid} from {src_path}")
+                    frames_bgr.append(frame)
+                    cur_pos += 1
+            finally:
+                cap.release()
+        else:
+            zr = ZarrFrontReader(src_path)
+            for fid in frame_ids:
+                frames_bgr.append(zr.read_frame(int(fid)))
+
+        if frames_bgr:
+            h_w, w_w = frames_bgr[0].shape[:2]
+            frames_rgb = []
+            for fr in frames_bgr:
+                if fr.shape[:2] != (h_w, w_w):
+                    fr = cv2.resize(fr, (w_w, h_w), interpolation=cv2.INTER_LINEAR)
+                frames_rgb.append(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))
+            iio.imwrite(video_path, frames_rgb, fps=fps, codec="libx264")
             image_hw = (h_w, w_w)
 
     # Write parquet.
@@ -925,7 +911,7 @@ def main() -> None:
                 "names": ["height", "width", "channel"],
                 "video_info": {
                     "video.fps": float(args.fps),
-                    "video.codec": "mp4v",
+                    "video.codec": "h264",
                     "video.pix_fmt": "yuv420p",
                     "video.is_depth_map": False,
                     "has_audio": False,

@@ -59,7 +59,7 @@ PIDS=()
         --shard_idx \${SHARD_ID} --num_shards ${TOTAL_SHARDS} \
         --resume \
         --output_parquet ${SHARD_DIR}/shard_\${SHARD_ID}.parquet; \
-    } 2>&1 | tr -d '\\000' > ${SHARD_DIR}/shard_\${SHARD_ID}.log &
+    } 2>&1 | stdbuf -oL tr -d '\\000' > ${SHARD_DIR}/shard_\${SHARD_ID}.log &
     PIDS+=(\$!)
     echo \"  shard \${SHARD_ID} -> cuda:\${GPU_ID} (pid \$!)\"
 done

@@ -86,14 +86,39 @@ tail -3 data/egodex/manifests/lam_shards/shard_*.log
 全部完成后手动 merge：
 
 ```bash
-python -c "
-import pyarrow.parquet as pq, pyarrow as pa
+# python -c "
+# import pyarrow.parquet as pq, pyarrow as pa
+# from pathlib import Path
+# files = sorted(Path('data/egodex/manifests/lam_shards_30hz').glob('shard_*.parquet'))
+# tables = [pq.read_table(f) for f in files if f.stat().st_size > 0]
+# pq.write_table(pa.concat_tables(tables), 'data/egodex/manifests/dreamdojo_latent_actions.parquet')
+# print('Merged', sum(len(t) for t in tables), 'rows')
+# "
+
+python - <<'EOF'
+import pyarrow.parquet as pq
 from pathlib import Path
+
 files = sorted(Path('data/egodex/manifests/lam_shards_30hz').glob('shard_*.parquet'))
-tables = [pq.read_table(f) for f in files if f.stat().st_size > 0]
-pq.write_table(pa.concat_tables(tables), 'data/egodex/manifests/dreamdojo_latent_actions.parquet')
-print('Merged', sum(len(t) for t in tables), 'rows')
-"
+files = [f for f in files if f.stat().st_size > 0]
+out = 'data/egodex/manifests/dreamdojo_latent_actions.parquet'
+
+writer = None
+total = 0
+for i, f in enumerate(files):
+    t = pq.read_table(f)
+    if writer is None:
+        writer = pq.ParquetWriter(out, t.schema)
+    writer.write_table(t)
+    total += len(t)
+    del t
+    print(f'[{i+1}/{len(files)}] {f.name}  cumulative={total:,}', flush=True)
+
+if writer:
+    writer.close()
+print(f'Done. Total rows: {total:,}')
+EOF
+
 ```
 
 说明：
@@ -109,7 +134,7 @@ print('Merged', sum(len(t) for t in tables), 'rows')
 ```bash
 python scripts/data/convert_30hz_manifest_to_lerobot.py \
   --index_jsonl data/egodex/index/egodex_index.jsonl \
-  --latent_file data/egodex/manifests/dreamdojo_latent_actions.parquet \
+  --latent_file data/egodex/manifests/lam_shards_30hz \
   --frame_source mp4 \
   --video_mode symlink \
   --output_root data/egodex_latent_pretrain_lerobot \
@@ -117,7 +142,8 @@ python scripts/data/convert_30hz_manifest_to_lerobot.py \
   --fps 30 \
   --state_dim 1 \
   --chunk_size 1000 \
-  --overwrite
+  --overwrite \
+  --manifest_episode_batch 5000
 ```
 
 说明：
@@ -135,7 +161,7 @@ python scripts/data/convert_lerobot_to_gear.py \
   --state-keys '{"proprio":[0,1]}' \
   --action-keys '{"latent":[0,32]}' \
   --task-key annotation.task \
-  --force
+  --force true
 ```
 
 ### Step 5: 启动 pretrain

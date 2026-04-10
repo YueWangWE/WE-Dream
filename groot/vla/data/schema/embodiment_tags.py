@@ -160,6 +160,11 @@ class EmbodimentTag(Enum):
     The datasets with DREAM actions.
     """
 
+    DREAM_PRETRAIN = "dream_pretrain"
+    """
+    Latent action pretraining on human video (EgoDex/EgoVerse).
+    """
+
     UNKNOWN = "unknown"
 
     GR1_UNIFIED_SEGMENTATION = "gr1_unified_segmentation"

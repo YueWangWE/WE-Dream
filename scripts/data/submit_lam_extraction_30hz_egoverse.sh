@@ -21,7 +21,7 @@ LAM_ROOT="./external/lam_project"
 LAM_CKPT="./DreamDojo/checkpoints/LAM_400k.ckpt"
 BATCH_SIZE=256
 OUTPUT_DIR="data/egoverse/manifests"
-SHARD_DIR="${OUTPUT_DIR}/lam_shards_30hz"
+SHARD_DIR="${OUTPUT_DIR}/lam_shards_30hz_16"
 MERGED="${OUTPUT_DIR}/dreamdojo_latent_actions.parquet"
 
 # ============ Build command ============
@@ -59,7 +59,7 @@ PIDS=()
         --shard_idx \${SHARD_ID} --num_shards ${TOTAL_SHARDS} \
         --resume \
         --output_parquet ${SHARD_DIR}/shard_\${SHARD_ID}.parquet; \
-    } 2>&1 | tr -d '\\000' > ${SHARD_DIR}/shard_\${SHARD_ID}.log &
+    } 2>&1 | stdbuf -oL tr -d '\\000' > ${SHARD_DIR}/shard_\${SHARD_ID}.log &
     PIDS+=(\$!)
     echo \"  shard \${SHARD_ID} -> cuda:\${GPU_ID} (pid \$!)\"
 done

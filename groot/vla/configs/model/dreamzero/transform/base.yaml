@@ -43,3 +43,4 @@ embodiment_tag_to_projector_index:
   real_teleop_g1: 33
   g1_head_single: 33
   g1_sonic: 34
+  dream_pretrain: 35
