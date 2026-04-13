@@ -570,7 +570,7 @@ class WANPolicyHead(ActionHead):
                 y = self.vae.encode(torch.concat([image_input, image_zeros], dim=2))
             new_image = y[:, :, 0:1]
             # y shape is B * 16 * (1+(T-1)/4) * h/8 * w/8
-            y = torch.concat([msk, y], dim=1)
+            y = torch.concat([msk, y], dim=1) # shape (B, 16+4, 9 ( for 33 frames), h/8, w/8)
         return clip_context, y, new_image
     
     def prepare_extra_input(self, latents=None):
@@ -625,21 +625,25 @@ class WANPolicyHead(ActionHead):
             videos = videos.reshape(b, t, c, h, w).permute(0, 2, 1, 3, 4)  # back to [b, c, t, h, w]
             assert videos.min() >= -1.0 and videos.max() <= 1.0, "videos must be in [-1,1] range"
             videos = videos.to(dtype=self.dtype)
+        else:
+            assert False, "videos must be uint8"
         
         # shape of B * max_length * dim
-        prompt_embs = self.encode_prompt(data["text"], data["text_attention_mask"])
+        prompt_embs = self.encode_prompt(data["text"], data["text_attention_mask"]) # shape (B, 512, 4096)
         
         latents = self.encode_video(videos, self.tiled, (self.tile_size_height, self.tile_size_width), (self.tile_stride_height, self.tile_stride_width))
 
-        print("latents shape", latents.shape, self.dtype)
+        print("latents shape", latents.shape, self.dtype) # shape (B, 16, T_latent(9 for 33 frames), H/8, W/8)
         _, _, num_frames, height, width = videos.shape
         image = videos[:, :, :1].transpose(1, 2)
 
+        # clip_feas: first frame feature encoded by clip; 
+        # ys: vae latent(first frame + zero padding) + mask, shape (B, 16+4, 9 ( for 33 frames), h/8, w/8)
         clip_feas, ys, _ = self.encode_image(image, num_frames, height, width)
 
         latents = latents.to(self._device)
         clip_feas = clip_feas.to(self._device)
-        ys = ys.to(self._device)
+        ys = ys.to(self._device) 
         prompt_embs = prompt_embs.to(self._device)
        
         # Loss
@@ -664,15 +668,16 @@ class WANPolicyHead(ActionHead):
             noise_mode = "HIGH_NOISE_EMPHASIS"
         else:
             # Original: uniform sampling over full range
-            timestep_id = torch.randint(0, self.scheduler.num_train_timesteps, (noise.shape[0], noise.shape[1]))
+            timestep_id = torch.randint(0, self.scheduler.num_train_timesteps, (noise.shape[0], noise.shape[1])) # shape (B, T_latent)
             noise_mode = "STANDARD"
         
+        # 保证同一个 block 内的所有 latent frame 使用相同的 noise timestep
         timestep_id_block = timestep_id[:, 1:].reshape(
                     timestep_id.shape[0], -1, self.num_frame_per_block)
-        timestep_id_block[:, :, 1:] = timestep_id_block[:, :, 0:1]
+        timestep_id_block[:, :, 1:] = timestep_id_block[:, :, 0:1] # shape (B, num_real_blocks=4 (when 33 frames), num_frame_per_block=2)
         
         if actions.numel() > 0:
-            noise_action = torch.randn_like(actions)
+            noise_action = torch.randn_like(actions) # shape (B, 96=24*4, D)
             assert actions.shape[1] / (noise.shape[1]-1) == (self.model.num_action_per_block // self.num_frame_per_block), f"actions.shape, {actions.shape}, noise.shape, {noise.shape}, video.shape, {videos.shape}, latents.shape, {latents.shape}"
             assert (noise.shape[1]-1) / state_features.shape[1] == (self.num_frame_per_block // self.model.num_state_per_block), f"state_features.shape, {state_features.shape}, noise.shape, {noise.shape}, video.shape, {videos.shape}, latents.shape, {latents.shape}"
             
@@ -687,8 +692,8 @@ class WANPolicyHead(ActionHead):
                 action_mode = "INDEPENDENT"
             else:
                 # Original coupled: action timestep derived from video timestep
-                timestep_action_id = timestep_id_block.repeat(1, 1, actions.shape[1]//(noise.shape[1]-1))
-                timestep_action_id = timestep_action_id.reshape(timestep_action_id.shape[0], -1)
+                timestep_action_id = timestep_id_block.repeat(1, 1, actions.shape[1]//(noise.shape[1]-1)) # shape (B, num_real_blocks=4 (when 33 frames), 24)
+                timestep_action_id = timestep_action_id.reshape(timestep_action_id.shape[0], -1) # shape (B, 4*24)
                 action_mode = "COUPLED"
             
             # Log noise mode once
@@ -706,9 +711,9 @@ class WANPolicyHead(ActionHead):
             noise_action = None
             timestep_action_id = None
             
-        timestep_id_block = timestep_id_block.reshape(timestep_id_block.shape[0], -1)
-        timestep_id = torch.concat([timestep_id[:, :1], timestep_id_block], dim=1)
-        _, num_frames, num_channels, height, width = noise.shape
+        timestep_id_block = timestep_id_block.reshape(timestep_id_block.shape[0], -1) # shape (B, 4*2)
+        timestep_id = torch.concat([timestep_id[:, :1], timestep_id_block], dim=1) # shape (B, 1+4*2)
+        _, num_frames, num_channels, height, width = noise.shape # shape (B, 9, 16, h/8, w/8)
         frame_seqlen = int(height * width / 4)
         seq_len = num_frames * frame_seqlen
 
@@ -784,7 +789,10 @@ class WANPolicyHead(ActionHead):
             if video_full_mask is not None:
                 dynamics_loss_per_sample = dynamics_loss_per_sample * video_full_mask
             weight_dynamics = dynamics_loss_per_sample * self.scheduler.training_weight(timestep.flatten(0, 1)).unflatten(0, (noise.shape[0], noise.shape[1])).to(self._device)
-            weighted_dynamics_loss = weight_dynamics.mean()
+            if video_full_mask is not None:
+                weighted_dynamics_loss = weight_dynamics.sum() / (video_full_mask.sum() + 1e-8)
+            else:
+                weighted_dynamics_loss = weight_dynamics.mean()
             
             if actions.numel() > 0:
                 action_loss_per_sample = torch.nn.functional.mse_loss(
@@ -796,14 +804,16 @@ class WANPolicyHead(ActionHead):
                 cprint("training_target_action.shape", training_target_action.shape, color="green")
                 cprint("dynamics_loss_per_sample.shape", dynamics_loss_per_sample.shape, color="green")
 
-
                 action_loss_per_sample = has_real_action[:, None, None].float() * action_loss_per_sample # apply has_real_action
                 if action_chunk_mask is not None:
                     action_loss_per_sample = action_loss_per_sample * action_chunk_mask[:, :, None]
                 weight_action = action_loss_per_sample.mean(dim=2) * self.scheduler.training_weight(
                     timestep_action.flatten(0, 1),
                 ).unflatten(0, (noise_action.shape[0], noise_action.shape[1])).to(self._device)
-                weighted_action_loss = weight_action.mean()
+                if action_chunk_mask is not None:
+                    weighted_action_loss = weight_action.sum() / (action_chunk_mask.sum() + 1e-8)
+                else:
+                    weighted_action_loss = weight_action.mean()
                 loss = weighted_dynamics_loss + weighted_action_loss
             else:
                 weighted_action_loss = torch.tensor(0.0, device=self._device)
@@ -977,6 +987,7 @@ class WANPolicyHead(ActionHead):
 
         return True
 
+    # inference function
     def lazy_joint_video_action(self, backbone_output: BatchFeature, action_input: BatchFeature, latent_video: torch.Tensor | None = None) -> BatchFeature:
         start_time = time.perf_counter()
 
