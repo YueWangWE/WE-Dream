@@ -51,7 +51,9 @@ CAMERA_FILES = {
 
 # Frame schedule constants (matching debug_inference.py)
 # RELATIVE_OFFSETS = [-23, -16, -8, 0]
-RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24] # 8 frames
+# RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24] # 8 frames
+RELATIVE_OFFSETS = [1, 8, 16, 24] # 4 frames # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
+                                  # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
 
@@ -315,16 +317,16 @@ def test_ar_droid_policy_server(
     #         logging.info(f"\033[91m    Diff: {np.abs(pred_sample - gt_sample)}\033[0m")
 
     # Subsequent chunks: send 4 frames at a time
-    last_indice = 0
+    # last_indice = 0
     for chunk_idx, frame_indices in enumerate(chunks):
-        logging.info(f"=== Chunk {chunk_idx}: original frames {frame_indices} ===")
+        logging.info(f"=== Chunk {chunk_idx}: frames {frame_indices} ===")
         current_frame = frame_indices[-1] # anchor frame
         state_curr = all_states[current_frame] if all_states is not None else None
         
         # 每次把上一次inference的最后一帧insert到最前面，这样一共1+8==9帧，有助于vae进行encode
-        frame_indices = [last_indice] + frame_indices
-        last_indice = frame_indices[-1]
-        logging.info(f"==== Inserted frames: {frame_indices}")
+        # frame_indices = [last_indice] + frame_indices
+        # last_indice = frame_indices[-1]
+        # logging.info(f"==== Inserted frames: {frame_indices}")
         obs = _make_obs_from_video(camera_frames, frame_indices, prompt, session_id, state=state_curr)
         t0 = time.time()
         actions = client.infer(obs)

@@ -31,7 +31,9 @@ import eval_utils.policy_server as policy_server
 from eval_utils.policy_client import WebsocketClientPolicy
 
 # Frame schedule constants
-RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24]  # 8 frames
+# RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24]  # 8 frames
+RELATIVE_OFFSETS = [1, 8, 16, 24] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
+                                  # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
 # g1_sonic dims
@@ -137,12 +139,15 @@ def main():
         logging.info(f"  Chunk {i}: {indices}")
 
     # Initial: [0]
-    # Chunk 0: [3, 6, 9, 12, 15, 18, 21, 24]
-    # Chunk 1: [27, 30, 33, 36, 39, 42, 45, 48]
-    # Chunk 2: [51, 54, 57, 60, 63, 66, 69, 72]
-    # Chunk 3: [75, 78, 81, 84, 87, 90, 93, 96]
-    # Chunk 4: [99, 102, 105, 108, 111, 114, 117, 120]
-    # Chunk 5: [123, 126, 129, 132, 135, 138, 141, 144]
+    # Chunk 0: [1, 8, 16, 24]
+    # Chunk 1: [25, 32, 40, 48]
+    # Chunk 2: [49, 56, 64, 72]
+    # Chunk 3: [73, 80, 88, 96]
+    # Chunk 4: [97, 104, 112, 120]
+    # Chunk 5: [121, 128, 136, 144]
+    # Chunk 6: [145, 152, 160, 168]
+
+
 
     # --- Initial single frame ---
     logging.info("=== Initial: frame [0] ===")
