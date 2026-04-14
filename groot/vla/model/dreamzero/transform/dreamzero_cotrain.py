@@ -558,7 +558,6 @@ class DreamTransform(InvertibleModalityTransform):
         transformed_data["embodiment_id"] = self.get_embodiment_tag()
 
         # Pass through num_valid_chunks so the model can mask padded chunks in the loss.
-        # When pad_to_max_frames_zero3 is off, num_valid_chunks == max_chunk_size (all valid).
         transformed_data["num_valid_chunks"] = data.get(
             "num_valid_chunks", np.array(-1, dtype=np.int32)
         )
