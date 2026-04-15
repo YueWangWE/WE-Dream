@@ -83,16 +83,12 @@ def load_info(dataset_path: Path) -> dict:
 
 
 def get_parquet_paths(dataset_path: Path, info: dict) -> list[Path]:
-    pattern = info.get("data_path", "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet")
-    total_episodes = info["total_episodes"]
-    chunks_size = info.get("chunks_size", 1000)
-    paths = []
-    for ep_idx in range(total_episodes):
-        chunk_idx = ep_idx // chunks_size
-        p = dataset_path / pattern.format(episode_chunk=chunk_idx, episode_index=ep_idx)
-        if p.exists():
-            paths.append(p)
-    return sorted(paths)
+    # Scan actual files via rglob to handle sparse idx (with holes) correctly.
+    # Using range(total_episodes) misses files whose idx >= total_episodes
+    # when the dataset has holes (deterministic-idx mode).
+    data_dir = dataset_path / "data"
+    paths = sorted(data_dir.rglob("episode_*.parquet"))
+    return paths
 
 
 def detect_features(info: dict) -> dict:
@@ -250,7 +246,9 @@ def compute_all_metadata(
     task_set: dict[str, int] = {}
     episodes: list[dict] = []
 
-    for ep_idx, pp in enumerate(tqdm(parquet_paths, desc="Computing metadata")):
+    for _enum_pos, pp in enumerate(tqdm(parquet_paths, desc="Computing metadata")):
+        # Parse actual episode_idx from filename (handles sparse idx with holes).
+        ep_idx = int(pp.stem.split("_")[-1])
         df = pd.read_parquet(pp)
 
         # --- Stats ---
@@ -468,7 +466,8 @@ def build_episodes(parquet_paths: list[Path], info: dict, task_key: str | None, 
     """Build episodes.jsonl entries."""
     task_text_to_idx = {t["task"]: t["task_index"] for t in tasks}
     episodes = []
-    for ep_idx, pp in enumerate(tqdm(parquet_paths, desc="Building episodes")):
+    for _enum_pos, pp in enumerate(tqdm(parquet_paths, desc="Building episodes")):
+        ep_idx = int(pp.stem.split("_")[-1])
         df = pd.read_parquet(pp)
         length = len(df)
 

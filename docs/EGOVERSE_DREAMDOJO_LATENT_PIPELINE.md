@@ -74,17 +74,32 @@ bash scripts/data/run_multi_gpu_lam_extraction.sh \
 bash scripts/data/submit_lam_extraction_30hz_egoverse.sh
 ```
 
-全部完成后手动 merge：
+全部完成后手动流式 merge（避免 OOM）：
 
 ```bash
-python -c "
-import pyarrow.parquet as pq, pyarrow as pa
+python - <<'EOF'
+import pyarrow.parquet as pq
 from pathlib import Path
-files = sorted(Path('data/egoverse/manifests/lam_shards_30hz').glob('shard_*.parquet'))
-tables = [pq.read_table(f) for f in files if f.stat().st_size > 0]
-pq.write_table(pa.concat_tables(tables), 'data/egoverse/manifests/dreamdojo_latent_actions.parquet')
-print('Merged', sum(len(t) for t in tables), 'rows')
-"
+
+files = sorted(Path('data/egoverse/manifests/lam_shards_30hz_16').glob('shard_*.parquet'))
+files = [f for f in files if f.stat().st_size > 0]
+out = 'data/egoverse/manifests/dreamdojo_latent_actions.parquet'
+
+writer = None
+total = 0
+for i, f in enumerate(files):
+    t = pq.read_table(f)
+    if writer is None:
+        writer = pq.ParquetWriter(out, t.schema)
+    writer.write_table(t)
+    total += len(t)
+    del t
+    print(f'[{i+1}/{len(files)}] {f.name}  cumulative={total:,}', flush=True)
+
+if writer:
+    writer.close()
+print(f'Done. Total rows: {total:,}')
+EOF
 ```
 
 说明：
@@ -100,36 +115,85 @@ print('Merged', sum(len(t) for t in tables), 'rows')
 > **注意**：EgoVerse 使用 zarr 格式，不能用 symlink 模式（需要将 zarr JPEG 帧编码为 MP4）。
 
 ```bash
+cd /lustre/fs12/portfolios/nvr/projects/nvr_av_foundations/users/yuewang/workspace/project7
+conda activate /lustre/fs12/portfolios/nvr/projects/nvr_av_foundations/users/yuewang/workspace/envs/dreamzero
 python scripts/data/convert_30hz_manifest_to_lerobot.py \
   --index_jsonl data/egoverse/index/egoverse_index.jsonl \
   --latent_file data/egoverse/manifests/lam_shards_30hz_16 \
   --frame_source egoverse_zarr \
   --video_mode reencode \
-  --num_workers 16 \
+  --num_workers 12 \
   --output_root data/egoverse_latent_pretrain_lerobot \
   --video_key front \
   --fps 30 \
   --state_dim 1 \
   --chunk_size 1000 \
-  --overwrite
+  --resume \
+  --manifest_episode_batch 3000
 ```
 
 说明：
 
+- `--latent_file` 直接指向 shard 目录，每个 batch 只读相关 shard,避免扫全表。
 - `--video_mode reencode`：zarr 帧必须重新编码为 MP4（无法 symlink）。
-- `--num_workers 16`：多进程并行编码，充分利用多核 CPU。
+- `--num_workers 24`：多进程并行编码（节点 80 核可适当调高，但 IO 争抢会限制收益）。
+- `--manifest_episode_batch 3000`：减少 latent shard 加载次数。
 - 自动过滤 <50 帧的 episode（与 Step 2 对齐）。
+
+**断点续传**：节点中断后，把 `--overwrite` 换成 `--resume` 重新提交。脚本会保留已生成的 parquet+video，自动跳过已完成的 episode。
+
+```bash
+python scripts/data/convert_30hz_manifest_to_lerobot.py \
+  --index_jsonl data/egoverse/index/egoverse_index.jsonl \
+  --latent_file data/egoverse/manifests/lam_shards_30hz_16 \
+  --frame_source egoverse_zarr \
+  --video_mode reencode \
+  --num_workers 12 \
+  --output_root data/egoverse_latent_pretrain_lerobot \
+  --video_key front \
+  --fps 30 \
+  --state_dim 1 \
+  --chunk_size 1000 \
+  --resume \
+  --manifest_episode_batch 3000
+```
+
+> **注意**：resume 依赖 `episode_idx` 和 `egoverse_index.jsonl` 行顺序对应。**不要重新生成 index JSONL** 或修改它的顺序，否则同一个 ep_uid 会被分配到不同的 episode_idx，resume 会错乱。改 `--manifest_episode_batch` 是安全的。
+
+**多节点提交（推荐，~5x 加速）**：
+
+<!-- Historical resource-allocation detail omitted. -->
+
+```bash
+bash scripts/data/submit_convert_egoverse_to_lerobot.sh
+```
+
+每个节点用 `--shard_idx=NODE_ID --num_shards=8` 处理 1/8 的 episode，共享 `output_root`，自带 `--resume`。脚本里可调：
+
+<!-- Historical resource-allocation detail omitted. -->
+- `NUM_WORKERS_PER_NODE`（默认 12）
+- `MANIFEST_BATCH`（默认 3000）
+
+监控：
+```bash
+tail -f data/egoverse_latent_pretrain_lerobot/convert_logs/node_0.log
+
+find data/egoverse_latent_pretrain_lerobot -name "*.tmp" -delete
+
+```
+
+> 多节点 + resume 完全安全：`episode_idx` 全局递增，不同节点处理不同 idx，文件名不冲突。如果某个节点中断，重新提交会自动跳过已完成 episode。
 
 ### Step 4: 生成 GEAR 元数据
 
 ```bash
 python scripts/data/convert_lerobot_to_gear.py \
   --dataset-path data/egoverse_latent_pretrain_lerobot \
-  --embodiment-tag dream \
+  --embodiment-tag dream_pretrain \
   --state-keys '{"proprio":[0,1]}' \
   --action-keys '{"latent":[0,32]}' \
   --task-key annotation.task \
-  --force
+  --force true
 ```
 
 ### Step 5: 启动 pretrain
