@@ -139,6 +139,14 @@ class WANPolicyHeadConfig(PretrainedConfig):
     use_vlln: bool = field(default=True)
     defer_lora_injection: bool = field(default=False, metadata={"help": "Defer LoRA injection until after loading pretrained weights."})
 
+    action_attend_video_ratio: float = field(
+        default=1.0,
+        metadata={"help": "Probability that action attends to noisy video during training. "
+                  "1.0 = always attend (default/original behavior), "
+                  "0.0 = never attend, "
+                  "0.5 = 50% of samples attend to video."},
+    )
+
     vl_self_attention_cfg: dict = field(default=None)
     text_encoder_cfg: dict = field(default=None)
     image_encoder_cfg: dict = field(default=None)
@@ -320,6 +328,11 @@ class WANPolicyHead(ActionHead):
         self.defer_lora_injection = config.defer_lora_injection
         print("defer_lora_injection@@", self.defer_lora_injection)
         self.set_trainable_parameters(config.tune_projector, config.tune_diffusion_model)
+        # When True, lazy_joint_video_action skips video denoising entirely and
+        # only returns action predictions. Requires action_attend_to_noisy_video=False
+        # on the underlying CausalWanModel so action quality is not degraded.
+        self.action_only_inference: bool = False
+        self.action_attend_to_noisy_video: bool = True
 
     def set_trainable_parameters(self, tune_projector: bool, tune_diffusion_model: bool):
         self.tune_projector = tune_projector
@@ -593,7 +606,7 @@ class WANPolicyHead(ActionHead):
             param.data = param.to(torch.float32)
         return model
 
-    def forward(self, backbone_output: BatchFeature, action_input: BatchFeature) -> BatchFeature:
+    def forward(self, backbone_output: BatchFeature, action_input: BatchFeature, action_attend_to_noisy_video: bool | None = None) -> BatchFeature:
         # Set frozen modules to eval
         self.set_frozen_modules_to_eval_mode()
 
@@ -713,9 +726,9 @@ class WANPolicyHead(ActionHead):
             
         timestep_id_block = timestep_id_block.reshape(timestep_id_block.shape[0], -1) # shape (B, 4*2)
         timestep_id = torch.concat([timestep_id[:, :1], timestep_id_block], dim=1) # shape (B, 1+4*2)
-        _, num_frames, num_channels, height, width = noise.shape # shape (B, 9, 16, h/8, w/8)
+        _, num_latent_frames, num_channels, height, width = noise.shape # shape (B, 9, 16, h/8, w/8)
         frame_seqlen = int(height * width / 4)
-        seq_len = num_frames * frame_seqlen
+        seq_len = num_latent_frames * frame_seqlen
 
         timestep = self.scheduler.timesteps[timestep_id].to(self._device)
         noisy_latents = self.scheduler.add_noise(latents.flatten(0, 1), noise.flatten(0, 1), timestep.flatten(0, 1)).unflatten(0, (noise.shape[0], noise.shape[1]))
@@ -736,12 +749,26 @@ class WANPolicyHead(ActionHead):
 
         # Compute loss
         with torch.amp.autocast(dtype=torch.bfloat16, device_type=torch.device(self._device).type):
+            if action_attend_to_noisy_video is None and self.config.action_attend_video_ratio < 1.0:
+                flag_tensor = torch.zeros(1, dtype=torch.long, device=self._device)
+                if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
+                    flag_tensor[0] = 1 if (torch.rand(1).item() < self.config.action_attend_video_ratio) else 0
+                if torch.distributed.is_initialized():
+                    torch.distributed.broadcast(flag_tensor, src=0)
+                action_attend_to_noisy_video = bool(flag_tensor.item())
+                print(f"\033[93m[Train] action_attend_to_noisy_video={action_attend_to_noisy_video}\033[0m")
+
+            _attn_flag = {}
+            if action_attend_to_noisy_video is not None:
+                _attn_flag["action_attend_to_noisy_video"] = action_attend_to_noisy_video
+
             if actions.numel() > 0:
                 video_noise_pred, action_noise_pred = self.model(
                     noisy_latents.transpose(1, 2), timestep=timestep, clip_feature=clip_feas, y=ys, context=prompt_embs, seq_len=seq_len,
                     state=state_features, embodiment_id=embodiment_id,
                     action=noisy_actions, timestep_action=timestep_action, 
                     clean_x=latents.transpose(1, 2),
+                    **_attn_flag,
                 )
             else:
                 video_noise_pred, action_noise_pred = self.model(
@@ -749,6 +776,7 @@ class WANPolicyHead(ActionHead):
                     clip_feature=clip_feas, y=ys, context=prompt_embs, seq_len=seq_len,
                     state=state_features, embodiment_id=embodiment_id,
                     clean_x=latents.transpose(1, 2),
+                    **_attn_flag,
                 )
 
 
@@ -835,7 +863,7 @@ class WANPolicyHead(ActionHead):
         return noise
     
     def _get_caches(
-        self, kv_caches_input: list[KVCacheType],
+        self, kv_caches_input: list[KVCacheType], skip_cfg: bool = False,
     ) -> list[KVCacheType]:
         if self.ip_size > 1:
             assert self.cfg_scale != 1.0, "cfg_scale must be != 1.0 when ip_size > 1"
@@ -847,11 +875,11 @@ class WANPolicyHead(ActionHead):
         else:
             assert len(kv_caches_input) <= 2
             kv_caches = [kv_caches_input[0]]
-            if self.cfg_scale != 1.0:
+            if self.cfg_scale != 1.0 and not skip_cfg:
                 kv_caches.append(kv_caches_input[1])
         return kv_caches
 
-    def _prepare_text_inputs(self, data: BatchFeature) -> list[tuple[torch.Tensor, torch.Tensor]]:
+    def _prepare_text_inputs(self, data: BatchFeature, skip_cfg: bool = False) -> list[tuple[torch.Tensor, torch.Tensor]]:
 
         if self.ip_size > 1:
             assert self.cfg_scale != 1.0, "cfg_scale must be != 1.0 when ip_size > 1"
@@ -861,7 +889,7 @@ class WANPolicyHead(ActionHead):
                 text_inputs = [(data["text_negative"], data["text_attention_mask_negative"])]
         else:
             text_inputs = [(data["text"], data["text_attention_mask"])]
-            if self.cfg_scale != 1.0:
+            if self.cfg_scale != 1.0 and not skip_cfg:
                 text_inputs.append((data["text_negative"], data["text_attention_mask_negative"]))
         return text_inputs
 
@@ -881,12 +909,28 @@ class WANPolicyHead(ActionHead):
         kv_caches: list[KVCacheType],
         crossattn_caches: list[KVCacheType],
         kv_cache_metadata: dict[str, bool | int],
+        action_attend_to_noisy_video: bool | None = None,
+        action_only: bool = False,
+        skip_cfg: bool = False,
     ) -> list[tuple[torch.Tensor, torch.Tensor]]:
         predictions = []
         for index, prompt_emb in enumerate(context):
             kv_cache = kv_caches[index]
             crossattn_cache = crossattn_caches[index]
-            if not kv_cache_metadata["update_kv_cache"] and self.trt_engine is not None:
+
+            # when only inference action, skip cfg for uncond
+            is_uncond = (self.ip_size > 1 and self.ip_rank != 0) or (self.ip_size == 1 and index > 0)
+            if skip_cfg and is_uncond:
+                obs_noise_pred = torch.zeros_like(noisy_input)
+                action_noise_pred = torch.zeros(
+                    action.shape[0], action.shape[1], self.model.action_dim,
+                    device=action.device, dtype=action.dtype,
+                )
+                predictions.append((obs_noise_pred, action_noise_pred))
+                continue
+
+            if not kv_cache_metadata["update_kv_cache"] and self.trt_engine is not None and not action_only:
+                assert False, "why trt_engine is working?"
                 obs_noise_pred, action_noise_pred = self.trt_engine(
                     noisy_input,
                     timestep,
@@ -899,6 +943,11 @@ class WANPolicyHead(ActionHead):
                     kv_cache=kv_cache,
                 )
             else:
+                _extra_kwargs = {}
+                if action_attend_to_noisy_video is not None:
+                    _extra_kwargs["action_attend_to_noisy_video"] = action_attend_to_noisy_video
+                if action_only:
+                    _extra_kwargs["action_only"] = True
                 obs_noise_pred, action_noise_pred, updated_kv_caches = self.model(
                     noisy_input,
                     timestep,
@@ -913,6 +962,7 @@ class WANPolicyHead(ActionHead):
                     kv_cache=kv_cache,
                     crossattn_cache=crossattn_cache,
                     current_start_frame=kv_cache_metadata["start_frame"],
+                    **_extra_kwargs,
                 )
                 if kv_cache_metadata["update_kv_cache"]:
                     for block_index, updated_kv_cache in enumerate(updated_kv_caches):
@@ -921,7 +971,7 @@ class WANPolicyHead(ActionHead):
             if action_noise_pred is not None:
                 action_noise_pred = action_noise_pred.clone()
             else:
-                action_noise_pred = torch.tensor(0.0, device=obs_noise_pred.device) # dummy action noise prediction
+                action_noise_pred = torch.tensor(0.0, device=obs_noise_pred.device)
             predictions.append((obs_noise_pred, action_noise_pred))
         return self._exchange_predictions(predictions)
 
@@ -957,9 +1007,9 @@ class WANPolicyHead(ActionHead):
         assert all(isinstance(pred, tuple) for pred in output_predictions)
         return cast(list[tuple[torch.Tensor, torch.Tensor]], output_predictions)
     
-    def should_run_model(self, index, current_timestep, prev_predictions):
+    def should_run_model(self, index, current_timestep, prev_predictions, action_only=False):
 
-        if not self.dynamic_cache_schedule:
+        if not self.dynamic_cache_schedule or action_only:
             return self.dit_step_mask[index]
 
         # Always run first 2 steps to establish history
@@ -988,7 +1038,18 @@ class WANPolicyHead(ActionHead):
         return True
 
     # inference function
-    def lazy_joint_video_action(self, backbone_output: BatchFeature, action_input: BatchFeature, latent_video: torch.Tensor | None = None) -> BatchFeature:
+    def lazy_joint_video_action(self, backbone_output: BatchFeature, action_input: BatchFeature, latent_video: torch.Tensor | None = None, action_only_inference: bool | None = None, action_attend_to_noisy_video: bool | None = None) -> BatchFeature:
+        # Resolve runtime flags: parameter takes priority, then stored instance defaults.
+        _action_only_inference = self.action_only_inference if action_only_inference is None else action_only_inference
+        # action_attend_to_noisy_video=None means the model-level default will be used when
+        # passed down to _run_diffusion_steps → self.model.
+        _action_attend_to_noisy_video = self.action_attend_to_noisy_video if action_attend_to_noisy_video is None else action_attend_to_noisy_video
+
+        if _action_only_inference:
+            assert not _action_attend_to_noisy_video, (
+                "action_only_inference requires action_attend_to_noisy_video=False"
+            )
+
         start_time = time.perf_counter()
 
         # Tracking time taken on GPU for various operations.
@@ -1042,26 +1103,29 @@ class WANPolicyHead(ActionHead):
             print("current_start_frame >= local_attn_size, reset current_start_frame to 0")
             self.current_start_frame = 0
 
+        print("self.model.local_attn_size: ", self.model.local_attn_size)
+        
         if self.ip_rank == 0:
             print("videos shape", videos.shape, self.num_frames)
 
         start_text_encoder_event.record()
 
-        text_inputs = self._prepare_text_inputs(data)
+        text_inputs = self._prepare_text_inputs(data, skip_cfg=_action_only_inference)
         prompt_embs = [self.encode_prompt(text, attention_mask) for text, attention_mask in text_inputs]
 
         end_text_encoder_event.record()
         
         start_image_encoder_event.record()
 
-        _, _, num_frames, height, width = videos.shape
+        _, _, num_frames, height, width = videos.shape  # shape (B, C=3, 1 or 4 or 9, 176, 320)
         if videos.shape[2] == 4 or videos.shape[2] == 9:
-            # special case for real-world eval where language is updated
+            # special case for real-world eval where language is updated # wow!
             image = videos[:, :, -1:].transpose(1, 2)
         else:
             image = videos[:, :, :1].transpose(1, 2)
 
         if self.current_start_frame == 0:
+            print("encode the latest frame as condition image")
             clip_feas, ys, image = self.encode_image(image, self.num_frames, height, width)
             self.clip_feas = clip_feas.to(dtype=image.dtype)
             self.ys = ys.to(dtype=image.dtype)
@@ -1102,10 +1166,10 @@ class WANPolicyHead(ActionHead):
 
         noise_obs = self.generate_noise((image.shape[0], 16, self.num_frame_per_block, height//8, width//8), seed=self.seed, device='cuda', dtype=torch.bfloat16)
         noise_action = self.generate_noise((image.shape[0], self.action_horizon, self.model.action_dim), seed=self.seed, device='cuda', dtype=torch.bfloat16)
-        batch_size, num_channels, num_frames, height, width = noise_obs.shape
+        batch_size, num_channels, num_latent_frames, height, width = noise_obs.shape
         ######### Generate video #########
         frame_seqlen = int(height * width / 4)
-        seq_len = frame_seqlen * num_frames
+        seq_len = frame_seqlen * num_latent_frames
 
         image = image.transpose(1, 2)
         noise_obs = noise_obs.transpose(1, 2)
@@ -1130,9 +1194,11 @@ class WANPolicyHead(ActionHead):
         assert self.crossattn_cache_neg is not None
         kv_caches = self._get_caches(
             [self.kv_cache1, self.kv_cache_neg],
+            skip_cfg=_action_only_inference,
         )
         crossattn_caches = self._get_caches(
             [self.crossattn_cache, self.crossattn_cache_neg],
+            skip_cfg=_action_only_inference,
         )
 
         start_kv_event.record()
@@ -1242,8 +1308,7 @@ class WANPolicyHead(ActionHead):
                 dtype=torch.int64,
             ) * action_timestep
 
-            # check if we need to run the DIT step
-            should_run_model = self.should_run_model(index, current_timestep, prev_predictions)
+            should_run_model = self.should_run_model(index, current_timestep, prev_predictions, action_only=_action_only_inference)
             if should_run_model:
                 dit_compute_steps += 1
                 if self.current_start_frame + self.num_frame_per_block <= self.ys.shape[2]:
@@ -1267,11 +1332,17 @@ class WANPolicyHead(ActionHead):
                         start_frame=self.current_start_frame,
                         update_kv_cache=False,
                     ),
+                    action_attend_to_noisy_video=_action_attend_to_noisy_video,
+                    action_only=_action_only_inference,
+                    skip_cfg=_action_only_inference,
                 )
                 flow_pred_cond, flow_pred_cond_action = predictions[0]
-                flow_pred_uncond, flow_pred_uncond_action = predictions[1]
 
-                flow_pred = flow_pred_uncond + self.cfg_scale * (flow_pred_cond - flow_pred_uncond)
+                if _action_only_inference:
+                    flow_pred = None
+                else:
+                    flow_pred_uncond, flow_pred_uncond_action = predictions[1]
+                    flow_pred = flow_pred_uncond + self.cfg_scale * (flow_pred_cond - flow_pred_uncond)
                 prev_predictions.append((current_timestep, flow_pred, flow_pred_cond_action))
                 max_cache_size = 2
                 if len(prev_predictions) > max_cache_size:
@@ -1283,15 +1354,16 @@ class WANPolicyHead(ActionHead):
 
             end_diffusion_events[index].record()
 
-            # Video: denoising step (uses rescaled schedule if decoupled)
-            noisy_input = sample_scheduler.step(
-                model_output=flow_pred.transpose(1, 2),
-                timestep=video_timestep,
-                sample=noisy_input,
-                step_index=index,
-                return_dict=False,
-            )[0]
-            
+            if not _action_only_inference:
+                # Video: denoising step (uses rescaled schedule if decoupled)
+                noisy_input = sample_scheduler.step(
+                    model_output=flow_pred.transpose(1, 2),
+                    timestep=video_timestep,
+                    sample=noisy_input,
+                    step_index=index,
+                    return_dict=False,
+                )[0]
+
             # Action: always fully denoises with standard schedule (1000->0)
             noisy_input_action = sample_scheduler_action.step(
                 model_output=flow_pred_cond_action,
@@ -1301,13 +1373,20 @@ class WANPolicyHead(ActionHead):
                 return_dict=False,
             )[0]
 
-        latents = noisy_input
         latents_action = noisy_input_action
-        output = latents
 
-        if self.current_start_frame == 1:
-            output = torch.cat([image, output], dim=1)
-        self.current_start_frame += self.num_frame_per_block
+        if _action_only_inference:
+            # Video generation was skipped; advance the frame counter and return
+            # only the action prediction. The noisy_input tensor was never updated
+            # so it still holds the initial random noise — callers should not use it.
+            self.current_start_frame += self.num_frame_per_block
+            output = None
+        else:
+            latents = noisy_input
+            output = latents
+            if self.current_start_frame == 1:
+                output = torch.cat([image, output], dim=1)
+            self.current_start_frame += self.num_frame_per_block
 
         # Do torch.cuda.synchronize() to ensure all operations are completed before timing.
         # This isn't expected to affect inference performance since it's at the end of an inference step.
@@ -1332,7 +1411,8 @@ class WANPolicyHead(ActionHead):
                   f"DIT Compute Steps {dit_compute_steps} steps, "
                   f"Scheduler {scheduler_time:.2f} seconds")
 
-        return BatchFeature(data={"action_pred": latents_action, "video_pred": output.transpose(1, 2)})
+        video_pred = None if output is None else output.transpose(1, 2)
+        return BatchFeature(data={"action_pred": latents_action, "video_pred": video_pred})
     
     def cache_predict_order1(self, current_timestep, timestep_1, f1, timestep_2, f2):
         h_curr = current_timestep - timestep_1
@@ -1364,6 +1444,10 @@ class WANPolicyHead(ActionHead):
                 mode="reduce-overhead", fullgraph=True, dynamic=False,
             )(self.model._forward_blocks)
 
+            self.model._forward_action_only_blocks = torch.compile(
+                mode="reduce-overhead", fullgraph=True, dynamic=False,
+            )(self.model._forward_action_only_blocks)
+
             self.text_encoder.forward = torch.compile(
                 mode="reduce-overhead", fullgraph=True, dynamic=False,
             )(self.text_encoder.forward)
@@ -1382,6 +1466,148 @@ class WANPolicyHead(ActionHead):
             import groot.control.main.vla.tensorrt_utils as trt_utils
             model_path = LOAD_TRT_ENGINE
             self.trt_engine = trt_utils.load_tensorrt_engine(model_path, model_type="ar_14B")
+
+    @torch.inference_mode()
+    def warmup_compile(self, height: int = 176, width: int = 320, warmup_modes: str = "both"):
+        """Run dummy inference calls to trigger all torch.compile recompilations
+        upfront so that real inference never hits compilation latency.
+
+        Args:
+            height: Input image height.
+            width: Input image width.
+            warmup_modes: Which inference modes to warm up. One of:
+                - ``"both"`` (default): warm up normal and action_only modes.
+                - ``"normal"``: warm up only normal (video+action) mode.
+                - ``"action_only"``: warm up only action-only mode.
+
+        A full cycle of current_start_frame values is: 0 → 1 → 5 → (>=local_attn_size → reset).
+        We need to exercise:
+          1. Initial frame (videos.shape[2]==1, current_start_frame resets to 0)
+          2. Subsequent chunk (videos.shape[2]==4, current_start_frame!=0, !=1)
+        Repeating until the reset triggers ensures every distinct KV-cache length
+        has been compiled.
+        """
+        import time as _time
+
+        GREEN = "\033[92m"
+        YELLOW = "\033[93m"
+        RESET = "\033[0m"
+
+        all_modes = {
+            "normal": ("normal", False, True),
+            "action_only": ("action_only", True, False),
+        }
+
+
+        assert warmup_modes == 'both', "only under this mode, we can get the best performance whether action_only or normal"
+
+
+        if warmup_modes == "both":
+            modes = [all_modes["normal"], all_modes["action_only"]]
+        elif warmup_modes in all_modes:
+            modes = [all_modes[warmup_modes]]
+        else:
+            raise ValueError(
+                f"warmup_modes must be 'both', 'normal', or 'action_only', got '{warmup_modes}'"
+            )
+
+        local_attn_size = self.model.local_attn_size
+        num_fpb = self.num_frame_per_block
+
+        num_chunks_until_reset = max(
+            (local_attn_size - 1 + num_fpb - 1) // num_fpb, 1
+        )
+        calls_per_mode = 1 + num_chunks_until_reset + 1
+        total_calls = calls_per_mode * len(modes)
+
+        print(f"{YELLOW}[Warmup] Starting torch.compile warmup "
+              f"(local_attn_size={local_attn_size}, "
+              f"num_frame_per_block={num_fpb}, "
+              f"calls_per_mode={calls_per_mode}, "
+              f"modes={[m[0] for m in modes]}, "
+              f"total warmup calls={total_calls})...{RESET}")
+
+        device = self.device
+        dtype = torch.bfloat16
+        B = 1
+        text_seq_len = 512
+
+        dummy_text = torch.ones(B, text_seq_len, device=device, dtype=torch.long)
+        dummy_text_mask = torch.ones(B, text_seq_len, device=device, dtype=torch.long)
+
+        dummy_state = torch.zeros(B, 1, self.model.max_state_dim, device=device, dtype=dtype)
+        dummy_embodiment_id = torch.zeros(B, device=device, dtype=torch.long)
+
+        warmup_start = _time.perf_counter()
+        call_idx = 0
+
+        for mode_name, action_only, attend_video in modes:
+            self.current_start_frame = 0
+            self.language = None
+            self.clip_feas = None
+            self.ys = None
+            self.kv_cache1 = None
+            self.kv_cache_neg = None
+            self.crossattn_cache = None
+            self.crossattn_cache_neg = None
+
+            print(f"{YELLOW}[Warmup] === Mode: {mode_name} "
+                  f"(action_only={action_only}, attend_video={attend_video}) ==={RESET}")
+
+            for i in range(calls_per_mode):
+                call_idx += 1
+                if i == 0:
+                    num_video_frames = 1
+                else:
+                    num_video_frames = 4
+
+                dummy_images = torch.randint(
+                    0, 256,
+                    (B, num_video_frames, height, width, 3),
+                    device=device, dtype=torch.uint8,
+                )
+
+                data = BatchFeature(data={
+                    "images": dummy_images,
+                    "text": dummy_text,
+                    "text_attention_mask": dummy_text_mask,
+                    "text_negative": dummy_text,
+                    "text_attention_mask_negative": dummy_text_mask,
+                    "state": dummy_state,
+                    "embodiment_id": dummy_embodiment_id,
+                })
+
+                call_start = _time.perf_counter()
+                print(f"{YELLOW}[Warmup] Call {call_idx}/{total_calls} [{mode_name}] "
+                      f"(frames={num_video_frames}, "
+                      f"current_start_frame={self.current_start_frame})...{RESET}")
+
+                self.lazy_joint_video_action(
+                    backbone_output=BatchFeature(data={}),
+                    action_input=data,
+                    action_only_inference=action_only,
+                    action_attend_to_noisy_video=attend_video,
+                )
+                call_time = _time.perf_counter() - call_start
+                print(f"{YELLOW}[Warmup] Call {call_idx}/{total_calls} [{mode_name}] "
+                      f"done in {call_time:.1f}s{RESET}")
+
+        total_time = _time.perf_counter() - warmup_start
+
+        self.current_start_frame = 0
+        self.language = None
+        self.clip_feas = None
+        self.ys = None
+        self.kv_cache1 = None
+        self.kv_cache_neg = None
+        self.crossattn_cache = None
+        self.crossattn_cache_neg = None
+        self.skip_countdown = 0
+
+        print(f"{GREEN}[Warmup] ✓ torch.compile warmup complete! "
+              f"All {total_calls} calls ({len(modes)} modes × {calls_per_mode} shapes) "
+              f"compiled in {total_time:.1f}s. "
+              f"Inference is now at full speed.{RESET}")
 
     def parallelize(self, device_mesh: DeviceMesh) -> None:
         ip_mesh = device_mesh["ip"]

@@ -39,6 +39,7 @@ class Args:
     enable_dit_cache: bool = False
     index: int = 0
     max_chunk_size: int | None = None  # If None, use config value. Otherwise override max_chunk_size for inference.
+    warmup_mode: str = "both"
 
 
 class ARDroidRoboarenaPolicy:
@@ -82,6 +83,18 @@ class ARDroidRoboarenaPolicy:
         if self._output_dir:
             os.makedirs(self._output_dir, exist_ok=True)
     
+    def _apply_inference_flags(self, obs: dict) -> tuple[bool, bool]:
+        """Extract inference flags from obs and set on local model's action_head.
+
+        Returns (action_only_inference, action_attend_to_noisy_video) so callers
+        can adapt their own behaviour (e.g. skip video saving).
+        """
+        action_only = obs.pop("action_only_inference", False)
+        action_attend = obs.pop("action_attend_to_noisy_video", True)
+        self._policy.trained_model.action_head.action_only_inference = action_only
+        self._policy.trained_model.action_head.action_attend_to_noisy_video = action_attend
+        return action_only, action_attend
+
     def _convert_observation(self, obs: dict) -> dict:
         """Convert roboarena observation format to AR_droid format.
         
@@ -318,8 +331,15 @@ class ARDroidRoboarenaPolicy:
         self._msg_index += 1
         self._call_count += 1
         
+        # Extract inference flags and set on local model (rank 0)
+        action_only, action_attend = self._apply_inference_flags(obs)
+        
         # Convert observation format
         converted_obs = self._convert_observation(obs)
+        
+        # Embed flags in converted_obs so workers can apply them too
+        converted_obs["__action_only_inference"] = action_only
+        converted_obs["__action_attend_to_noisy_video"] = action_attend
         
         # Signal workers to continue (0 = continue)
         signal_tensor = torch.zeros(1, dtype=torch.int32, device='cpu')
@@ -327,6 +347,10 @@ class ARDroidRoboarenaPolicy:
         
         # Broadcast obs to workers
         self._broadcast_batch_to_workers(converted_obs)
+        
+        # Remove flags before creating batch (they are not model inputs)
+        converted_obs.pop("__action_only_inference", None)
+        converted_obs.pop("__action_attend_to_noisy_video", None)
         
         # Create batch for policy
         batch = Batch(obs=converted_obs)
@@ -337,8 +361,9 @@ class ARDroidRoboarenaPolicy:
             result_batch, video_pred = self._policy.lazy_joint_forward_causal(batch)
         dist.barrier()
         
-        # Store video predictions for potential saving
-        self.video_across_time.append(video_pred)
+        # Store video predictions for potential saving (skip when action-only returns None)
+        if video_pred is not None:
+            self.video_across_time.append(video_pred)
         
         # Extract and convert action
         action_chunk_dict = result_batch.act
@@ -579,6 +604,13 @@ class WebsocketPolicyServer:
 
         # Deserialize
         obs = pickle.loads(data_tensor.cpu().numpy().tobytes())
+
+        # Apply inference flags from rank 0 so all ranks behave identically
+        action_only = obs.pop("__action_only_inference", False)
+        action_attend = obs.pop("__action_attend_to_noisy_video", True)
+        self._policy.trained_model.action_head.action_only_inference = action_only
+        self._policy.trained_model.action_head.action_attend_to_noisy_video = action_attend
+
         return Batch(obs=obs)
 
     def _broadcast_batch_to_workers(self, obs):
@@ -618,12 +650,26 @@ class WebsocketPolicyServer:
 
                     infer_start_time = time.perf_counter()
 
+                    # Extract and apply inference flags on rank 0's model
+                    action_only = obs.pop("action_only_inference", False)
+                    action_attend = obs.pop("action_attend_to_noisy_video", True)
+                    self._policy.trained_model.action_head.action_only_inference = action_only
+                    self._policy.trained_model.action_head.action_attend_to_noisy_video = action_attend
+
+                    # Embed flags for workers, then broadcast
+                    obs["__action_only_inference"] = action_only
+                    obs["__action_attend_to_noisy_video"] = action_attend
+
                     # Signal other ranks to continue (0 = continue)
                     signal_tensor.zero_() 
                     dist.broadcast(signal_tensor, src=0, group=self._signal_group) # <-- USE GLOO GROUP
 
                     # Broadcast the obs to all ranks for distributed inference
                     self._broadcast_batch_to_workers(obs)
+
+                    # Remove flags before creating batch
+                    obs.pop("__action_only_inference", None)
+                    obs.pop("__action_attend_to_noisy_video", None)
                     batch = Batch(obs=obs)
 
                     # All ranks need to participate in the forward pass
@@ -639,7 +685,8 @@ class WebsocketPolicyServer:
 
                     print(f"Inference Time: {time.perf_counter() - infer_start_time:.2f} seconds")
 
-                    self.video_across_time.append(video_chunk)
+                    if video_chunk is not None:
+                        self.video_across_time.append(video_chunk)
 
                     if len(self.video_across_time) > 10:
                         frame_list = []
@@ -701,7 +748,7 @@ class WebsocketPolicyServer:
                             output_path = os.path.join(save_dir, f'{len(all_mp4_files):06}_{timestamp}_n{n}.mp4')
                             imageio.mimsave(output_path, frame_list, fps=5, codec='libx264')
                             print(f"Saved video to: {output_path}")
-                        self.video_across_time = [video_chunk]
+                        self.video_across_time = [video_chunk] if video_chunk is not None else []
 
                     
                     def batch_to_dict(batch):
@@ -822,6 +869,11 @@ def main(args: Args) -> None:
         device="cuda" if torch.cuda.is_available() else "cpu",
         device_mesh=device_mesh,
     )
+
+    # Warmup torch.compile on all ranks before accepting connections.
+    if hasattr(policy.trained_model, "action_head") and hasattr(policy.trained_model.action_head, "warmup_compile"):
+        policy.trained_model.action_head.warmup_compile(warmup_modes=args.warmup_mode)
+    dist.barrier()
 
     # Create server for all ranks - rank 0 handles websocket, others run worker loop
     hostname = socket.gethostname()

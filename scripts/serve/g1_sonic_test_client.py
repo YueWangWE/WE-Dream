@@ -91,6 +91,8 @@ def main():
                         help="Episode video filename (e.g. episode_000000.mp4)")
     parser.add_argument("--use-zero-images", action="store_true",
                         help="Send zero images instead of real video")
+    parser.add_argument("--action-only", action="store_true",
+                        help="Enable action-only inference (skip video denoising for faster speed)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO)
@@ -149,6 +151,9 @@ def main():
 
 
 
+    if args.action_only:
+        logging.info("Action-only mode enabled: video denoising will be skipped")
+
     # --- Initial single frame ---
     logging.info("=== Initial: frame [0] ===")
     obs = {
@@ -156,6 +161,9 @@ def main():
         "prompt": args.prompt,
         "session_id": session_id,
     }
+    if args.action_only:
+        obs["action_only_inference"] = True
+        obs["action_attend_to_noisy_video"] = False
     if all_states is not None:
         obs["observation/qpos"] = all_states[0, :29]
         obs["observation/hand_joints"] = all_states[0, 29:43]
@@ -192,6 +200,9 @@ def main():
             "prompt": args.prompt,
             "session_id": session_id,
         }
+        if args.action_only:
+            obs["action_only_inference"] = True
+            obs["action_attend_to_noisy_video"] = False
 
         state_idx = min(anchor, len(all_states) - 1) if all_states is not None else 0
         if all_states is not None:

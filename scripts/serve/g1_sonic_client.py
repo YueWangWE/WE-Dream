@@ -73,7 +73,8 @@ FSQ_STEP = 0.0625  # = 1/16
 FSQ_LEVELS = 21 
 
 # Action configuration
-RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1]
+RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
+                                                     # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
     # g1_sonic action layout: hand_joints(14) + token(64) = 78
@@ -433,16 +434,7 @@ class TokenPolicyClient:
         Background thread: waits for an inference request, runs policy, posts result.
         Retries automatically on failure.
         """
-
-        # wait for state ready
-        while True:
-            time.sleep(1)
-            state = self._state_reader.get_state()
-            if state is not None:
-                break
-            print("[VLA] robot state is empty, waiting for robot state to be updated...")
-
-        
+ 
         step = 0 # step counter
         while self._running.is_set():
             self._sequence_done_event.wait()
@@ -491,6 +483,14 @@ class TokenPolicyClient:
         self._token_publisher.send_command(start=True, stop=False, planner=True)
         time.sleep(0.2)
 
+        # wait for state ready
+        while True:
+            time.sleep(1)
+            state = self._state_reader.get_state()
+            if state is not None:
+                break
+            print("[VLA] robot state is empty, waiting for robot state to be updated...")
+
         # Request and block until first chunk arrives
         print("[PublishLoop] Requesting first policy inference...")
         self._sequence_done_event.set()
@@ -500,7 +500,7 @@ class TokenPolicyClient:
                     chunk = self._pending_chunk
                 break
             else:
-                time.sleep(5)
+                time.sleep(0.1) # ??? check here
 
 
         idx = 0

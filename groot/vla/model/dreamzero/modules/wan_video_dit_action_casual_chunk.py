@@ -307,7 +307,8 @@ class CausalWanSelfAttention(nn.Module):
     def _blockwise_causal_flash_attn(self, q, k, v, frame_seqlen, num_frame_per_block=1, 
                                        action_horizon=None, state_horizon=None, 
                                        num_action_per_block=None, num_state_per_block=None,
-                                       visualize_mask=False):
+                                       visualize_mask=False,
+                                       action_attend_to_noisy_video: bool = True):
         """
         Implement blockwise causal attention using flash_attention.
         Matches the pattern from _prepare_blockwise_causal_attn_mask:
@@ -515,26 +516,38 @@ class CausalWanSelfAttention(nn.Module):
             state_block_start = state_block_starts[block_idx]
             state_block_end = state_block_ends[block_idx]
             
-            # Determine image context range
-            if self.local_attn_size != -1:
-                image_kv_start = max(image_blocks_start, image_block_end - self.local_attn_size * frame_seqlen)
+            if action_attend_to_noisy_video:
+                # Default: action sees first image + image blocks (noisy) + action self + state
+                if self.local_attn_size != -1:
+                    image_kv_start = max(image_blocks_start, image_block_end - self.local_attn_size * frame_seqlen)
+                else:
+                    image_kv_start = image_blocks_start
+
+                k_context = torch.cat([
+                    k[:, first_image_start:first_image_end],  # First image (noisy)
+                    k[:, image_kv_start:image_block_end],     # Image blocks (noisy)
+                    k[:, action_block_start:action_block_end],
+                    k[:, state_block_start:state_block_end]
+                ], dim=1)
+                v_context = torch.cat([
+                    v[:, first_image_start:first_image_end],
+                    v[:, image_kv_start:image_block_end],
+                    v[:, action_block_start:action_block_end],
+                    v[:, state_block_start:state_block_end]
+                ], dim=1)
             else:
-                image_kv_start = image_blocks_start
-            
-            # Build context
-            k_context = torch.cat([
-                k[:, first_image_start:first_image_end],  # First image
-                k[:, image_kv_start:image_block_end],  # Image blocks
-                k[:, action_block_start:action_block_end],  # Current action block
-                k[:, state_block_start:state_block_end]  # Current state block
-            ], dim=1)
-            v_context = torch.cat([
-                v[:, first_image_start:first_image_end],
-                v[:, image_kv_start:image_block_end],
-                v[:, action_block_start:action_block_end],
-                v[:, state_block_start:state_block_end]
-            ], dim=1)
-            
+                # Decoupled: action only sees action self + state (no noisy video)
+                # In the non-TF path there is no separate clean context, so we
+                # exclude all image tokens to match the training-TF semantics.
+                k_context = torch.cat([
+                    k[:, action_block_start:action_block_end],
+                    k[:, state_block_start:state_block_end]
+                ], dim=1)
+                v_context = torch.cat([
+                    v[:, action_block_start:action_block_end],
+                    v[:, state_block_start:state_block_end]
+                ], dim=1)
+
             output[:, action_block_start:action_block_end] = self.attn(
                 q[:, action_block_start:action_block_end], k_context, v_context
             )
@@ -728,7 +741,8 @@ class CausalWanSelfAttention(nn.Module):
                                       clean_image_k, clean_image_v,
                                       noisy_image_k, noisy_image_v,
                                       noisy_state_k, noisy_state_v,
-                                      half_frames, action_horizon, state_horizon):
+                                      half_frames, action_horizon, state_horizon,
+                                      action_attend_to_noisy_video: bool = True):
         """Process noisy action blocks with teacher forcing pattern - OPTIMIZED
         
         First action (for first frame): cannot attend to anything (self-attention only)
@@ -765,19 +779,33 @@ class CausalWanSelfAttention(nn.Module):
             
             q_block = noisy_action_q[:, action_start:action_end]
             
-            # Build context: first_clean_frame + clean_blocks[0:i] + noisy_image[i] + action[i] + state[i]
-            k_context = torch.cat([
-                clean_image_k[:, :clean_end],
-                noisy_image_k[:, noisy_img_start:noisy_img_end],
-                noisy_action_k[:, action_start:action_end],
-                noisy_state_k[:, state_start:state_end]
-            ], dim=1)
-            v_context = torch.cat([
-                clean_image_v[:, :clean_end],
-                noisy_image_v[:, noisy_img_start:noisy_img_end],
-                noisy_action_v[:, action_start:action_end],
-                noisy_state_v[:, state_start:state_end]
-            ], dim=1)
+            if action_attend_to_noisy_video:
+                # Default: action sees first_clean_frame + clean_blocks[0:i] + noisy_image[i] + action[i] + state[i]
+                k_context = torch.cat([
+                    clean_image_k[:, :clean_end],
+                    noisy_image_k[:, noisy_img_start:noisy_img_end],
+                    noisy_action_k[:, action_start:action_end],
+                    noisy_state_k[:, state_start:state_end]
+                ], dim=1)
+                v_context = torch.cat([
+                    clean_image_v[:, :clean_end],
+                    noisy_image_v[:, noisy_img_start:noisy_img_end],
+                    noisy_action_v[:, action_start:action_end],
+                    noisy_state_v[:, state_start:state_end]
+                ], dim=1)
+            else:
+                # Decoupled: action sees only first_clean_frame + clean_blocks[0:i] + action[i] + state[i]
+                # Noisy video is excluded so action prediction is independent of video denoising.
+                k_context = torch.cat([
+                    clean_image_k[:, :clean_end],
+                    noisy_action_k[:, action_start:action_end],
+                    noisy_state_k[:, state_start:state_end]
+                ], dim=1)
+                v_context = torch.cat([
+                    clean_image_v[:, :clean_end],
+                    noisy_action_v[:, action_start:action_end],
+                    noisy_state_v[:, state_start:state_end]
+                ], dim=1)
             
             output[:, action_start:action_end] = self.attn(q_block, k_context, v_context)
         
@@ -793,6 +821,7 @@ class CausalWanSelfAttention(nn.Module):
         kv_cache: torch.Tensor | None = None,
         current_start_frame: int = 0,
         is_tf: bool = True,
+        action_attend_to_noisy_video: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         r"""
         Args:
@@ -931,7 +960,8 @@ class CausalWanSelfAttention(nn.Module):
                         clean_image_k, clean_image_v, 
                         noisy_image_k, noisy_image_v,
                         noisy_state_k, noisy_state_v,
-                        noisy_frames, action_horizon, state_horizon)
+                        noisy_frames, action_horizon, state_horizon,
+                        action_attend_to_noisy_video=action_attend_to_noisy_video)
                     
                     # Noisy state blocks: self-attention only
                     noisy_state_outputs = self._process_state_blocks(
@@ -967,6 +997,9 @@ class CausalWanSelfAttention(nn.Module):
                     x = torch.cat([x_clean, x_noisy], dim=1)
 
             else:
+                assert False, f"how could kv_cache is None and is_tf? \
+                    if it actually happened, what is the value of {action_attend_to_noisy_video}? \
+                        if it equals 'False', please check _blockwise_causal_flash_attn."
                 roped_query = rope_action_apply(
                     x=q,
                     freqs=freqs,
@@ -1003,7 +1036,8 @@ class CausalWanSelfAttention(nn.Module):
                     state_horizon=state_horizon,
                     num_action_per_block=self.num_action_per_block if action_register_length else None,
                     num_state_per_block=self.num_state_per_block if action_register_length else None,
-                    visualize_mask=visualize)
+                    visualize_mask=visualize,
+                    action_attend_to_noisy_video=action_attend_to_noisy_video)
 
         else:
             action_state_index = (current_start_frame - 1) // self.num_frame_per_block
@@ -1062,13 +1096,34 @@ class CausalWanSelfAttention(nn.Module):
             # We may need to truncate the KV cache if it's size is larger than the max attention size.
             new_k = new_k[:, -self.max_attention_size:]
             new_v = new_v[:, -self.max_attention_size:]
+            # Also truncate the cached-only (pre-video) tensors to the same window so
+            # action can still attend to the most recent clean frames.
+            cached_only_k = updated_k[:, -self.max_attention_size:]
+            cached_only_v = updated_v[:, -self.max_attention_size:]
 
             if action_register_length is not None:
-                x = self.attn(
-                    torch.cat([roped_query, roped_action_query], dim=1),
-                    torch.cat([new_k, roped_action_key], dim=1),
-                    torch.cat([new_v, action_v], dim=1),
-                )
+                if action_attend_to_noisy_video:
+                    # Default: joint attention — action Q sees cached clean frames +
+                    # current noisy video K + action K.
+                    x = self.attn(
+                        torch.cat([roped_query, roped_action_query], dim=1),
+                        torch.cat([new_k, roped_action_key], dim=1),
+                        torch.cat([new_v, action_v], dim=1),
+                    )
+                else:
+                    # Decoupled: video Q still sees the full new_k (cached + current noisy video).
+                    # Action Q only sees the KV cache (previously cached clean frames) + action K,
+                    # so action prediction is independent of the current noisy video chunk.
+                    if roped_query.shape[1] > 0:
+                        x_video = self.attn(roped_query, new_k, new_v)
+                    else:
+                        x_video = roped_query
+                    x_action = self.attn(
+                        roped_action_query,
+                        torch.cat([cached_only_k, roped_action_key], dim=1),
+                        torch.cat([cached_only_v, action_v], dim=1),
+                    )
+                    x = torch.cat([x_video, x_action], dim=1)
             else:
                 x = self.attn(
                     roped_query,
@@ -1152,6 +1207,7 @@ class CausalWanAttentionBlock(nn.Module):
         crossattn_cache: torch.Tensor | None = None,
         current_start_frame: int = 0,
         is_tf: bool = True,
+        action_attend_to_noisy_video: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         r"""
         Args:
@@ -1162,7 +1218,7 @@ class CausalWanAttentionBlock(nn.Module):
         e = (self.modulation.unsqueeze(1) + e).chunk(6, dim=2)
 
         # self-attention
-        y, updated_kv_cache = self.self_attn(
+        y, updated_kv_cache = self.self_attn(   # CausalWanSelfAttention
             x=(self.norm1(x) * (1 + e[1].squeeze(2)) + e[0].squeeze(2)),
             freqs=freqs,
             freqs_action=freqs_action,
@@ -1171,6 +1227,7 @@ class CausalWanAttentionBlock(nn.Module):
             kv_cache=kv_cache,
             is_tf=is_tf,
             current_start_frame=current_start_frame,
+            action_attend_to_noisy_video=action_attend_to_noisy_video,
         )
         x = x + (y * e[2].squeeze(2))
 
@@ -1253,7 +1310,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                  hidden_size=1024,
                  diffusion_model_pretrained_path=None,
                  num_action_per_block=32,
-                 num_state_per_block=1):
+                 num_state_per_block=1,
+                 action_attend_to_noisy_video: bool = True):
         r"""
         Initialize the diffusion model backbone.
 
@@ -1321,6 +1379,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         self.hidden_size = hidden_size
         self.num_action_per_block = num_action_per_block
         self.num_state_per_block = num_state_per_block
+        self.action_attend_to_noisy_video = action_attend_to_noisy_video
 
         max_num_embodiments = 1
 
@@ -1702,6 +1761,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         state: torch.Tensor | None,
         kv_cache: list[torch.Tensor],
         current_start_frame: int,
+        action_attend_to_noisy_video: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor | None, list[torch.Tensor]]:
         r"""
         Forward pass through the diffusion model blocks.
@@ -1760,6 +1820,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 action_register_length=action_register_length,
                 kv_cache=kv_cache[block_index],
                 current_start_frame=current_start_frame,
+                action_attend_to_noisy_video=action_attend_to_noisy_video,
             )
             updated_kv_caches.append(updated_kv_cache)
 
@@ -1778,6 +1839,75 @@ class CausalWanModel(ModelMixin, ConfigMixin):
 
         return x_video, action_noise_pred, updated_kv_caches
 
+    def _forward_action_only_blocks(
+        self,
+        context: torch.Tensor,
+        clip_feature: torch.Tensor | None,
+        action: torch.Tensor,
+        timestep_action: torch.Tensor,
+        state: torch.Tensor,
+        kv_cache: list[torch.Tensor],
+        current_start_frame: int,
+    ) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        r"""
+        Action-only forward pass through the transformer blocks.
+        Skips all video token processing; action/state tokens attend to the
+        existing KV cache (clean historical frames) plus themselves.
+        """
+        B = action.shape[0]
+
+        embodiment_id = torch.tensor([0], device=action.device).repeat(B)
+        action_features = self.action_encoder(action, timestep_action, embodiment_id)
+        state_features = self.state_encoder(state, embodiment_id)
+        action_register = torch.cat([action_features, state_features], dim=1)
+        action_length = action_features.shape[1]
+        action_register_length = action_register.shape[1]
+        x = action_register
+
+        stride = timestep_action.shape[1] // state_features.shape[1]
+        timestep_state = timestep_action[:, ::stride]
+        timestep_combined = torch.cat([timestep_action, timestep_state], dim=1)
+
+        e = self.time_embedding(
+            sinusoidal_embedding_1d(self.freq_dim, timestep_combined.flatten()).type_as(x))
+        e = e.unflatten(dim=0, sizes=(B, -1))
+        e0 = self.time_projection(e)
+        e0 = e0.unflatten(dim=2, sizes=(6, self.dim))
+
+        context = self.text_embedding(context)
+        if clip_feature is not None:
+            clip_embedding = self.img_emb(clip_feature)
+            context = torch.cat([clip_embedding, context], dim=1)
+
+        device = self.patch_embedding.weight.device
+        if self.freqs_action.device != device:
+            self.freqs_action = self.freqs_action.to(device)
+        if self.freqs_state.device != device:
+            self.freqs_state = self.freqs_state.to(device)
+
+        freq_last_dim = self.freqs_action.shape[-1]
+        empty_freqs = self.freqs_action.new_zeros(0, 1, freq_last_dim)
+
+        updated_kv_caches: list[torch.Tensor] = []
+        for block_index, block in enumerate(self.blocks):
+            x, updated_kv_cache = block(
+                x=x,
+                e=e0,
+                freqs=empty_freqs,
+                freqs_action=self.freqs_action,
+                freqs_state=self.freqs_state,
+                context=context,
+                action_register_length=action_register_length,
+                kv_cache=kv_cache[block_index],
+                current_start_frame=current_start_frame,
+                action_attend_to_noisy_video=False,
+            )
+            updated_kv_caches.append(updated_kv_cache)
+
+        action_noise_pred = x[:, :action_length]
+        action_noise_pred = self.action_decoder(action_noise_pred, embodiment_id)
+
+        return action_noise_pred, updated_kv_caches
 
     def _forward_inference_trt(
         self,
@@ -1875,6 +2005,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         timestep_action=None,
         state=None,
         embodiment_id=None,
+        action_attend_to_noisy_video: bool = True,
+        action_only: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor | None, list[torch.Tensor]]:
         r"""
         Run the diffusion model with kv caching.
@@ -1907,6 +2039,21 @@ class CausalWanModel(ModelMixin, ConfigMixin):
             List[Tensor]:
                 List of denoised video tensors with original input shapes [C_out, F, H / 8, W / 8]
         """      
+        if action_only:
+            assert action_attend_to_noisy_video == False
+            assert action is not None and timestep_action is not None and state is not None
+            action_noise_pred, updated_kv_caches = self._forward_action_only_blocks(
+                context=context,
+                clip_feature=clip_feature,
+                action=action,
+                timestep_action=timestep_action,
+                state=state,
+                kv_cache=kv_cache,
+                current_start_frame=current_start_frame,
+            )
+            dummy_video = torch.zeros_like(x)
+            return dummy_video, action_noise_pred, updated_kv_caches
+
         if self.model_type == 'i2v':
             assert clip_feature is not None and y is not None
         assert context.shape[1] == self.text_len
@@ -1936,6 +2083,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
             state=state,
             kv_cache=kv_cache,
             current_start_frame=current_start_frame,
+            action_attend_to_noisy_video=action_attend_to_noisy_video,
         )
 
         # Copy the updated KV caches back to the original KV cache.
@@ -1951,18 +2099,19 @@ class CausalWanModel(ModelMixin, ConfigMixin):
 
     def _forward_train(
         self,
-        x,
+        x, # shape (B, 16, T_latent=9, H/8, W/8)
         timestep,
         timestep_action,
         context,
         seq_len,
-        clean_x=None,
+        clean_x=None, # shape (B, 16, T_latent=9, H/8, W/8)
         aug_t=None,
         y=None,
         clip_feature=None,
-        action=None,
+        action=None, # shape (B, 96, D)
         state=None,
         embodiment_id=None,
+        action_attend_to_noisy_video: bool = True,
     ):
         r"""
         Forward pass through the diffusion model
@@ -2076,6 +2225,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
             action_register_length=action_register_length,
             context=context,
             is_tf=clean_x is not None,
+            action_attend_to_noisy_video=action_attend_to_noisy_video,
         )
 
         def create_custom_forward(module):
@@ -2085,7 +2235,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 return outputs
             return custom_forward
 
-        for block in self.blocks:
+        for block in self.blocks: # CausalWanAttentionBlock
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 x = torch.utils.checkpoint.checkpoint(
                     create_custom_forward(block),
@@ -2119,9 +2269,14 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         *args,
         **kwargs
     ):
+        # Resolve action_attend_to_noisy_video: runtime kwarg overrides the model-level
+        # default stored in self.action_attend_to_noisy_video (set via @register_to_config).
+        if 'action_attend_to_noisy_video' not in kwargs:
+            kwargs['action_attend_to_noisy_video'] = self.action_attend_to_noisy_video
         if kwargs.get('kv_cache', None) is not None:
             return self._forward_inference(*args, **kwargs)
         else:
+            kwargs.pop('action_only', None)
             return self._forward_train(*args, **kwargs)
 
     def unpatchify(self, x, grid_size):

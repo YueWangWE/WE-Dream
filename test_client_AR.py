@@ -111,6 +111,7 @@ def _make_obs_from_video(
     prompt: str,
     session_id: str,
     state: np.ndarray = None,
+    action_only: bool = False,
 ) -> dict:
     """Build an observation dict from real video frames.
 
@@ -135,6 +136,9 @@ def _make_obs_from_video(
     obs["observation/height"] = state[31:32].astype(np.float32)
     obs["prompt"] = prompt
     obs["session_id"] = session_id
+    if action_only:
+        obs["action_only_inference"] = True
+        obs["action_attend_to_noisy_video"] = False
     return obs
 
 
@@ -198,6 +202,7 @@ def test_ar_droid_policy_server(
     use_zero_images: bool = False,
     video_dir: str = "",
     video_name: str = "",
+    action_only: bool = False,
 ):
     """Test the AR_droid policy server with roboarena interface.
 
@@ -290,10 +295,13 @@ def test_ar_droid_policy_server(
     # Chunk 5: [123, 126, 129, 132, 135, 138, 141, 144]
 
 
+    if action_only:
+        logging.info("Action-only mode enabled: video denoising will be skipped")
+
     # Step 0: initial single frame
     logging.info("=== Initial: frame [0] ===")
     state_0 = all_states[0] if all_states is not None else None
-    obs = _make_obs_from_video(camera_frames, [0], prompt, session_id, state=state_0)
+    obs = _make_obs_from_video(camera_frames, [0], prompt, session_id, state=state_0, action_only=action_only)
     t0 = time.time()
     actions = client.infer(obs)
     dt = time.time() - t0
@@ -327,7 +335,7 @@ def test_ar_droid_policy_server(
         # frame_indices = [last_indice] + frame_indices
         # last_indice = frame_indices[-1]
         # logging.info(f"==== Inserted frames: {frame_indices}")
-        obs = _make_obs_from_video(camera_frames, frame_indices, prompt, session_id, state=state_curr)
+        obs = _make_obs_from_video(camera_frames, frame_indices, prompt, session_id, state=state_curr, action_only=action_only)
         t0 = time.time()
         actions = client.infer(obs)
         dt = time.time() - t0
@@ -402,6 +410,11 @@ def main():
         default="episode_000001.mp4",
         help="Name of the video file",
     )
+    parser.add_argument(
+        "--action-only",
+        action="store_true",
+        help="Enable action-only inference (skip video denoising for faster speed)",
+    )
 
     args = parser.parse_args()
 
@@ -418,6 +431,7 @@ def main():
         use_zero_images=args.use_zero_images,
         video_dir=args.video_dir,
         video_name=args.video_name,
+        action_only=args.action_only,
     )
 
 

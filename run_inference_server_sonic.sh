@@ -6,6 +6,5 @@ PYTHONPATH=. python -m torch.distributed.run \
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path ...
-
- 
+    --model-path ... \
+    --warmup-mode both

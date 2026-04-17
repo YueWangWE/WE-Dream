@@ -141,7 +141,10 @@ bash scripts/train/g1_sonic_training.sh
 for boqian:
 ```bash
 G1_SONIC_DATA_ROOT=/hfm/boqian/liboqian_data/data/real_data/gear/g1/Pick_bottle_and_turn_and_pour_into_cup_sonic \
-OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_pickbottle \
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_pickbottle_0.5attend_video \
+MAX_STEPS=30000 \
+SAVE_STEPS=6000 \
+PER_DEVICE_BS=4 \
 <!-- Historical resource-allocation detail omitted. -->
 WAN_CKPT_DIR=/hfm/boqian/liboqian_data/checkpoints/Wan2.1-I2V-14B-480P \
 TOKENIZER_DIR=/hfm/boqian/liboqian_data/checkpoints/umt5-xxl \
