@@ -15,6 +15,7 @@ import ast
 import gc
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,23 @@ def parse_args() -> argparse.Namespace:
         help="When max_episodes is unset, stream manifest by this many episodes per batch.",
     )
     parser.add_argument("--overwrite", action="store_true", help="Overwrite output_root if exists.")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume: keep existing output_root and skip episodes whose parquet+video already exist.",
+    )
+    parser.add_argument(
+        "--shard_idx",
+        type=int,
+        default=0,
+        help="Multi-node sharding: this node's shard index (0..num_shards-1).",
+    )
+    parser.add_argument(
+        "--num_shards",
+        type=int,
+        default=1,
+        help="Multi-node sharding: total number of shards. Each node processes episodes where global episode_idx %% num_shards == shard_idx.",
+    )
     parser.add_argument("--train_ratio", type=float, default=0.98, help="Train split ratio.")
     parser.add_argument("--val_ratio", type=float, default=0.01, help="Val split ratio.")
     parser.add_argument("--test_ratio", type=float, default=0.01, help="Test split ratio.")
@@ -510,9 +528,11 @@ class ZarrFrontReader:
         if "images.front_1" not in group:
             raise KeyError(f"{episode_dir} missing images.front_1")
         self.images = group["images.front_1"]
+        # Bulk-read all frames in one pass (single Lustre IO instead of per-frame).
+        self._all = self.images[:]
 
     def read_frame(self, frame_idx: int) -> np.ndarray:
-        return _jpeg_item_to_bgr(self.images[int(frame_idx)], frame_idx)
+        return _jpeg_item_to_bgr(self._all[int(frame_idx)], frame_idx)
 
 
 def _write_video(frames_bgr: list[np.ndarray], out: Path, fps: float) -> tuple[int, int]:
@@ -520,14 +540,90 @@ def _write_video(frames_bgr: list[np.ndarray], out: Path, fps: float) -> tuple[i
         raise ValueError("No frames to write")
     h, w = frames_bgr[0].shape[:2]
     out.parent.mkdir(parents=True, exist_ok=True)
-    import imageio.v3 as iio
-    frames_rgb = []
-    for fr in frames_bgr:
-        if fr.shape[:2] != (h, w):
-            fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_LINEAR)
-        frames_rgb.append(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))
-    iio.imwrite(out, frames_rgb, fps=fps, codec="libx264")
+    _ffmpeg_write_h264(frames_bgr, out, fps, h, w)
     return h, w
+
+
+_FFMPEG_BIN: str | None = None
+
+
+def _get_ffmpeg_bin() -> str:
+    global _FFMPEG_BIN
+    if _FFMPEG_BIN is not None:
+        return _FFMPEG_BIN
+    import shutil
+    bin_path = shutil.which("ffmpeg")
+    if bin_path is None:
+        try:
+            import imageio_ffmpeg  # type: ignore
+            bin_path = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception as e:
+            raise RuntimeError(
+                "ffmpeg not found in PATH and imageio_ffmpeg unavailable. "
+                "Install ffmpeg via conda or pip install imageio-ffmpeg."
+            ) from e
+    _FFMPEG_BIN = bin_path
+    return bin_path
+
+
+def _ffmpeg_write_h264(frames_bgr: list[np.ndarray], out: Path, fps: float, h: int, w: int) -> None:
+    """Encode BGR frames to h264 mp4 via streaming Popen to ffmpeg.
+
+    Streams one frame at a time through stdin (memory-efficient), but uses
+    blocking write that always sends a full frame in one syscall, avoiding
+    the partial-write issue that triggers "packet corrupt" in imageio-ffmpeg.
+    """
+    import subprocess
+    import threading
+
+    ffmpeg_bin = _get_ffmpeg_bin()
+    cmd = [
+        ffmpeg_bin, "-y", "-loglevel", "error",
+        "-f", "rawvideo",
+        "-pix_fmt", "rgb24",
+        "-s", f"{w}x{h}",
+        "-r", f"{fps}",
+        "-i", "-",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-preset", "fast",
+        "-crf", "23",
+        "-f", "mp4",  # explicit output format (needed when filename has .tmp suffix)
+        str(out),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    # Drain stderr in background thread so ffmpeg never blocks on stderr write
+    # (otherwise a filled 64KB stderr buffer would deadlock our stdin writes).
+    stderr_buf: list[bytes] = []
+    def _drain_stderr():
+        try:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                stderr_buf.append(chunk)
+        except Exception:
+            pass
+    t = threading.Thread(target=_drain_stderr, daemon=True)
+    t.start()
+
+    try:
+        for fr in frames_bgr:
+            if fr.shape[:2] != (h, w):
+                fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_LINEAR)
+            rgb = cv2.cvtColor(fr, cv2.COLOR_BGR2RGB)
+            proc.stdin.write(np.ascontiguousarray(rgb).tobytes())
+        proc.stdin.close()
+    except BrokenPipeError as e:
+        proc.wait(timeout=10)
+        t.join(timeout=5)
+        err = b"".join(stderr_buf).decode(errors="replace")[:500]
+        raise RuntimeError(f"ffmpeg pipe broke for {out}: {e}\nffmpeg stderr: {err}")
+    proc.wait()
+    t.join(timeout=5)
+    if proc.returncode != 0:
+        err = b"".join(stderr_buf).decode(errors="replace")[:500]
+        raise RuntimeError(f"ffmpeg failed for {out} (rc={proc.returncode}): {err}")
 
 
 def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
@@ -549,6 +645,7 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
     state_dim = task["state_dim"]
     chunk_size = task["chunk_size"]
     task_text = task["task_text"]
+    resume = bool(task.get("resume", False))
 
     ep_df = pd.DataFrame(ep_df_dict)
     ep_df = ep_df.sort_values("src_frame_idx").reset_index(drop=True)
@@ -562,6 +659,23 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
         out_root
         / f"videos/chunk-{chunk_idx:03d}/observation.images.{video_key}/episode_{episode_idx:06d}.mp4"
     )
+
+    # Resume: skip if both parquet and video already exist.
+    if resume and parquet_path.exists() and video_path.exists():
+        # Probe video to get image_hw without re-encoding.
+        cap = cv2.VideoCapture(str(video_path))
+        h_existing = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) if cap.isOpened() else 0
+        w_existing = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) if cap.isOpened() else 0
+        cap.release()
+        if h_existing > 0 and w_existing > 0:
+            return {
+                "image_hw": (h_existing, w_existing),
+                "num_frames": t,
+                "episode_idx": episode_idx,
+                "skipped": True,
+            }
+        # Video exists but unreadable: fall through and re-encode.
+
     parquet_path.parent.mkdir(parents=True, exist_ok=True)
     video_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -582,7 +696,6 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
         else:
             cap.release()
     else:
-        import imageio.v3 as iio
         frames_bgr: list[np.ndarray] = []
 
         if frame_source == "mp4":
@@ -615,15 +728,15 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
 
         if frames_bgr:
             h_w, w_w = frames_bgr[0].shape[:2]
-            frames_rgb = []
-            for fr in frames_bgr:
-                if fr.shape[:2] != (h_w, w_w):
-                    fr = cv2.resize(fr, (w_w, h_w), interpolation=cv2.INTER_LINEAR)
-                frames_rgb.append(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))
-            iio.imwrite(video_path, frames_rgb, fps=fps, codec="libx264")
+            # Atomic write: encode to .tmp then rename.
+            video_tmp = video_path.with_suffix(video_path.suffix + ".tmp")
+            if video_tmp.exists():
+                video_tmp.unlink()
+            _ffmpeg_write_h264(frames_bgr, video_tmp, fps, h_w, w_w)
+            os.replace(video_tmp, video_path)
             image_hw = (h_w, w_w)
 
-    # Write parquet.
+    # Write parquet atomically: write to .tmp then rename.
     state = np.zeros((t, state_dim), dtype=np.float32)
     action = np.asarray(ep_df["latent_action"].tolist(), dtype=np.float32)
     out_df = pd.DataFrame(
@@ -639,7 +752,11 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
             "source_episode_uid": [str(ep_uid)] * t,
         }
     )
-    out_df.to_parquet(parquet_path, index=False)
+    parquet_tmp = parquet_path.with_suffix(parquet_path.suffix + ".tmp")
+    if parquet_tmp.exists():
+        parquet_tmp.unlink()
+    out_df.to_parquet(parquet_tmp, index=False)
+    os.replace(parquet_tmp, parquet_path)
 
     return {"image_hw": image_hw, "num_frames": t, "episode_idx": episode_idx}
 
@@ -664,6 +781,36 @@ def _build_splits(total_episodes: int, train_ratio: float, val_ratio: float, tes
             out[name] = f"{start}:{end}"
         start = end
     return out
+
+
+def _build_uid_to_idx_map(index_path: Path, source_col: str) -> dict[str, int]:
+    """Pre-compute deterministic episode_idx from index JSONL position.
+
+    This makes episode_idx fully reproducible across runs: any rerun (with or
+    without --resume, with any --shard_idx, in any order) assigns the same idx
+    to the same ep_uid. Avoids counter-drift bugs that cause duplicate files.
+    """
+    frame_source_is_mp4 = source_col == "mp4_path"
+    uid_to_idx: dict[str, int] = {}
+    with index_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if rec.get("error"):
+                continue
+            n = int(rec.get("num_frames", -1))
+            if n <= 0 or n < 50:
+                continue
+            if frame_source_is_mp4 and not rec.get("mp4_exists", False):
+                continue
+            if not frame_source_is_mp4 and not rec.get("has_front_camera", False):
+                continue
+            ep_uid = str(rec["episode_uid"])
+            if ep_uid not in uid_to_idx:
+                uid_to_idx[ep_uid] = len(uid_to_idx)
+    return uid_to_idx
 
 
 def _iter_index_as_manifest_batches(
@@ -743,12 +890,73 @@ def main() -> None:
 
     out_root = Path(args.output_root)
     if out_root.exists():
-        if not args.overwrite:
-            raise FileExistsError(f"{out_root} exists; pass --overwrite")
-        shutil.rmtree(out_root)
+        if args.resume:
+            print(f"[resume] keeping existing {out_root}")
+            # Clean up orphans: video without parquet OR parquet without video.
+            # Use Path.relative_to() to safely extract chunk_dir from full path
+            # (avoid str.index() bugs when "data"/"videos" appear in parent dirs).
+            videos_root = out_root / "videos"
+            data_root = out_root / "data"
+            removed_videos = 0
+            removed_parquets = 0
+            # Orphan videos: video exists but matching parquet missing.
+            if videos_root.exists():
+                for vp in videos_root.rglob("episode_*.mp4"):
+                    # vp relative to videos_root: chunk-XXX/observation.images.<key>/episode_NNNNNN.mp4
+                    rel = vp.relative_to(videos_root)
+                    if len(rel.parts) < 2:
+                        continue
+                    chunk_dir = rel.parts[0]  # chunk-XXX
+                    ep_name = vp.stem
+                    parquet_path = data_root / chunk_dir / f"{ep_name}.parquet"
+                    if not parquet_path.exists():
+                        try:
+                            vp.unlink()
+                            removed_videos += 1
+                        except FileNotFoundError:
+                            pass  # Another node already removed it.
+            # Orphan parquets: parquet exists but matching video missing.
+            if data_root.exists():
+                for pp in data_root.rglob("episode_*.parquet"):
+                    # pp relative to data_root: chunk-XXX/episode_NNNNNN.parquet
+                    rel = pp.relative_to(data_root)
+                    if len(rel.parts) < 2:
+                        continue
+                    chunk_dir = rel.parts[0]  # chunk-XXX
+                    ep_name = pp.stem
+                    chunk_video_dir = videos_root / chunk_dir
+                    has_video = False
+                    if chunk_video_dir.exists():
+                        for sub in chunk_video_dir.iterdir():
+                            if sub.is_dir() and (sub / f"{ep_name}.mp4").exists():
+                                has_video = True
+                                break
+                    if not has_video:
+                        try:
+                            pp.unlink()
+                            removed_parquets += 1
+                        except FileNotFoundError:
+                            pass  # Another node already removed it.
+            if removed_videos or removed_parquets:
+                print(
+                    f"[resume] removed {removed_videos} orphan video(s) and "
+                    f"{removed_parquets} orphan parquet(s)"
+                )
+        elif args.overwrite:
+            shutil.rmtree(out_root)
+        else:
+            raise FileExistsError(f"{out_root} exists; pass --overwrite or --resume")
     (out_root / "meta").mkdir(parents=True, exist_ok=True)
 
     source_col = "mp4_path" if args.frame_source == "mp4" else "episode_dir"
+    # Pre-compute deterministic episode_idx map (uid -> idx) from index JSONL.
+    # All paths (normal + fast-skip + multi-shard) use this map so episode_idx
+    # is fully reproducible across runs and never drifts.
+    uid_to_idx: dict[str, int] = {}
+    if args.index_jsonl is not None:
+        print("[stage] building deterministic episode_idx map from index JSONL...")
+        uid_to_idx = _build_uid_to_idx_map(index_path, source_col)
+        print(f"[stage] uid_to_idx map: {len(uid_to_idx)} episodes")
     print("[stage] loading manifest...")
     if args.index_jsonl is not None:
         # Fast path: expand index JSONL directly (skip Step 2).
@@ -780,6 +988,7 @@ def main() -> None:
     total_latent_rows = 0
     total_joined_rows = 0
     batch_idx = 0
+    processed_idxs: list[int] = []  # idxs actually re-encoded (not resume-skipped)
 
     for mf in manifest_batches:
         if args.max_episodes is not None and total_episodes >= int(args.max_episodes):
@@ -804,6 +1013,44 @@ def main() -> None:
             f"[stage] batch {batch_idx}: manifest_rows={len(mf)}, "
             f"episodes={len(keep_episode_uids)}"
         )
+
+        # Fast-skip: if resume mode + all episodes this shard handles already have
+        # parquet+video, skip loading latent/join/processing for this batch entirely.
+        # Uses precomputed uid_to_idx so episode_idx is fully deterministic.
+        if args.resume and uid_to_idx:
+            batch_episodes_in_order = mf["episode_uid"].drop_duplicates().tolist()
+            this_shard_tasks_needed = 0
+            this_shard_tasks_skipped = 0
+            for ep_uid in batch_episodes_in_order:
+                if ep_uid not in uid_to_idx:
+                    continue
+                ep_idx = uid_to_idx[ep_uid]
+                if (ep_idx % int(args.num_shards)) != int(args.shard_idx):
+                    continue
+                chunk_idx = ep_idx // int(args.chunk_size)
+                parquet_p = out_root / f"data/chunk-{chunk_idx:03d}/episode_{ep_idx:06d}.parquet"
+                video_p = (
+                    out_root
+                    / f"videos/chunk-{chunk_idx:03d}/observation.images.{args.video_key}/episode_{ep_idx:06d}.mp4"
+                )
+                if parquet_p.exists() and video_p.exists():
+                    this_shard_tasks_skipped += 1
+                else:
+                    this_shard_tasks_needed += 1
+                    break
+            if this_shard_tasks_needed == 0:
+                print(
+                    f"[stage] batch {batch_idx}: fast-skip (all {this_shard_tasks_skipped} "
+                    f"shard-{args.shard_idx} episodes already done)"
+                )
+                # Counters for stats only (idx is now deterministic from uid_to_idx).
+                for _, ep_df in mf.groupby("episode_uid", sort=False):
+                    total_episodes += 1
+                    total_frames += len(ep_df)
+                    global_index += len(ep_df)
+                batch_idx += 1
+                continue
+
         print(f"[stage] batch {batch_idx}: loading latent table...")
         lt = _load_latent_table(latent_path, episode_uids=keep_episode_uids)
         print(f"[stage] batch {batch_idx}: latent loaded rows={len(lt)}")
@@ -834,23 +1081,35 @@ def main() -> None:
             if ep_df.empty:
                 continue
             t = len(ep_df)
-            tasks_for_batch.append(
-                {
-                    "ep_uid": str(ep_uid),
-                    "ep_df_dict": ep_df.to_dict(orient="list"),
-                    "episode_idx": total_episodes,
-                    "global_index_start": global_index,
-                    "out_root": str(out_root),
-                    "source_col": source_col,
-                    "frame_source": args.frame_source,
-                    "video_mode": args.video_mode,
-                    "fps": float(args.fps),
-                    "video_key": args.video_key,
-                    "state_dim": int(args.state_dim),
-                    "chunk_size": int(args.chunk_size),
-                    "task_text": _pick_task_text(ep_df, args.task_text_fallback),
-                }
-            )
+            # Use deterministic episode_idx from precomputed map (independent of
+            # processing order, fast-skip, dropped episodes, etc.).
+            ep_uid_str = str(ep_uid)
+            if uid_to_idx and ep_uid_str in uid_to_idx:
+                ep_idx_assigned = uid_to_idx[ep_uid_str]
+            else:
+                ep_idx_assigned = total_episodes  # fallback for non-index_jsonl mode
+            # Multi-node sharding: only this shard handles episodes whose
+            # deterministic episode_idx matches.
+            this_shard = (ep_idx_assigned % int(args.num_shards)) == int(args.shard_idx)
+            if this_shard:
+                tasks_for_batch.append(
+                    {
+                        "ep_uid": ep_uid_str,
+                        "ep_df_dict": ep_df.to_dict(orient="list"),
+                        "episode_idx": ep_idx_assigned,
+                        "global_index_start": global_index,
+                        "out_root": str(out_root),
+                        "source_col": source_col,
+                        "frame_source": args.frame_source,
+                        "video_mode": args.video_mode,
+                        "fps": float(args.fps),
+                        "video_key": args.video_key,
+                        "state_dim": int(args.state_dim),
+                        "chunk_size": int(args.chunk_size),
+                        "task_text": _pick_task_text(ep_df, args.task_text_fallback),
+                        "resume": bool(args.resume),
+                    }
+                )
             total_episodes += 1
             total_frames += t
             global_index += t
@@ -869,29 +1128,70 @@ def main() -> None:
                 f"[stage] batch {batch_idx}: parallel converting {len(tasks_for_batch)} episodes "
                 f"with {pool_size} workers"
             )
+            import time as _time
             with mp.Pool(pool_size) as pool:
-                for result in tqdm(
-                    pool.imap_unordered(_convert_one_episode, tasks_for_batch),
-                    desc=f"Convert episodes (batch {batch_idx})",
-                    total=len(tasks_for_batch),
-                ):
+                done = 0
+                total = len(tasks_for_batch)
+                t0 = _time.time()
+                for result in pool.imap_unordered(_convert_one_episode, tasks_for_batch):
+                    done += 1
                     if image_hw is None and result["image_hw"] is not None:
                         image_hw = tuple(result["image_hw"])
+                    # Track which idxs were ACTUALLY processed (not resume-skipped).
+                    if not result.get("skipped", False):
+                        processed_idxs.append(int(result["episode_idx"]))
+                    elapsed = _time.time() - t0
+                    rate = done / elapsed if elapsed > 0 else 0.0
+                    eta = (total - done) / rate if rate > 0 else -1
+                    print(
+                        f"[progress] batch {batch_idx}: {done}/{total} "
+                        f"({rate:.2f} ep/s, eta {eta/60:.1f}min) "
+                        f"last_idx={result['episode_idx']} "
+                        f"{'(skip)' if result.get('skipped') else '(new)'}",
+                        flush=True,
+                    )
         else:
-            for task_item in tqdm(
-                tasks_for_batch,
-                desc=f"Convert episodes (batch {batch_idx})",
-            ):
+            import time as _time
+            t0 = _time.time()
+            for i, task_item in enumerate(tasks_for_batch, start=1):
                 result = _convert_one_episode(task_item)
                 if image_hw is None and result["image_hw"] is not None:
                     image_hw = tuple(result["image_hw"])
+                if not result.get("skipped", False):
+                    processed_idxs.append(int(result["episode_idx"]))
+                elapsed = _time.time() - t0
+                rate = i / elapsed if elapsed > 0 else 0.0
+                print(
+                    f"[progress] batch {batch_idx}: {i}/{len(tasks_for_batch)} "
+                    f"({rate:.2f} ep/s) "
+                    f"last_idx={result['episode_idx']} "
+                    f"{'(skip)' if result.get('skipped') else '(new)'}",
+                    flush=True,
+                )
 
         batch_idx += 1
 
+    # In multi-shard mode, non-zero shards don't write info.json (shard 0 does).
+    # They also tolerate empty batches if all their episodes were already done (resume).
+    is_primary_shard = int(args.shard_idx) == 0
     if image_hw is None:
+        if not is_primary_shard:
+            print(f"[shard {args.shard_idx}] no episodes converted (all skipped via resume). Done.")
+            return
         raise RuntimeError("No episodes converted")
     if latent_dim is None:
+        if not is_primary_shard:
+            print(f"[shard {args.shard_idx}] no latent processed. Done.")
+            return
         raise RuntimeError("No latent action converted")
+
+    if not is_primary_shard:
+        print(
+            f"[shard {args.shard_idx}] done. "
+            f"Processed {total_episodes} episodes, {total_frames} frames. "
+            f"Info.json will be written by shard 0."
+        )
+        return
 
     info = {
         "codebase_version": "v2.0",
@@ -938,6 +1238,17 @@ def main() -> None:
     print(f"  total_frames: {total_frames}")
     print(f"  latent_dim: {int(latent_dim) if latent_dim is not None else -1}")
     print(f"  output_root: {out_root}")
+    print(f"  newly_processed: {len(processed_idxs)} (resume-skipped {total_episodes - len(processed_idxs)})")
+    if processed_idxs:
+        sorted_idxs = sorted(processed_idxs)
+        sample = sorted_idxs[:10] + (['...'] if len(sorted_idxs) > 20 else []) + sorted_idxs[-10:]
+        print(f"  processed idxs (sample): {sample}")
+        # Save full list to file
+        idx_log = out_root / "meta" / "newly_processed_idxs.txt"
+        with idx_log.open("w") as f:
+            for i in sorted_idxs:
+                f.write(f"{i}\n")
+        print(f"  full list: {idx_log}")
 
 
 if __name__ == "__main__":

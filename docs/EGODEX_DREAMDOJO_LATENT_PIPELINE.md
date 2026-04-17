@@ -157,7 +157,7 @@ python scripts/data/convert_30hz_manifest_to_lerobot.py \
 ```bash
 python scripts/data/convert_lerobot_to_gear.py \
   --dataset-path data/egodex_latent_pretrain_lerobot \
-  --embodiment-tag dream \
+  --embodiment-tag dream_pretrain \
   --state-keys '{"proprio":[0,1]}' \
   --action-keys '{"latent":[0,32]}' \
   --task-key annotation.task \
