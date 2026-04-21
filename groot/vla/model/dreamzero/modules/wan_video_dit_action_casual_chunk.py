@@ -1102,28 +1102,37 @@ class CausalWanSelfAttention(nn.Module):
             cached_only_v = updated_v[:, -self.max_attention_size:]
 
             if action_register_length is not None:
+                num_action = action_register_length - self.num_state_per_block
+                roped_action_only_q = roped_action_query[:, :num_action]
+                roped_action_only_k = roped_action_key[:, :num_action]
+                action_only_v = action_v[:, :num_action]
+                roped_state_q = roped_action_query[:, num_action:]
+                roped_state_k = roped_action_key[:, num_action:]
+                state_v = action_v[:, num_action:]
+
+                x_state = self.attn(roped_state_q, roped_state_k, state_v)
+
+                video_action_state_k = torch.cat([new_k, roped_action_only_k, roped_state_k], dim=1)
+                video_action_state_v = torch.cat([new_v, action_only_v, state_v], dim=1)
+
+                if roped_query.shape[1] > 0:
+                    x_video = self.attn(roped_query, video_action_state_k, video_action_state_v)
+                else:
+                    x_video = roped_query
+
                 if action_attend_to_noisy_video:
-                    # Default: joint attention — action Q sees cached clean frames +
-                    # current noisy video K + action K.
-                    x = self.attn(
-                        torch.cat([roped_query, roped_action_query], dim=1),
-                        torch.cat([new_k, roped_action_key], dim=1),
-                        torch.cat([new_v, action_v], dim=1),
+                    x_action = self.attn(
+                        roped_action_only_q,
+                        video_action_state_k,
+                        video_action_state_v,
                     )
                 else:
-                    # Decoupled: video Q still sees the full new_k (cached + current noisy video).
-                    # Action Q only sees the KV cache (previously cached clean frames) + action K,
-                    # so action prediction is independent of the current noisy video chunk.
-                    if roped_query.shape[1] > 0:
-                        x_video = self.attn(roped_query, new_k, new_v)
-                    else:
-                        x_video = roped_query
                     x_action = self.attn(
-                        roped_action_query,
-                        torch.cat([cached_only_k, roped_action_key], dim=1),
-                        torch.cat([cached_only_v, action_v], dim=1),
+                        roped_action_only_q,
+                        torch.cat([cached_only_k, roped_action_only_k, roped_state_k], dim=1),
+                        torch.cat([cached_only_v, action_only_v, state_v], dim=1),
                     )
-                    x = torch.cat([x_video, x_action], dim=1)
+                x = torch.cat([x_video, x_action, x_state], dim=1)
             else:
                 x = self.attn(
                     roped_query,
