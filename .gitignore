@@ -246,3 +246,5 @@ checkpoints/
 teleop/
 
 results/
+
+vis/
