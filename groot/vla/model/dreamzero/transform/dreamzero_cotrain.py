@@ -124,6 +124,14 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
                         processed_item = "A single-view video shows that a human " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGODEX.value]:
+                        processed_item = "A single-view video shows that a human " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGOVERSE.value]:
+                        processed_item = "A single-view video shows that a human " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGOVERSE_360.value]:
+                        processed_item = "A single-view video shows that a human " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGOVERSE_480.value]:
+                        processed_item = "A single-view video shows that a human " + processed_item.lower()
                     else:
                         raise ValueError(f"Embodiment ID {elem['embodiment_id']} not supported.")
                     output_values.append(processed_item)  
@@ -153,6 +161,14 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC.value]:
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
+                        item = "A single-view video shows that a human " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGODEX.value]:
+                        item = "A single-view video shows that a human " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGOVERSE.value]:
+                        item = "A single-view video shows that a human " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGOVERSE_360.value]:
+                        item = "A single-view video shows that a human " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGOVERSE_480.value]:
                         item = "A single-view video shows that a human " + str(item).lower()
                     else:
                         raise ValueError(f"Embodiment ID {elem['embodiment_id']} not supported.")

@@ -44,3 +44,7 @@ embodiment_tag_to_projector_index:
   g1_head_single: 33
   g1_sonic: 34
   dream_pretrain: 35
+  dream_pretrain_egodex: 35
+  dream_pretrain_egoverse: 35
+  dream_pretrain_egoverse_360: 35
+  dream_pretrain_egoverse_480: 35

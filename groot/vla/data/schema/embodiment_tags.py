@@ -165,6 +165,26 @@ class EmbodimentTag(Enum):
     Latent action pretraining on human video (EgoDex/EgoVerse).
     """
 
+    DREAM_PRETRAIN_EGODEX = "dream_pretrain_egodex"
+    """
+    Latent action pretraining on EgoDex (1920x1080). Shares projector with DREAM_PRETRAIN.
+    """
+
+    DREAM_PRETRAIN_EGOVERSE = "dream_pretrain_egoverse"
+    """
+    Latent action pretraining on EgoVerse. Shares projector with DREAM_PRETRAIN.
+    """
+
+    DREAM_PRETRAIN_EGOVERSE_360 = "dream_pretrain_egoverse_360"
+    """
+    Latent action pretraining on EgoVerse 640x360 subset. Shares projector with DREAM_PRETRAIN.
+    """
+
+    DREAM_PRETRAIN_EGOVERSE_480 = "dream_pretrain_egoverse_480"
+    """
+    Latent action pretraining on EgoVerse 640x480 subset. Shares projector with DREAM_PRETRAIN.
+    """
+
     UNKNOWN = "unknown"
 
     GR1_UNIFIED_SEGMENTATION = "gr1_unified_segmentation"

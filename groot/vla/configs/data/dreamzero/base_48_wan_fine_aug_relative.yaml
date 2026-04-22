@@ -662,6 +662,10 @@ modality_configs:
   g1_head_single: ${modality_config_g1_head_single}
   g1_sonic: ${modality_config_g1_sonic}
   dream_pretrain: ${modality_config_dream_pretrain}
+  dream_pretrain_egodex: ${modality_config_dream_pretrain}
+  dream_pretrain_egoverse: ${modality_config_dream_pretrain}
+  dream_pretrain_egoverse_360: ${modality_config_dream_pretrain}
+  dream_pretrain_egoverse_480: ${modality_config_dream_pretrain}
 
 ################################################################################
 # Transforms
@@ -675,6 +679,10 @@ transforms:
   g1_head_single: ${transform_g1_head_single}
   g1_sonic: ${transform_g1_sonic}
   dream_pretrain: ${transform_dream_pretrain}
+  dream_pretrain_egodex: ${transform_dream_pretrain}
+  dream_pretrain_egoverse: ${transform_dream_pretrain}
+  dream_pretrain_egoverse_360: ${transform_dream_pretrain}
+  dream_pretrain_egoverse_480: ${transform_dream_pretrain}
 
 ################################################################################
 # Metadata Versions
@@ -688,6 +696,10 @@ metadata_versions:
   g1_head_single: '0221'
   g1_sonic: '0221'
   dream_pretrain: '0221'
+  dream_pretrain_egodex: '0221'
+  dream_pretrain_egoverse: '0221'
+  dream_pretrain_egoverse_360: '0221'
+  dream_pretrain_egoverse_480: '0221'
 
 ################################################################################
 # FPS (per embodiment, null means use dataset default)
@@ -699,3 +711,7 @@ fps:
   g1_head_single: 30
   g1_sonic: 30
   dream_pretrain: 30
+  dream_pretrain_egodex: 30
+  dream_pretrain_egoverse: 30
+  dream_pretrain_egoverse_360: 30
+  dream_pretrain_egoverse_480: 30
