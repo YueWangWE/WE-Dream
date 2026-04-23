@@ -64,6 +64,10 @@ data/pour_water/
 
 启动 G1 Sonic 训练（支持 `SMOKE_TEST=1` 快速冒烟）。同时支持单数据集和多数据集混合训练，见 §4.C.2。
 
+### 2.4.2 `scripts/train/milestone_keeper.sh`
+
+训练无关的独立后台脚本。定期把 `checkpoint-N`（N 为里程碑）硬链接到 `$OUTPUT_DIR/kept/`，避免被 Trainer 的 `save_total_limit` 清理掉。详见 §4.C.3。
+
 ### 2.4.1 `scripts/data/g1_sonic_multitask_mapping.json` 和 `scripts/data/convert_g1_sonic_multitask.sh`
 
 多任务批量转换：对 `data/0422/` 这类「一个父目录下每个子目录是一个任务」的布局，按照 JSON 里 `子目录名 -> task 文本` 的映射，依次执行 Step A + Step B，为每个子任务输出一个独立的 LeRobot+GEAR 数据集。
@@ -202,6 +206,63 @@ bash scripts/train/g1_sonic_training.sh
 - 启动时会打印解析到的 root 列表，先用它确认选取无误再等训练启动。
 - 想排除某个子任务时，要么从 mapping JSON 里移除并重新转换，要么改用方式 1 手动列出；方式 2 会把父目录下所有合法数据集都拉进来。
 - 若三种环境变量同时设置，优先级：`G1_SONIC_DATA_ROOTS` > `G1_SONIC_DATA_ROOTS_DIR` > `G1_SONIC_DATA_ROOT`。
+
+#### C.3 里程碑 checkpoint 保留（`scripts/train/milestone_keeper.sh`）
+
+HF Trainer 的 `save_total_limit` 只能「保留最新 N 个」，无法钉住特定步（比如 5000/10000/15000/20000）。`milestone_keeper.sh` 是一个**独立后台脚本**，和训练进程无耦合，周期性扫 `$OUTPUT_DIR/checkpoint-*`，把步数满足 `step % MILESTONE_STEPS == 0` 的目录**硬链接**到 `$OUTPUT_DIR/kept/checkpoint-<step>/`。
+
+- `cp -al` 硬链接和原 checkpoint 共享 inode。Trainer 按 `save_total_limit` 删原目录之后，硬链接仍然存在（inode 引用计数不为 0），**磁盘不会翻倍**（原目录存在期间两份共用一份实际数据）。
+- 和训练脚本**完全解耦**——训练中途随时可以启、随时可以停，不会影响训练进程。
+
+**用法**：在训练启动后（或同时）另开一个终端跑
+
+```bash
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 \
+MILESTONE_STEPS=5000 \
+bash scripts/train/milestone_keeper.sh
+```
+
+丢后台并写日志：
+
+```bash
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 MILESTONE_STEPS=5000 \
+    nohup bash scripts/train/milestone_keeper.sh >> /tmp/keeper.log 2>&1 &
+```
+
+**环境变量**：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `OUTPUT_DIR` | （必填） | 训练产出目录 |
+| `MILESTONE_SPECS` | *空* | 显式步数列表（逗号分隔），例如 `"2500,5000,7500,10000"`。设了就覆盖 `MILESTONE_STEPS` |
+| `MILESTONE_STEPS` | `5000` | 等间隔模式：每多少步保一个里程碑；设 `0` 关闭 |
+| `POLL_INTERVAL` | `20`（秒） | 扫描周期；需 < save_steps 一次的耗时 |
+| `ONCE` | `0` | 设 `1` 只扫一遍就退出（用于事后补一刀） |
+
+**非等间隔例子**（前期密一点，后期松一点）：
+
+前台跑（调试/观察用）：
+
+```bash
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 \
+MILESTONE_SPECS="2500,5000,7500,10000" \
+bash scripts/train/milestone_keeper.sh
+```
+
+后台跑（长时间训练用）：
+
+```bash
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 \
+MILESTONE_SPECS="2500,5000,7500,10000,15000,20000" \
+    nohup bash scripts/train/milestone_keeper.sh >> /tmp/keeper.log 2>&1 &
+```
+
+**注意**：
+
+- watcher 会跳过"最近 `POLL_INTERVAL` 秒内仍在写"的 checkpoint，下一轮再试，避免抓到半成品。
+- 里程碑检测是幂等的——已经存在 `kept/checkpoint-N/` 就不再重复。
+- 被 kill 或 Ctrl+C 不会影响 kept 里已有的内容，下次再启动从头扫描即可。
+- 想用的 checkpoint 直接从 `$OUTPUT_DIR/kept/checkpoint-N/` 读即可，结构和普通 checkpoint 完全一样。
 
 for boqian:
 ```bash
