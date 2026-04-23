@@ -62,7 +62,11 @@ data/pour_water/
 
 ### 2.4 `scripts/train/g1_sonic_training.sh`
 
-启动 G1 Sonic 训练（支持 `SMOKE_TEST=1` 快速冒烟）。
+启动 G1 Sonic 训练（支持 `SMOKE_TEST=1` 快速冒烟）。同时支持单数据集和多数据集混合训练，见 §4.C.2。
+
+### 2.4.1 `scripts/data/g1_sonic_multitask_mapping.json` 和 `scripts/data/convert_g1_sonic_multitask.sh`
+
+多任务批量转换：对 `data/0422/` 这类「一个父目录下每个子目录是一个任务」的布局，按照 JSON 里 `子目录名 -> task 文本` 的映射，依次执行 Step A + Step B，为每个子任务输出一个独立的 LeRobot+GEAR 数据集。
 
 ### 2.5 `scripts/open_loop_g1_sonic.py`
 
@@ -119,6 +123,41 @@ python scripts/data/convert_lerobot_to_gear.py \
   --force true
 ```
 
+### Step B-multi: 多任务批量转换（Step A + Step B 合并）
+
+当原始数据按「父目录/子任务/episode_*/」组织（例如 `data/0422/{pick_place_1,pour_water_1,...}/`），可以用一次命令完成所有子任务的转换。
+
+1. 编辑 `scripts/data/g1_sonic_multitask_mapping.json`，为每个子目录指定 task 文本：
+
+   ```json
+   {
+     "pick_place_1": "pick up the object and place it",
+     "pour_water_1": "pour water into the cup"
+   }
+   ```
+
+   未列出的子目录会被跳过。
+
+2. 运行 wrapper：
+
+   ```bash
+   INPUT_ROOT=./data/0422 \
+   OUTPUT_ROOT=./data/g1_sonic_lerobot_0422 \
+   MAPPING_JSON=./scripts/data/g1_sonic_multitask_mapping.json \
+   bash scripts/data/convert_g1_sonic_multitask.sh
+   ```
+
+   可选环境变量：`FPS`、`TRAIN_RATIO/VAL_RATIO/TEST_RATIO`、`MAX_EPISODES`（调试用）、`SKIP_EXISTING=1`（已转换则跳过）。
+
+   输出：
+
+   ```
+   data/g1_sonic_lerobot_0422/
+   ├── pick_place_1/{data,videos,meta}
+   ├── pour_water_1/{data,videos,meta}
+   └── ...
+   ```
+
 ### Step C: 训练
 
 先做 smoke test：
@@ -130,13 +169,39 @@ SMOKE_TEST=1 \
 bash scripts/train/g1_sonic_training.sh
 ```
 
-正式训练：
+#### C.1 单数据集训练
 
 ```bash
 G1_SONIC_DATA_ROOT=./data/g1_sonic_lerobot \
 <!-- Historical resource-allocation detail omitted. -->
 bash scripts/train/g1_sonic_training.sh
 ```
+
+#### C.2 多数据集（多任务）混合训练
+
+训练脚本会把所有 root 填入 `mixture_spec[0].dataset_path.g1_sonic`，由 `ShardedLeRobotMixtureDataset` 按 episode 级别混采。每个 root 都保留各自在 Step A 写入的 `annotation.task` 文本。
+
+两种传入方式（优先级从高到低）：
+
+```bash
+# 方式 1：显式罗列，以冒号 (:) 分隔
+G1_SONIC_DATA_ROOTS=./data/g1_sonic_lerobot_0422/pick_place_1:./data/g1_sonic_lerobot_0422/pour_water_1 \
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 \
+<!-- Historical resource-allocation detail omitted. -->
+bash scripts/train/g1_sonic_training.sh
+
+# 方式 2：指定父目录，自动枚举含 meta/embodiment.json 的子目录
+<!-- Historical resource-allocation detail omitted. -->
+G1_SONIC_DATA_ROOTS_DIR=./data/g1_sonic_lerobot_0422 \
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 \
+bash scripts/train/g1_sonic_training.sh
+```
+
+说明：
+
+- 启动时会打印解析到的 root 列表，先用它确认选取无误再等训练启动。
+- 想排除某个子任务时，要么从 mapping JSON 里移除并重新转换，要么改用方式 1 手动列出；方式 2 会把父目录下所有合法数据集都拉进来。
+- 若三种环境变量同时设置，优先级：`G1_SONIC_DATA_ROOTS` > `G1_SONIC_DATA_ROOTS_DIR` > `G1_SONIC_DATA_ROOT`。
 
 for boqian:
 ```bash
@@ -205,7 +270,8 @@ export CUDA_VISIBLE_DEVICES=0
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path ./checkpoints/dreamzero_g1_sonic_pickbottle/checkpoint-6000
+    --model-path ./checkpoints/dreamzero_g1_sonic_pickbottle/checkpoint-6000 \
+    --warmup-mode both
 ```
 
 服务器会在 `ws://0.0.0.0:5000` 上监听，接收 observation 后返回 `(N, 78)` 动作序列。
@@ -233,7 +299,8 @@ PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
     --video-dir ./data/g1_sonic_lerobot_pickbottle/videos/chunk-000/observation.images.head \
     --video-name episode_000000.mp4 \
     --num-chunks 20 \
-    --prompt "pick the bottle and turn and pour into cup"
+    --prompt "pick the bottle and turn and pour into cup" \
+    --action-only
 ```
 
 会输出 overall MSE、hand_joints MSE 和 token MSE。
