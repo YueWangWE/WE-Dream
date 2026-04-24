@@ -331,7 +331,7 @@ export CUDA_VISIBLE_DEVICES=0
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path ./checkpoints/dreamzero_g1_sonic_pickbottle/checkpoint-6000 \
+    --model-path ./checkpoints/dreamzero_g1_sonic_0422/checkpoint-3500 \
     --warmup-mode both
 ```
 
@@ -357,10 +357,10 @@ export CUDA_VISIBLE_DEVICES=0
 PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
     --host localhost \
     --port 5000 \
-    --video-dir ./data/g1_sonic_lerobot_pickbottle/videos/chunk-000/observation.images.head \
+    --video-dir ./data/g1_sonic_lerobot_0422/pour_water_1/videos/chunk-000/observation.images.head \
     --video-name episode_000000.mp4 \
-    --num-chunks 20 \
-    --prompt "pick the bottle and turn and pour into cup" \
+    --num-chunks 200 \
+    --prompt "grasp the transparent bottle and pour water into the kettle" \
     --action-only
 ```
 

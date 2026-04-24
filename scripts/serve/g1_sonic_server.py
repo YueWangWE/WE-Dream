@@ -108,7 +108,14 @@ class G1SonicRoboarenaPolicy:
         # Video across time for saving (similar to original server)
         self.video_across_time = []
         self._msg_index = 0
-        
+
+        # Per-chunk dump state
+        self._session_dir: str | None = None
+        self._chunk_idx: int = 0
+        self._input_frames_per_chunk: list[np.ndarray] = []
+        self._pred_frames_per_chunk: list[np.ndarray] = []
+        self._actions_per_chunk: list[np.ndarray] = []
+
         # Create output directory if specified
         if self._output_dir:
             os.makedirs(self._output_dir, exist_ok=True)
@@ -216,6 +223,152 @@ class G1SonicRoboarenaPolicy:
         # concatenate all actions from (N, d) to (N, action_dim)
         return np.concatenate(parts, axis=-1).astype(np.float32)
 
+    # ---- per-chunk dump helpers ----
+
+    def _start_session_dir(self, session_id: str | None) -> None:
+        if not self._output_dir:
+            return
+        ts = datetime.datetime.now().strftime("%m_%d_%H_%M_%S")
+        short = (str(session_id)[:8] if session_id else "nosession")
+        self._session_dir = os.path.join(self._output_dir, f"session_{ts}_{short}")
+        os.makedirs(self._session_dir, exist_ok=True)
+        self._chunk_idx = 0
+        self._input_frames_per_chunk = []
+        self._pred_frames_per_chunk = []
+        self._actions_per_chunk = []
+        logger.info(f"Session log dir: {self._session_dir}")
+
+    def _decode_video_pred(self, video_pred) -> np.ndarray:
+        ah = self._policy.trained_model.action_head
+        frames = ah.vae.decode(
+            video_pred,
+            tiled=ah.tiled,
+            tile_size=(ah.tile_size_height, ah.tile_size_width),
+            tile_stride=(ah.tile_stride_height, ah.tile_stride_width),
+        )
+        frames = rearrange(frames, "B C T H W -> B T H W C")[0]
+        return ((frames.float() + 1) * 127.5).clip(0, 255).cpu().numpy().astype(np.uint8)
+
+    def _dump_chunk(self, converted_obs: dict, video_pred, action: np.ndarray) -> None:
+        if not self._session_dir:
+            return
+        chunk_dir = os.path.join(self._session_dir, f"chunk_{self._chunk_idx:06d}")
+        os.makedirs(chunk_dir, exist_ok=True)
+
+        # Input frames (what the model saw this chunk)
+        input_frames = converted_obs.get("video.head")
+        if input_frames is not None:
+            input_frames = np.asarray(input_frames)
+            np.save(os.path.join(chunk_dir, "input_images.npy"), input_frames)
+            for t, img in enumerate(input_frames):
+                try:
+                    imageio.imwrite(os.path.join(chunk_dir, f"input_{t:02d}.png"), img)
+                except Exception as e:
+                    logger.warning(f"Chunk {self._chunk_idx} input png save failed: {e}")
+
+        # Instruction
+        task = converted_obs.get("annotation.task", "")
+        with open(os.path.join(chunk_dir, "instruction.txt"), "w") as f:
+            f.write(str(task))
+
+        # State
+        state_data = {}
+        for key in ("state.qpos", "state.hand_joints"):
+            val = converted_obs.get(key)
+            if val is not None:
+                state_data[key.replace(".", "_")] = np.asarray(val)
+        if state_data:
+            np.savez(os.path.join(chunk_dir, "state.npz"), **state_data)
+
+        # Action
+        action_arr = np.asarray(action)
+        np.save(os.path.join(chunk_dir, "action.npy"), action_arr)
+        self._actions_per_chunk.append(action_arr)
+
+        # Predicted video (decoded)
+        pred_frames = None
+        try:
+            with torch.no_grad():
+                pred_frames = self._decode_video_pred(video_pred)
+            imageio.mimsave(
+                os.path.join(chunk_dir, "pred_video.mp4"),
+                list(pred_frames), fps=5, codec="libx264",
+            )
+        except Exception as e:
+            logger.warning(f"Chunk {self._chunk_idx} pred video save failed: {e}")
+
+        if input_frames is not None:
+            self._input_frames_per_chunk.append(input_frames)
+        if pred_frames is not None:
+            self._pred_frames_per_chunk.append(pred_frames)
+
+        self._chunk_idx += 1
+
+    def _build_side_by_side(self) -> list[np.ndarray] | None:
+        import cv2
+        n = min(len(self._input_frames_per_chunk), len(self._pred_frames_per_chunk))
+        if n == 0:
+            return None
+        out: list[np.ndarray] = []
+        for i in range(n):
+            in_f = self._input_frames_per_chunk[i]   # (Ti, Hi, Wi, 3)
+            pr_f = self._pred_frames_per_chunk[i]    # (Tp, Hp, Wp, 3)
+            Ti, Tp = in_f.shape[0], pr_f.shape[0]
+            if Ti < Tp:
+                pad = np.repeat(in_f[-1:], Tp - Ti, axis=0)
+                in_f = np.concatenate([in_f, pad], axis=0)
+            elif Ti > Tp:
+                in_f = in_f[:Tp]
+            H = pr_f.shape[1]
+            resized = []
+            for f in in_f:
+                new_w = max(1, int(f.shape[1] * H / f.shape[0]))
+                resized.append(cv2.resize(f, (new_w, H)))
+            in_aligned = np.stack(resized, axis=0)
+            for t in range(Tp):
+                out.append(np.concatenate([in_aligned[t], pr_f[t]], axis=1))
+        return out
+
+    def _save_session_videos(self) -> None:
+        if not self._session_dir:
+            return
+        if self._actions_per_chunk:
+            try:
+                all_actions = np.concatenate(self._actions_per_chunk, axis=0)
+                np.save(
+                    os.path.join(self._session_dir, "actions.npy"),
+                    all_actions,
+                )
+            except Exception as e:
+                logger.warning(f"Session actions save failed: {e}")
+        if self._input_frames_per_chunk:
+            try:
+                all_in = np.concatenate(self._input_frames_per_chunk, axis=0)
+                imageio.mimsave(
+                    os.path.join(self._session_dir, "input_video.mp4"),
+                    list(all_in), fps=5, codec="libx264",
+                )
+            except Exception as e:
+                logger.warning(f"Session input video save failed: {e}")
+        if self._pred_frames_per_chunk:
+            try:
+                all_pr = np.concatenate(self._pred_frames_per_chunk, axis=0)
+                imageio.mimsave(
+                    os.path.join(self._session_dir, "pred_video.mp4"),
+                    list(all_pr), fps=5, codec="libx264",
+                )
+            except Exception as e:
+                logger.warning(f"Session pred video save failed: {e}")
+        try:
+            side = self._build_side_by_side()
+            if side:
+                imageio.mimsave(
+                    os.path.join(self._session_dir, "side_by_side.mp4"),
+                    list(side), fps=5, codec="libx264",
+                )
+        except Exception as e:
+            logger.warning(f"Session side-by-side video save failed: {e}")
+
     # ---- distributed helpers ----
 
     def _broadcast_batch_to_workers(self, obs: dict) -> None:
@@ -247,7 +400,10 @@ class G1SonicRoboarenaPolicy:
             else:
                 logger.info(f"New session started: '{session_id}'")
             self._current_session_id = session_id
-        
+
+        if self._session_dir is None:
+            self._start_session_dir(session_id)
+
         self._msg_index += 1
         self._call_count += 1
         
@@ -295,16 +451,27 @@ class G1SonicRoboarenaPolicy:
                 action_dict[k] = getattr(action_chunk_dict, k)
         
         action = self._convert_action(action_dict)
-        
+
+        try:
+            self._dump_chunk(converted_obs, video_pred, action)
+        except Exception as e:
+            logger.warning(f"Chunk dump failed: {e}")
+
         # Update first call flag
         if self._is_first_call:
             self._is_first_call = False
-        
+
         return action
 
     # ---- reset ----
 
     def _reset_state(self, save_video: bool = True) -> None:
+        if save_video:
+            try:
+                self._save_session_videos()
+            except Exception as e:
+                logger.warning(f"Session video save failed: {e}")
+
         if save_video and len(self.video_across_time) > 0 and self._output_dir:
             try:
                 video_cat = torch.cat(self.video_across_time, dim=2)
@@ -331,6 +498,11 @@ class G1SonicRoboarenaPolicy:
         self._call_count = 0
         self._is_first_call = True
         self.video_across_time = []
+        self._session_dir = None
+        self._chunk_idx = 0
+        self._input_frames_per_chunk = []
+        self._pred_frames_per_chunk = []
+        self._actions_per_chunk = []
 
     def reset(self, reset_info: dict) -> None:
         """Reset the policy state for a new episode.
@@ -511,7 +683,15 @@ def main(args: Args) -> None:
             host="0.0.0.0",
             port=args.port,
         )
-        roboarena_server.serve_forever()
+        try:
+            roboarena_server.serve_forever()
+        except KeyboardInterrupt:
+            logging.info("KeyboardInterrupt received, flushing session videos...")
+        finally:
+            try:
+                wrapper._reset_state(save_video=True)
+            except Exception as e:
+                logging.warning(f"Flush on exit failed: {e}")
     else:
         worker = WorkerWebsocketServer(policy=policy, signal_group=signal_group)
         worker.serve_forever()
