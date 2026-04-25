@@ -280,46 +280,7 @@ MAX_ACTION_DIM=78 \
 bash scripts/train/g1_sonic_training.sh # don't forget to check all args in it. 
 ```
 
-### Step D: 离线评估
-
-```bash
-CUDA_VISIBLE_DEVICES=0 \
-MASTER_PORT=29572 \
-python scripts/open_loop_g1_sonic.py \
-  --model_path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000 \
-  --dataset_path ./data/g1_sonic_lerobot \
-  --device cuda:0 \
-  --num_samples 20 \
-  --split test \
-  --use_dataset_prompt \
-  --save_video_pred \
-  --save_gt_video \
-  --obs_frames 1 \
-  --random_sample \
-  --random_seed 42 \
-  --output_dir results_g1_sonic/sample
-```
-
-导出一个完整 episode 的对比视频：
-
-```bash
-CUDA_VISIBLE_DEVICES=0 \
-MASTER_PORT=29601 \
-python scripts/open_loop_g1_sonic.py \
-  --model_path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000 \
-  --dataset_path ./data/g1_sonic_lerobot \
-  --device cuda:0 \
-  --split test \
-  --obs_frames 1 \
-  --use_dataset_prompt \
-  --export_episode_id 0 \
-  --episode_pred_pick last \
-  --episode_output_name episode_000000_test.mp4 \
-  --output_dir results_g1_sonic \
-  --video_pred_fps 30
-```
-
-### Step E: 真机推理（Server / Client / Test Client）
+### Step D: 真机推理（Server / Client / Test Client）
 
 三个脚本位于 `scripts/serve/`：
 
