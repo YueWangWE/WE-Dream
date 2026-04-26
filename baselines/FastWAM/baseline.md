@@ -137,6 +137,12 @@ Expected optional converted layout:
 
 ## FastWAM Setup
 
+Use the upstream FastWAM `README.md` as the dependency reference, but for this G1 SONIC baseline
+prefer the commands in this section. The main difference is that we use `uv` and
+`scripts/fastwam_env.sh` to keep the virtualenv, Hugging Face cache, DiffSynth/Wan assets, Triton
+cache, and wandb cache out of `$HOME` and under the project-controlled paths from the repo-level
+`.env`.
+
 Existing local uv env for this repo:
 
 ```bash
@@ -318,6 +324,10 @@ dataset_stats.json
 checksums.sha256
 README_step_005300.txt
 ```
+
+For environment setup, do not rely on the upstream README alone. Install the FastWAM package with
+the `uv` commands in `FastWAM Setup` above, then always source `scripts/fastwam_env.sh` before eval
+so Wan/HF/cache paths match this baseline.
 
 After downloading that folder to a machine with this repo, point eval at the downloaded files:
 
