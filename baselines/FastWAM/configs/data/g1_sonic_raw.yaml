@@ -1,0 +1,98 @@
+train:
+  _target_: fastwam.datasets.g1_sonic_raw_dataset.G1SonicRawDataset
+  dataset_dirs:
+    - ${oc.env:FASTWAM_G1_SONIC_RAW_ROOT,/scratch/project/prj-02-spatial-intelligence/jwang/dataset/RealWorld/0422}
+  task_mapping_json: ${oc.env:FASTWAM_G1_SONIC_MAPPING_JSON,/scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/scripts/data/g1_sonic_multitask_mapping.json}
+  shape_meta:
+    images:
+      - key: head
+        raw_shape: [3, 480, 640]
+        shape: [3, 192, 320]
+    action:
+      - key: default
+        raw_shape: 78
+        shape: 78
+    state:
+      - key: default
+        raw_shape: 43
+        shape: 43
+  num_frames: 25
+  global_sample_stride: 1
+  action_video_freq_ratio: 3 # 24 actions, 9 video frames
+  video_size: [192, 320]
+  camera_dir: color
+  val_set_proportion: 0.1
+  is_training_set: true
+  pretrained_norm_stats: null
+  skip_padding_as_possible: false
+  concat_multi_camera: null
+  max_episodes_per_task: null
+  processor:
+    _target_: fastwam.datasets.lerobot.processors.fastwam_processor.FastWAMProcessor
+    shape_meta: ${data.train.shape_meta}
+    num_obs_steps: ${data.train.num_frames}
+    num_output_cameras: 1
+    action_output_dim: 78
+    proprio_output_dim: 43
+
+    action_state_transforms: null
+    use_stepwise_action_norm: false
+    norm_default_mode: q01/q99
+    norm_exception_mode: null
+
+    action_state_merger:
+      _target_: fastwam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
+
+    train_transforms:
+      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size: [192, 320]
+    val_transforms:
+      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size: [192, 320]
+  text_embedding_cache_dir: ./data/text_embeds_cache/g1_sonic
+  context_len: 128
+
+val:
+  _target_: fastwam.datasets.g1_sonic_raw_dataset.G1SonicRawDataset
+  dataset_dirs: ${data.train.dataset_dirs}
+  task_mapping_json: ${data.train.task_mapping_json}
+  shape_meta: ${data.train.shape_meta}
+  num_frames: ${data.train.num_frames}
+  global_sample_stride: ${data.train.global_sample_stride}
+  action_video_freq_ratio: ${data.train.action_video_freq_ratio}
+  video_size: ${data.train.video_size}
+  camera_dir: ${data.train.camera_dir}
+  val_set_proportion: ${data.train.val_set_proportion}
+  is_training_set: false
+  pretrained_norm_stats: null
+  skip_padding_as_possible: false
+  concat_multi_camera: null
+  max_episodes_per_task: ${data.train.max_episodes_per_task}
+  processor:
+    _target_: fastwam.datasets.lerobot.processors.fastwam_processor.FastWAMProcessor
+    shape_meta: ${data.train.shape_meta}
+    num_obs_steps: ${data.train.num_frames}
+    num_output_cameras: 1
+    action_output_dim: 78
+    proprio_output_dim: 43
+
+    action_state_transforms: null
+    use_stepwise_action_norm: false
+    norm_default_mode: q01/q99
+    norm_exception_mode: null
+
+    action_state_merger:
+      _target_: fastwam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
+
+    train_transforms:
+      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size: [192, 320]
+    val_transforms:
+      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size: [192, 320]
+  text_embedding_cache_dir: ./data/text_embeds_cache/g1_sonic
+  context_len: 128

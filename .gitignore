@@ -245,6 +245,12 @@ groot/control/envs/yam/data/eval/*
 checkpoints/
 teleop/
 
+# Baselines
+baselines/FastWAM/third_party/RoboTwin/*
+baselines/FastWAM/TEMP_*.md
+
 results/
 
 vis/
+.codex
+.env

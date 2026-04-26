@@ -1,0 +1,30 @@
+# @package _global_
+
+defaults:
+  - override /data: g1_sonic_raw
+  - override /model: fastwam
+  - _self_
+
+output_dir: ./runs/g1_sonic_raw_1cam_320x176_24a/${now:%Y-%m-%d}_${now:%H-%M-%S}
+
+# dataloading
+batch_size: 4
+num_workers: 4
+
+model:
+  mot_checkpoint_mixed_attn: false
+
+# scheduler
+lr_scheduler_type: "cosine"
+learning_rate: 1e-6
+num_epochs: 10
+max_steps: 20000
+log_every: 10
+save_every: 500
+eval_every: 500
+eval_num_inference_steps: 10
+
+# training
+gradient_accumulation_steps: 1
+weight_decay: 1e-2
+resume: null
