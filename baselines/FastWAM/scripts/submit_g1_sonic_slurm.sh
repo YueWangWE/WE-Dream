@@ -9,7 +9,7 @@ DREAMZERO_ROOT="$(cd "${FASTWAM_ROOT}/../.." && pwd)"
 source "${SCRIPT_DIR}/fastwam_env.sh"
 
 MODE=${MODE:-single_debug}
-REQUESTED_PARTITION=${SLURM_PARTITION_NAME:-vision}
+REQUESTED_PARTITION=${SLURM_PARTITION_NAME:-def}
 PARTITION=${REQUESTED_PARTITION}
 if ! scontrol show partition "${REQUESTED_PARTITION}" >/dev/null 2>&1; then
   PARTITION=${SLURM_FALLBACK_PARTITION:-def}

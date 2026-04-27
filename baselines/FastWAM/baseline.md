@@ -1,5 +1,10 @@
 # FastWAM G1 SONIC Baseline
 
+This file is the internal baseline/runbook for training, eval, and Slurm-based checks. For the
+external local real-world serving tutorial, use `baseline_realworld.md`. Replace
+`/path/to/DreamZero-private` with the local path to this repo when running commands outside an
+existing FastWAM shell.
+
 This runbook wires FastWAM to the same 0422 G1 SONIC contract used by DreamZero:
 
 - camera: single head RGB camera from raw `color/`
@@ -46,7 +51,7 @@ $FASTWAM_CHECKPOINT_DIR/
 Use the FastWAM env shim before FastWAM commands:
 
 ```bash
-cd /scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/baselines/FastWAM
+cd /path/to/DreamZero-private/baselines/FastWAM
 source scripts/fastwam_env.sh
 source "$FASTWAM_UV_ENV/bin/activate"
 ```
@@ -72,6 +77,10 @@ XDG_CACHE_HOME="$FASTWAM_CHECKPOINT_DIR/cache/xdg"
 - `scripts/train_g1_sonic.sh`: train wrapper with raw/LeRobot dataset-root discovery and smoke-test mode.
 - `scripts/fastwam_env.sh`: FastWAM-specific env shim that centralizes model/cache paths.
 - `scripts/open_loop_g1_sonic.py`: open-loop action MSE evaluator for raw or converted data.
+- `scripts/serve_g1_sonic_server.py`: local websocket server for the G1 SONIC real-world client.
+- `scripts/smoke_g1_sonic_ws_client.py`: synthetic protocol smoke test for the websocket server.
+- `scripts/raw_g1_sonic_ws_loopback_client.py`: local raw JSON/JPG dataset loopback client.
+- `scripts/submit_g1_sonic_server_loopback_slurm.sh`: cluster-only helper for server loopback; not needed on robot.
 - `src/fastwam/models/wan22/fastwam.py`: shape-aware checkpoint loading for released checkpoints with different action/state dimensions.
 
 ## Data
@@ -146,7 +155,7 @@ cache, and wandb cache out of `$HOME` and under the project-controlled paths fro
 Existing local uv env for this repo:
 
 ```bash
-cd /scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/baselines/FastWAM
+cd /path/to/DreamZero-private/baselines/FastWAM
 source scripts/fastwam_env.sh
 source "$FASTWAM_UV_ENV/bin/activate"
 ```
@@ -154,7 +163,7 @@ source "$FASTWAM_UV_ENV/bin/activate"
 Recreate it if needed:
 
 ```bash
-cd /scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/baselines/FastWAM
+cd /path/to/DreamZero-private/baselines/FastWAM
 source scripts/fastwam_env.sh
 uv venv "$FASTWAM_UV_ENV" --python 3.10
 UV_HTTP_TIMEOUT=120 uv pip install --python "$FASTWAM_UV_ENV/bin/python" \
@@ -332,15 +341,15 @@ so Wan/HF/cache paths match this baseline.
 After downloading that folder to a machine with this repo, point eval at the downloaded files:
 
 ```bash
-cd /scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/baselines/FastWAM
+cd /path/to/DreamZero-private/baselines/FastWAM
 source scripts/fastwam_env.sh
 source "$FASTWAM_UV_ENV/bin/activate"
 
 BUNDLE=/path/to/downloaded/Baselines_Jionghao/FastWAM
 CKPT="$BUNDLE/step_005300.pt"
 STATS="$BUNDLE/dataset_stats.json"
-DATA_ROOT=/scratch/project/prj-02-spatial-intelligence/jwang/dataset/RealWorld/0422
-MAPPING_JSON=/scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/scripts/data/g1_sonic_multitask_mapping.json
+DATA_ROOT="$FASTWAM_G1_SONIC_RAW_ROOT"
+MAPPING_JSON="$FASTWAM_G1_SONIC_MAPPING_JSON"
 ```
 
 Optionally verify the downloaded files. The checksum file was generated from the original absolute
@@ -358,14 +367,14 @@ training machine, or be downloaded by the normal FastWAM setup.
 Given a checkpoint and stats file:
 
 ```bash
-cd /scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/baselines/FastWAM
+cd /path/to/DreamZero-private/baselines/FastWAM
 source scripts/fastwam_env.sh
 source "$FASTWAM_UV_ENV/bin/activate"
 
 CKPT=/path/to/checkpoints/weights/step_XXXXXX.pt
 STATS=/path/to/run_dir/dataset_stats.json
-DATA_ROOT=/scratch/project/prj-02-spatial-intelligence/jwang/dataset/RealWorld/0422
-MAPPING_JSON=/scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/scripts/data/g1_sonic_multitask_mapping.json
+DATA_ROOT="$FASTWAM_G1_SONIC_RAW_ROOT"
+MAPPING_JSON="$FASTWAM_G1_SONIC_MAPPING_JSON"
 ```
 
 Evaluate independent open-loop windows:
@@ -402,23 +411,6 @@ python scripts/open_loop_g1_sonic.py \
   --output-dir ./evaluate_results/g1_sonic_receding_loop
 ```
 
-Slurm smoke helper:
-
-```bash
-SLURM_ACCOUNT_NAME=prj-02-spatial-intelligence \
-SLURM_QOS_NAME=scavenger \
-TIME_LIMIT=00:30:00 \
-CHECKPOINT=/path/to/checkpoints/weights/step_XXXXXX.pt \
-DATASET_STATS=/path/to/dataset_stats.json \
-DATASET_ROOTS_DIR=/scratch/project/prj-02-spatial-intelligence/jwang/dataset/RealWorld/0422 \
-TASK_MAPPING_JSON=/scratch/project/prj-02-spatial-intelligence/jwang/code/DreamZero-private/scripts/data/g1_sonic_multitask_mapping.json \
-EVAL_MODE=sequential \
-ROLLOUT_EPISODES=1 \
-ROLLOUT_STEPS=3 \
-NUM_INFERENCE_STEPS=5 \
-bash scripts/submit_g1_sonic_eval_slurm.sh
-```
-
 The evaluator denormalizes the 78-dim action and reports:
 
 - overall MSE
@@ -426,6 +418,57 @@ The evaluator denormalizes the 78-dim action and reports:
 - `token` MSE over dims `[14:78]`
 - per-dim MSE
 - sequential mode also reports executed-action MSE for `pred_chunk[exec_index]`
+
+## Internal Slurm Workflow
+
+This section is for our own cluster workflow: quick eval jobs, server loopback jobs, and regression
+checks on the shared filesystem.
+
+### Eval Smoke
+
+```bash
+SLURM_ACCOUNT_NAME=prj-02-spatial-intelligence \
+SLURM_QOS_NAME=scavenger \
+TIME_LIMIT=00:30:00 \
+CHECKPOINT=/path/to/checkpoints/weights/step_XXXXXX.pt \
+DATASET_STATS=/path/to/dataset_stats.json \
+DATASET_ROOTS_DIR="$FASTWAM_G1_SONIC_RAW_ROOT" \
+TASK_MAPPING_JSON="$FASTWAM_G1_SONIC_MAPPING_JSON" \
+EVAL_MODE=sequential \
+ROLLOUT_EPISODES=1 \
+ROLLOUT_STEPS=3 \
+NUM_INFERENCE_STEPS=5 \
+bash scripts/submit_g1_sonic_eval_slurm.sh
+```
+
+### Server Loopback Smoke
+
+This starts the FastWAM server, runs a synthetic websocket request, and then runs a dataset
+loopback. If converted LeRobot mp4s are absent, it falls back to raw 0422 `data.json` plus
+`color/frame_*.jpg`.
+
+```bash
+CHECKPOINT=/path/to/step_XXXXXX.pt \
+DATASET_STATS=/path/to/dataset_stats.json \
+PROMPT="pick up the object and place it" \
+NUM_INFERENCE_STEPS=5 \
+NUM_CHUNKS=2 \
+bash scripts/submit_g1_sonic_server_loopback_slurm.sh
+```
+
+For the known-good step 5300 bundle:
+
+```bash
+DREAMZERO_ROOT=/path/to/DreamZero-private \
+<!-- Historical resource-allocation detail omitted. -->
+PROMPT="pick up the object and place it" \
+NUM_INFERENCE_STEPS=5 \
+NUM_CHUNKS=2 \
+bash scripts/submit_g1_sonic_server_loopback_slurm.sh
+```
+
+Expected validated result for `step_005300.pt`: synthetic action shape `[24, 78]`, finite
+`float32`, raw loopback latency around `0.26s` per warmed chunk, and job exit code `0:0`.
 
 ### Text Cache And Shareable Artifacts
 
