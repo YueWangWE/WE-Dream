@@ -34,8 +34,10 @@ SONIC client at that host.
 - Prompt embeddings are cached per prompt inside the server process.
 - `--warmup-prompt` runs one zero-observation inference before accepting websocket clients, so the
   first robot request does not pay prompt-encoding and first-CUDA-path latency.
-- The GR00T repo client was patched so `_GROOT_ROOT` can come from `GR00T_ROOT`, and so
-  `--dry-run --max-chunks N` can query camera/state/server without sending WBC start/stop/token
+- The original GR00T `g1_sonic_client.py` is left unchanged.
+- FastWAM uses a separate `g1_sonic_fastwam_client.py` copy in the GR00T repo. That copy supports
+  `GR00T_ROOT`, `--dry-run`, and `--max-chunks`.
+- `--dry-run --max-chunks N` queries camera/state/server without sending WBC start/stop/token
   messages.
 
 ## 1. Prepare Local Files
@@ -190,7 +192,7 @@ queries the FastWAM websocket server, but it does not send WBC start/stop/token 
 cd /path/to/GR00T-WholeBodyControl
 export PROMPT="pick up the object and place it"
 
-GR00T_ROOT=$PWD python g1_sonic_client.py \
+GR00T_ROOT=$PWD python g1_sonic_fastwam_client.py \
   --policy-host <server-host> \
   --policy-port 5000 \
   --prompt "$PROMPT" \
@@ -227,7 +229,7 @@ not quantize them.
 cd /path/to/GR00T-WholeBodyControl
 export PROMPT="pick up the object and place it"
 
-GR00T_ROOT=$PWD python g1_sonic_client.py \
+GR00T_ROOT=$PWD python g1_sonic_fastwam_client.py \
   --policy-host <server-host> \
   --policy-port 5000 \
   --prompt "$PROMPT"
