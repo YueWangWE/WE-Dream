@@ -264,7 +264,17 @@ MILESTONE_SPECS="2500,5000,7500,10000,15000,20000" \
 - 被 kill 或 Ctrl+C 不会影响 kept 里已有的内容，下次再启动从头扫描即可。
 - 想用的 checkpoint 直接从 `$OUTPUT_DIR/kept/checkpoint-N/` 读即可，结构和普通 checkpoint 完全一样。
 
-for boqian:
+#### C.4 预训练/训练起点
+通过使用g1_sonic_training.sh 和 pretrain.sh时指定
+```bash
+PRETRAINED_MODEL_PATH=... 
+```
+
+脚本自动skip_component_loading 为true，从而skip load wan模型，并从pretrained model 开始（如agibot）；反之如果不指定，脚本默认PRETRAINED_MODEL_PATH为none且skip_component_loading 为false, 则从wan模型ckpt开始。
+
+---
+
+for boqian single:
 ```bash
 G1_SONIC_DATA_ROOT=/hfm/boqian/liboqian_data/data/real_data/gear/g1/Pick_bottle_and_turn_and_pour_into_cup_sonic \
 OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_pickbottle_0.5attend_video \
@@ -279,6 +289,25 @@ MAX_STATE_DIM=43 \
 MAX_ACTION_DIM=78 \
 bash scripts/train/g1_sonic_training.sh # don't forget to check all args in it. 
 ```
+
+
+for boqian multi:
+```bash
+<!-- Historical resource-allocation detail omitted. -->
+G1_SONIC_DATA_ROOTS_DIR=/hfm/boqian/liboqian_data/data/real_data/gear/g1/g1_sonic_lerobot_0422 \
+OUTPUT_DIR=./checkpoints/dreamzero_g1_sonic_0422 \
+MAX_STEPS=20000 \
+SAVE_STEPS=2500 \
+PER_DEVICE_BS=4 \
+<!-- Historical resource-allocation detail omitted. -->
+WAN_CKPT_DIR=/hfm/boqian/liboqian_data/checkpoints/Wan2.1-I2V-14B-480P \
+TOKENIZER_DIR=/hfm/boqian/liboqian_data/checkpoints/umt5-xxl \
+MAX_STATE_DIM=43 \
+MAX_ACTION_DIM=78 \
+bash scripts/train/g1_sonic_training.sh # don't forget to check all args in it. 
+```
+---
+
 
 ### Step D: 真机推理（Server / Client / Test Client）
 
