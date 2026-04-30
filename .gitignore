@@ -254,3 +254,6 @@ results/
 vis/
 .codex
 .env
+
+.hf_upload_stage
+.hf_upload_stage2
