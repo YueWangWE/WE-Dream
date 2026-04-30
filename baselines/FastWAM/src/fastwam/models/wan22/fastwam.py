@@ -987,6 +987,8 @@ class FastWAM(torch.nn.Module):
         seed: Optional[int] = None,
         rand_device: str = "cpu",
         tiled: bool = False,
+        rtc_prev_actions: Optional[torch.Tensor] = None,
+        rtc_prefix_steps: int = 0,
     ) -> dict[str, Any]:
         self.eval()
         if str(getattr(self.video_expert, "video_attention_mask_mode", "")) != "first_frame_causal":
@@ -1025,6 +1027,43 @@ class FastWAM(torch.nn.Module):
             device=rand_device,
             dtype=torch.float32,
         ).to(device=self.device, dtype=self.torch_dtype)
+
+        rtc_prefix = None
+        rtc_prefix_steps = int(rtc_prefix_steps)
+        if rtc_prev_actions is not None or rtc_prefix_steps > 0:
+            if rtc_prev_actions is None:
+                raise ValueError("`rtc_prev_actions` is required when `rtc_prefix_steps > 0`.")
+            if rtc_prefix_steps <= 0:
+                raise ValueError("`rtc_prefix_steps` must be positive when `rtc_prev_actions` is provided.")
+            if rtc_prefix_steps >= action_horizon:
+                raise ValueError(
+                    f"`rtc_prefix_steps` must be < action_horizon, got {rtc_prefix_steps} and {action_horizon}."
+                )
+            if rtc_prev_actions.ndim == 2:
+                rtc_prev_actions = rtc_prev_actions.unsqueeze(0)
+            if rtc_prev_actions.ndim != 3:
+                raise ValueError(
+                    f"`rtc_prev_actions` must have shape [T,D] or [1,T,D], got {tuple(rtc_prev_actions.shape)}"
+                )
+            expected_shape = (1, action_horizon, self.action_expert.action_dim)
+            if tuple(rtc_prev_actions.shape) != expected_shape:
+                raise ValueError(
+                    f"`rtc_prev_actions` shape must be {expected_shape}, got {tuple(rtc_prev_actions.shape)}"
+                )
+            rtc_prefix = rtc_prev_actions[:, :rtc_prefix_steps].to(
+                device=self.device,
+                dtype=self.torch_dtype,
+                non_blocking=True,
+            )
+
+        def _apply_rtc_prefix(action_latents: torch.Tensor) -> torch.Tensor:
+            if rtc_prefix is None:
+                return action_latents
+            action_latents = action_latents.clone()
+            action_latents[:, :rtc_prefix_steps, :] = rtc_prefix
+            return action_latents
+
+        latents_action = _apply_rtc_prefix(latents_action)
 
         input_image = input_image.to(device=self.device, dtype=self.torch_dtype)
         first_frame_latents = self._encode_input_image_latents_tensor(input_image=input_image, tiled=tiled)
@@ -1097,6 +1136,7 @@ class FastWAM(torch.nn.Module):
             shift_override=sigma_shift,
         )
         for step_t_action, step_delta_action in zip(infer_timesteps_action, infer_deltas_action):
+            latents_action = _apply_rtc_prefix(latents_action)
             timestep_action = step_t_action.unsqueeze(0).to(dtype=latents_action.dtype, device=self.device)
 
             pred_action_posi = self._predict_action_noise_with_cache(
@@ -1111,6 +1151,7 @@ class FastWAM(torch.nn.Module):
             pred_action = pred_action_posi
 
             latents_action = self.infer_action_scheduler.step(pred_action, step_delta_action, latents_action)
+            latents_action = _apply_rtc_prefix(latents_action)
 
         return {
             "action": latents_action[0].detach().to(device="cpu", dtype=torch.float32),

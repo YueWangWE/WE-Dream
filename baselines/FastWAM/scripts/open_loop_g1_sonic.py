@@ -317,6 +317,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rollout-episodes", type=int, default=1, help="Sequential mode: number of episodes to walk.")
     parser.add_argument("--rollout-steps", type=int, default=10, help="Sequential mode: max calls per episode.")
     parser.add_argument("--loop-stride", type=int, default=1, help="Sequential mode: global frame stride per policy call.")
+    parser.add_argument("--rollout-episode-index", type=int, default=0, help="Sequential mode: first episode index to evaluate.")
+    parser.add_argument("--rollout-start-local", type=int, default=0, help="Sequential mode: first local frame index in each selected episode.")
     parser.add_argument(
         "--exec-index",
         type=int,
@@ -527,21 +529,35 @@ def episode_length(episode: dict[str, Any]) -> int:
     raise KeyError(f"Cannot infer episode length from keys: {sorted(episode)}")
 
 
-def sequential_indices(dataset, action_horizon: int, rollout_episodes: int, rollout_steps: int, stride: int) -> list[int]:
+def sequential_indices(
+    dataset,
+    action_horizon: int,
+    rollout_episodes: int,
+    rollout_steps: int,
+    stride: int,
+    episode_index: int = 0,
+    start_local: int = 0,
+) -> list[int]:
     if stride <= 0:
         raise ValueError(f"--loop-stride must be > 0, got {stride}")
     if rollout_steps <= 0:
         raise ValueError(f"--rollout-steps must be > 0, got {rollout_steps}")
+    if episode_index < 0:
+        raise ValueError(f"--rollout-episode-index must be >= 0, got {episode_index}")
+    if start_local < 0:
+        raise ValueError(f"--rollout-start-local must be >= 0, got {start_local}")
     selected: list[int] = []
     used_episodes = 0
     for ep_idx, ep in enumerate(dataset.episodes):
+        if ep_idx < episode_index:
+            continue
         length = episode_length(ep)
         max_local_start = length - action_horizon
         if max_local_start < 0:
             continue
         used_episodes += 1
         global_start = dataset.cum_lengths[ep_idx]
-        local = 0
+        local = min(start_local, max_local_start)
         steps = 0
         while local <= max_local_start and steps < rollout_steps:
             selected.append(global_start + local)
@@ -570,6 +586,8 @@ def evaluate(args: argparse.Namespace) -> None:
             rollout_episodes=args.rollout_episodes,
             rollout_steps=args.rollout_steps,
             stride=args.loop_stride,
+            episode_index=args.rollout_episode_index,
+            start_local=args.rollout_start_local,
         )
     else:
         valid_indices = dataset.valid_indices(args.action_horizon)

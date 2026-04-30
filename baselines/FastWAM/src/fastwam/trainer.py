@@ -3,6 +3,7 @@ import json
 import inspect
 import os
 import re
+import shutil
 from math import ceil
 from pathlib import Path
 import time
@@ -43,6 +44,7 @@ class Wan22Trainer:
         self.save_every = int(cfg.save_every)
         self.eval_every = int(cfg.eval_every)
         self.eval_num_inference_steps = int(cfg.eval_num_inference_steps)
+        self.checkpoint_keep_last = int(cfg.get("checkpoint_keep_last", 0) or 0)
         self.gradient_accumulation_steps = int(cfg.gradient_accumulation_steps)
         self.max_grad_norm = float(cfg.max_grad_norm)
         self.seed = int(cfg.seed)
@@ -74,6 +76,7 @@ class Wan22Trainer:
             self.max_grad_norm,
         )
         logger.info("using accelerator.device=%s", self.accelerator.device)
+        logger.info("checkpoint retention: keep_last=%d", self.checkpoint_keep_last)
         worker_init_fn = set_global_seed(self.seed, get_worker_init_fn=True)
         self._assert_dataset_length_consistent(self.train_dataset, "train_dataset")
         if self.val_dataset is not None:
@@ -747,7 +750,80 @@ class Wan22Trainer:
             self._save_trainer_state(state_path)
         self.accelerator.wait_for_everyone()
 
+        pruned = None
+        if self.accelerator.is_main_process:
+            pruned = self._prune_old_checkpoints(current_step_tag=step_tag)
+        self.accelerator.wait_for_everyone()
+
+        if self.accelerator.is_main_process and pruned:
+            logger.info(
+                "Checkpoint retention pruned weights=%d states=%d",
+                len(pruned["weights"]),
+                len(pruned["states"]),
+            )
+
         return {"weights_path": ckpt_path, "state_path": state_path}
+
+    @staticmethod
+    def _step_tag_from_checkpoint_path(path: Path) -> str | None:
+        name = path.name
+        match = re.fullmatch(r"(step_\d{6})(?:\.pt)?", name)
+        if match is None:
+            return None
+        return match.group(1)
+
+    def _prune_old_checkpoints(self, *, current_step_tag: str) -> dict[str, list[str]]:
+        keep_last = self.checkpoint_keep_last
+        if keep_last <= 0:
+            return {"weights": [], "states": []}
+
+        weights_dir = Path(self.weights_dir)
+        state_dir = Path(self.state_dir)
+        weight_paths = [
+            path
+            for path in weights_dir.glob("step_*.pt")
+            if self._step_tag_from_checkpoint_path(path) is not None
+        ]
+        state_paths = [
+            path
+            for path in state_dir.glob("step_*")
+            if path.is_dir() and self._step_tag_from_checkpoint_path(path) is not None
+        ]
+        all_tags = sorted(
+            {
+                tag
+                for path in [*weight_paths, *state_paths]
+                for tag in [self._step_tag_from_checkpoint_path(path)]
+                if tag is not None
+            }
+        )
+        keep_tags = set(all_tags[-keep_last:])
+        keep_tags.add(current_step_tag)
+
+        pruned = {"weights": [], "states": []}
+        for path in weight_paths:
+            tag = self._step_tag_from_checkpoint_path(path)
+            if tag in keep_tags:
+                continue
+            try:
+                path.unlink()
+                pruned["weights"].append(str(path))
+                logger.info("Pruned old weights checkpoint: %s", path)
+            except OSError:
+                logger.warning("Failed to prune old weights checkpoint: %s", path, exc_info=True)
+
+        for path in state_paths:
+            tag = self._step_tag_from_checkpoint_path(path)
+            if tag in keep_tags:
+                continue
+            try:
+                shutil.rmtree(path)
+                pruned["states"].append(str(path))
+                logger.info("Pruned old training-state checkpoint: %s", path)
+            except OSError:
+                logger.warning("Failed to prune old training-state checkpoint: %s", path, exc_info=True)
+
+        return pruned
 
     def load_training_state(self, state_dir: str):
         self.accelerator.load_state(input_dir=state_dir)

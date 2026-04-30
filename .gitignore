@@ -252,5 +252,7 @@ baselines/FastWAM/TEMP_*.md
 results/
 
 vis/
+docs/tmp/*
 .codex
+.claude/
 .env

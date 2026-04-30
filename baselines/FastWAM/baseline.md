@@ -78,6 +78,7 @@ XDG_CACHE_HOME="$FASTWAM_CHECKPOINT_DIR/cache/xdg"
 - `scripts/fastwam_env.sh`: FastWAM-specific env shim that centralizes model/cache paths.
 - `scripts/open_loop_g1_sonic.py`: open-loop action MSE evaluator for raw or converted data.
 - `scripts/serve_g1_sonic_server.py`: local websocket server for the G1 SONIC real-world client.
+- `scripts/run_g1_sonic_server.sh`: convenience launcher that wires `serve_g1_sonic_server.py` to a date-stamped per-chunk dump dir under `$FASTWAM_OUTPUT_DIR/server_dumps/`; live defaults use deterministic diffusion noise, lightweight dumps, and a small chunk-boundary blend.
 - `scripts/smoke_g1_sonic_ws_client.py`: synthetic protocol smoke test for the websocket server.
 - `scripts/raw_g1_sonic_ws_loopback_client.py`: local raw JSON/JPG dataset loopback client.
 - `scripts/submit_g1_sonic_server_loopback_slurm.sh`: cluster-only helper for server loopback; not needed on robot.

@@ -22,6 +22,7 @@ USER_ENV_VARS=(
   MAX_STEPS
   SAVE_EVERY
   EVAL_EVERY
+  CHECKPOINT_KEEP_LAST
   BATCH_SIZE
   NUM_WORKERS
   LEARNING_RATE
@@ -262,6 +263,7 @@ fi
 MAX_STEPS=${MAX_STEPS:-20000}
 SAVE_EVERY=${SAVE_EVERY:-500}
 EVAL_EVERY=${EVAL_EVERY:-500}
+CHECKPOINT_KEEP_LAST=${CHECKPOINT_KEEP_LAST:-0}
 BATCH_SIZE=${FASTWAM_BATCH_SIZE:-${BATCH_SIZE:-1}}
 NUM_WORKERS=${NUM_WORKERS:-4}
 LEARNING_RATE=${FASTWAM_LEARNING_RATE:-${LEARNING_RATE:-1e-6}}
@@ -294,6 +296,7 @@ echo "[G1 SONIC] TRITON_CACHE_DIR: ${TRITON_CACHE_DIR}"
 echo "[G1 SONIC] output dir override: ${OUTPUT_DIR_OVERRIDE:-<task default>}"
 echo "[G1 SONIC] batch size: ${BATCH_SIZE}"
 echo "[G1 SONIC] learning rate: ${LEARNING_RATE}"
+echo "[G1 SONIC] checkpoint keep last: ${CHECKPOINT_KEEP_LAST}"
 
 if [ -n "${RESUME}" ] && [ ! -e "${RESUME}" ]; then
   echo "ERROR: RESUME checkpoint not found: ${RESUME}" >&2
@@ -319,6 +322,7 @@ HYDRA_ARGS=(
   "save_every=${SAVE_EVERY}"
   "eval_every=${EVAL_EVERY}"
   "batch_size=${BATCH_SIZE}"
+  "checkpoint_keep_last=${CHECKPOINT_KEEP_LAST}"
   "num_workers=${NUM_WORKERS}"
   "learning_rate=${LEARNING_RATE}"
 )

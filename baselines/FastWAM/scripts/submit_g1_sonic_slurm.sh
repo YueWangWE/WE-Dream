@@ -67,6 +67,8 @@ esac
 BATCH_SIZE=${BATCH_SIZE:-16}
 NUM_WORKERS=${NUM_WORKERS:-4}
 LEARNING_RATE=${LEARNING_RATE:-1e-6}
+CHECKPOINT_KEEP_LAST=${CHECKPOINT_KEEP_LAST:-0}
+RESUME=${RESUME:-}
 MAX_GRAD_NORM=${MAX_GRAD_NORM:-}
 WEIGHT_DECAY=${WEIGHT_DECAY:-}
 TRAINABLE_PARAM_DTYPE=${TRAINABLE_PARAM_DTYPE:-}
@@ -134,6 +136,8 @@ export FINETUNE_MODE=full
 export MAX_STEPS="${MAX_STEPS}"
 export SAVE_EVERY="${SAVE_EVERY}"
 export EVAL_EVERY="${EVAL_EVERY}"
+export CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST}"
+export RESUME="${RESUME}"
 export NUM_WORKERS="${NUM_WORKERS}"
 export WANDB_MODE="${WANDB_MODE_VALUE}"
 export FASTWAM_DEBUG_FINITE_CHECKS="${DEBUG_FINITE_CHECKS}"
@@ -158,6 +162,8 @@ fi
 echo "[slurm] job=\${SLURM_JOB_ID} mode=${MODE} partition=${PARTITION} account=${ACCOUNT} qos=${QOS}"
 echo "[slurm] fastwam_output=\${FASTWAM_OUTPUT_DIR}"
 echo "[slurm] gpus=${GPUS} batch_per_gpu=${BATCH_SIZE} grad_accum=${GRAD_ACCUM} max_steps=${MAX_STEPS} save_every=${SAVE_EVERY}"
+echo "[slurm] checkpoint_keep_last=${CHECKPOINT_KEEP_LAST}"
+echo "[slurm] resume=${RESUME:-<none>}"
 echo "[slurm] deepspeed_stage=2"
 echo "[slurm] zero2_config_variant=${ZERO2_CONFIG_VARIANT}"
 echo "[slurm] wandb_enabled=${WANDB_ENABLED} wandb_mode=${WANDB_MODE_VALUE}"
