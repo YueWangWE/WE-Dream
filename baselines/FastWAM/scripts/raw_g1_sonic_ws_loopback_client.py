@@ -38,10 +38,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--task-mapping-json", required=True)
     parser.add_argument("--task-name", default=None)
     parser.add_argument("--episode-index", type=int, default=0)
+    parser.add_argument("--start-anchor", type=int, default=0, help="First frame index for chunked loopback.")
     parser.add_argument("--num-chunks", type=int, default=2)
     parser.add_argument("--prompt", default=None, help="Override mapped task prompt.")
     parser.add_argument("--session-id", default="fastwam-raw-loopback")
     parser.add_argument("--timeout", type=float, default=600.0)
+    parser.add_argument("--output-dir", default=None, help="Optional directory to save pred/gt chunks and summary.")
     return parser.parse_args()
 
 
@@ -149,12 +151,15 @@ def main() -> None:
     args = parse_args()
     episode = _load_episode(args)
     max_start = max(0, len(episode.rows) - ACTION_HORIZON)
-    anchors = [min(i * ACTION_HORIZON, max_start) for i in range(max(1, args.num_chunks))]
+    start_anchor = min(max(0, int(args.start_anchor)), max_start)
+    anchors = [min(start_anchor + i * ACTION_HORIZON, max_start) for i in range(max(1, args.num_chunks))]
     anchors = list(dict.fromkeys(anchors))
 
     packer = msgpack_numpy.Packer()
     uri = f"ws://{args.host}:{args.port}"
     summaries: list[dict[str, Any]] = []
+    pred_chunks: list[np.ndarray] = []
+    gt_chunks: list[np.ndarray] = []
 
     with websockets.sync.client.connect(
         uri,
@@ -188,6 +193,8 @@ def main() -> None:
             if not np.isfinite(pred).all():
                 raise AssertionError("Predicted action contains non-finite values")
             gt = _chunk_ground_truth(episode.rows, anchor)
+            pred_chunks.append(pred)
+            gt_chunks.append(gt)
             chunk_summary = {
                 "chunk": chunk_idx,
                 "anchor": anchor,
@@ -218,6 +225,13 @@ def main() -> None:
         "chunks": summaries,
         "reset_response": reset_response,
     }
+    if args.output_dir:
+        output_dir = Path(args.output_dir).expanduser()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        np.save(output_dir / "pred_chunks.npy", np.stack(pred_chunks, axis=0))
+        np.save(output_dir / "gt_chunks.npy", np.stack(gt_chunks, axis=0))
+        aggregate["output_dir"] = str(output_dir)
+        (output_dir / "summary.json").write_text(json.dumps(aggregate, indent=2, sort_keys=True) + "\n")
     print(json.dumps(aggregate, indent=2, sort_keys=True))
 
 

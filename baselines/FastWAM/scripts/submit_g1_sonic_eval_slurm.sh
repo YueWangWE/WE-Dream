@@ -16,7 +16,7 @@ fi
 
 ACCOUNT=${SLURM_ACCOUNT_NAME:-prj-02-spatial-intelligence}
 QOS=${SLURM_QOS_NAME:-scavenger}
-TIME_LIMIT=${TIME_LIMIT:-00:30:00}
+TIME_LIMIT=${TIME_LIMIT:-00:15:00}
 GPUS=${GPUS:-1}
 CPUS_PER_TASK=${CPUS_PER_TASK:-16}
 MEMORY=${MEMORY:-0}
@@ -34,12 +34,17 @@ NUM_SAMPLES=${NUM_SAMPLES:-2}
 ROLLOUT_EPISODES=${ROLLOUT_EPISODES:-1}
 ROLLOUT_STEPS=${ROLLOUT_STEPS:-3}
 LOOP_STRIDE=${LOOP_STRIDE:-1}
+ROLLOUT_EPISODE_INDEX=${ROLLOUT_EPISODE_INDEX:-0}
+ROLLOUT_START_LOCAL=${ROLLOUT_START_LOCAL:-0}
 EXEC_INDEX=${EXEC_INDEX:-0}
 NUM_INFERENCE_STEPS=${NUM_INFERENCE_STEPS:-5}
 MIXED_PRECISION=${MIXED_PRECISION:-bf16}
 DEVICE=${DEVICE:-cuda:0}
 RAND_DEVICE=${RAND_DEVICE:-cpu}
 SEED=${SEED:-}
+VISUALIZE=${VISUALIZE:-1}
+VIS_MAX_FRAMES=${VIS_MAX_FRAMES:-240}
+VIS_FPS=${VIS_FPS:-12}
 OUTPUT_DIR=${OUTPUT_DIR:-${BASE_OUTPUT_DIR}/eval/${JOB_NAME}_pending}
 
 if [ -z "${CHECKPOINT}" ]; then
@@ -134,12 +139,33 @@ python scripts/open_loop_g1_sonic.py \\
   --rollout-episodes "${ROLLOUT_EPISODES}" \\
   --rollout-steps "${ROLLOUT_STEPS}" \\
   --loop-stride "${LOOP_STRIDE}" \\
+  --rollout-episode-index "${ROLLOUT_EPISODE_INDEX}" \\
+  --rollout-start-local "${ROLLOUT_START_LOCAL}" \\
   --exec-index "${EXEC_INDEX}" \\
   --num-inference-steps "${NUM_INFERENCE_STEPS}" \\
   --rand-device "${RAND_DEVICE}" \\
   --output-dir "\${FASTWAM_EVAL_OUTPUT_DIR}" \\
   --log-every 1 \\
   "\${EXTRA_ARGS[@]}"
+
+python scripts/analyze_g1_sonic_chunk_smoothness.py \\
+  --pred-chunks "\${FASTWAM_EVAL_OUTPUT_DIR}/pred_chunks.npy" \\
+  --gt-chunks "\${FASTWAM_EVAL_OUTPUT_DIR}/gt_chunks.npy" \\
+  --output-json "\${FASTWAM_EVAL_OUTPUT_DIR}/smoothness.json" \\
+  2>&1 | tee "\${FASTWAM_EVAL_OUTPUT_DIR}/smoothness.log"
+
+if [ "${VISUALIZE}" = "1" ]; then
+  python scripts/visualize_g1_sonic_chunk_debug.py \\
+    --pred-chunks "\${FASTWAM_EVAL_OUTPUT_DIR}/pred_chunks.npy" \\
+    --gt-chunks "\${FASTWAM_EVAL_OUTPUT_DIR}/gt_chunks.npy" \\
+    --output-video "\${FASTWAM_EVAL_OUTPUT_DIR}/chunk_debug.mp4" \\
+    --output-png "\${FASTWAM_EVAL_OUTPUT_DIR}/chunk_debug_summary.png" \\
+    --max-frames "${VIS_MAX_FRAMES}" \\
+    --fps "${VIS_FPS}"
+fi
+
+echo "[eval-slurm] artifacts:"
+find "\${FASTWAM_EVAL_OUTPUT_DIR}" -maxdepth 1 -type f | sort | xargs -r ls -lh
 EOF
 
 echo "[submit-eval] partition=${PARTITION} account=${ACCOUNT} qos=${QOS} gpus=${GPUS} time=${TIME_LIMIT}"
