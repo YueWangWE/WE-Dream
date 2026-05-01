@@ -85,7 +85,7 @@ DUMP_IMAGES=${DUMP_IMAGES:-1}
 DUMP_SESSION_VIDEO=${DUMP_SESSION_VIDEO:-1}
 DUMP_VIDEO_FPS=${DUMP_VIDEO_FPS:-5}
 EVAL_INDEX=${EVAL_INDEX:-0}
-RTC_PREDICTION_HORIZON=${RTC_PREDICTION_HORIZON:-30}
+RTC_PREDICTION_HORIZON=${RTC_PREDICTION_HORIZON:-24}
 RTC_MIN_EXEC_HORIZON=${RTC_MIN_EXEC_HORIZON:-15}
 RTC_DELAY_BUFFER_SIZE=${RTC_DELAY_BUFFER_SIZE:-6}
 RTC_INIT_DELAY=${RTC_INIT_DELAY:-6}
@@ -94,6 +94,8 @@ RTC_CONTROL_HZ=${RTC_CONTROL_HZ:-30}
 RTC_NUM_INFERENCE_STEPS=${RTC_NUM_INFERENCE_STEPS:-8}
 RTC_RESET_IDLE_SEC=${RTC_RESET_IDLE_SEC:-30}
 ALLOW_RTC_WITH_BOUNDARY_SMOOTHING=${ALLOW_RTC_WITH_BOUNDARY_SMOOTHING:-0}
+STRICT_STATS_MATCH=${STRICT_STATS_MATCH:-0}
+PRINT_CMD_ONLY=${PRINT_CMD_ONLY:-0}
 
 # Per-session dump dir. By default this follows scripts/serve/g1_sonic_server_liang.py:
 # <checkpoint-parent>/real_world_eval_gen_<YYYYMMDD>_<index>/<checkpoint-name>.
@@ -149,21 +151,32 @@ if [ "${RTC_ON}" = "1" ]; then
   esac
 fi
 
+case "${STRICT_STATS_MATCH}" in
+  1|true|TRUE|yes|YES) CMD+=(--strict-stats-match) ;;
+esac
+
 if [ "${OUTPUT_DIR}" != "none" ]; then
-  mkdir -p "${OUTPUT_DIR}"
+  if [ "${PRINT_CMD_ONLY}" != "1" ]; then
+    mkdir -p "${OUTPUT_DIR}"
+  fi
   CMD+=(--output-dir "${OUTPUT_DIR}")
   echo "[run-server] Recording per-chunk dumps under: ${OUTPUT_DIR}"
+  if [ "${DUMP_IMAGES}" = "1" ]; then
+    CMD+=(--dump-images)
+  fi
+  if [ "${DUMP_SESSION_VIDEO}" = "1" ]; then
+    CMD+=(--dump-session-video)
+  fi
 else
   echo "[run-server] OUTPUT_DIR=none → recording disabled."
 fi
 
-if [ "${DUMP_IMAGES}" = "1" ]; then
-  CMD+=(--dump-images)
-fi
-if [ "${DUMP_SESSION_VIDEO}" = "1" ]; then
-  CMD+=(--dump-session-video)
-fi
-
 echo "[run-server] $(date) launching FastWAM server on ${HOST}:${PORT} (python=${PYTHON}, device=${DEVICE}, steps=${NUM_INFERENCE_STEPS}, seed=${SEED}, smooth_steps=${SMOOTH_BOUNDARY_STEPS}, rtc=${RTC_ON}, dump_images=${DUMP_IMAGES}, dump_session_video=${DUMP_SESSION_VIDEO})"
+if [ "${PRINT_CMD_ONLY}" = "1" ]; then
+  printf '[run-server] command:'
+  printf ' %q' "${CMD[@]}"
+  printf '\n'
+  exit 0
+fi
 PYTHONPATH="${DREAMZERO_ROOT}:${PROJECT_ROOT}/src:${PYTHONPATH:-}" \
   exec "${CMD[@]}"

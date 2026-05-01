@@ -6,6 +6,7 @@ DreamZero G1 SONIC scripts:
 
 Request observation keys:
   observation/head:        uint8[H,W,3] RGB or uint8[T,H,W,3] RGB
+  recording/head:          optional uint8[T,H,W,3] RGB, record-only frames for input_video.mp4
   observation/qpos:        float[29]
   observation/hand_joints: float[14]
   prompt:                  str
@@ -22,6 +23,7 @@ import asyncio
 from collections import deque
 import dataclasses
 import datetime
+import hashlib
 import http
 import json
 import logging
@@ -97,7 +99,7 @@ class Args:
     dump_session_video: bool = False
     dump_video_fps: int = 5
     enable_rtc: bool = False
-    rtc_prediction_horizon: int = 30
+    rtc_prediction_horizon: int = ACTION_HORIZON
     rtc_min_exec_horizon: int = 15
     rtc_delay_buffer_size: int = 6
     rtc_init_delay: int = 6
@@ -106,6 +108,7 @@ class Args:
     rtc_num_inference_steps: int = 8
     rtc_reset_idle_sec: float = 30.0
     allow_rtc_with_boundary_smoothing: bool = False
+    strict_stats_match: bool = False
 
 
 @dataclasses.dataclass
@@ -197,6 +200,11 @@ def _parse_args() -> Args:
         action="store_true",
         help="Allow experimental RTC and output boundary smoothing to both run. Disabled by default.",
     )
+    parser.add_argument(
+        "--strict-stats-match",
+        action="store_true",
+        help="Fail if a dataset_stats.json from the checkpoint run exists and differs from --dataset-stats.",
+    )
     ns = parser.parse_args()
     return Args(**vars(ns))
 
@@ -215,21 +223,30 @@ def _as_numpy(obs: dict[str, Any], key: str) -> np.ndarray:
     return np.asarray(obs[key])
 
 
-def _rgb_image_frames(obs: dict[str, Any]) -> np.ndarray:
-    image = _as_numpy(obs, "observation/head")
+def _rgb_image_frames_from_array(image: np.ndarray, *, key: str) -> np.ndarray:
     if image.ndim == 4:
         if image.shape[0] <= 0:
-            raise ValueError("observation/head has zero frames")
+            raise ValueError(f"{key} has zero frames")
         frames = image
     elif image.ndim == 3:
         frames = image[None, ...]
     else:
-        raise ValueError(f"observation/head must be [H,W,3] or [T,H,W,3], got {image.shape}")
+        raise ValueError(f"{key} must be [H,W,3] or [T,H,W,3], got {image.shape}")
     if frames.ndim != 4 or frames.shape[-1] != 3:
-        raise ValueError(f"observation/head must be [H,W,3] or [T,H,W,3], got {image.shape}")
+        raise ValueError(f"{key} must be [H,W,3] or [T,H,W,3], got {image.shape}")
     if frames.dtype != np.uint8:
         frames = np.clip(frames, 0, 255).astype(np.uint8)
     return np.ascontiguousarray(frames)
+
+
+def _rgb_image_frames(obs: dict[str, Any]) -> np.ndarray:
+    return _rgb_image_frames_from_array(_as_numpy(obs, "observation/head"), key="observation/head")
+
+
+def _optional_rgb_image_frames(obs: dict[str, Any], key: str) -> np.ndarray | None:
+    if key not in obs:
+        return None
+    return _rgb_image_frames_from_array(np.asarray(obs[key]), key=key)
 
 
 def _latest_rgb_image(obs: dict[str, Any]) -> np.ndarray:
@@ -266,6 +283,178 @@ def _fsq_quantize_token(action: np.ndarray) -> np.ndarray:
     return quantized
 
 
+def _token_clip_fraction(action: np.ndarray) -> float:
+    token = np.asarray(action, dtype=np.float32)[..., TOKEN_SLICE]
+    if token.size == 0:
+        return 0.0
+    return float(np.mean((token <= FSQ_MIN) | (token >= FSQ_MAX)))
+
+
+def _file_fingerprint(path: Path) -> dict[str, Any]:
+    path = Path(path).expanduser()
+    info: dict[str, Any] = {"path": str(path)}
+    if not path.exists():
+        info.update({"exists": False})
+        return info
+    h = hashlib.sha1()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    stat = path.stat()
+    info.update(
+        {
+            "exists": True,
+            "size": int(stat.st_size),
+            "mtime_ns": int(stat.st_mtime_ns),
+            "sha1_12": h.hexdigest()[:12],
+        }
+    )
+    return info
+
+
+def _find_checkpoint_run_stats(checkpoint: Path) -> Path | None:
+    checkpoint = Path(checkpoint).expanduser()
+    candidates: list[Path] = []
+    for parent in [checkpoint.parent, checkpoint.parent.parent, checkpoint.parent.parent.parent]:
+        if parent not in candidates:
+            candidates.append(parent)
+    for parent in candidates:
+        path = parent / "dataset_stats.json"
+        if path.is_file():
+            return path
+    return None
+
+
+def _stats_match_message(checkpoint: Path, dataset_stats: Path) -> str | None:
+    run_stats = _find_checkpoint_run_stats(checkpoint)
+    if run_stats is None:
+        return None
+    provided = Path(dataset_stats).expanduser()
+    try:
+        if run_stats.resolve() == provided.resolve():
+            return None
+    except OSError:
+        pass
+    run_fp = _file_fingerprint(run_stats)
+    provided_fp = _file_fingerprint(provided)
+    if run_fp.get("sha1_12") == provided_fp.get("sha1_12"):
+        return None
+    return (
+        "dataset_stats mismatch: checkpoint run stats "
+        f"{run_stats} sha1={run_fp.get('sha1_12')} but --dataset-stats "
+        f"{provided} sha1={provided_fp.get('sha1_12')}"
+    )
+
+
+def _build_rtc_prev_actions_np(prev: np.ndarray, exec_steps: int, horizon: int) -> np.ndarray:
+    prev = np.asarray(prev, dtype=np.float32)
+    expected = (int(horizon), ACTION_DIM)
+    if prev.shape != expected:
+        raise ValueError(f"RTC previous action shape must be {expected}, got {prev.shape}")
+    exec_steps = int(exec_steps)
+    if exec_steps <= 0 or exec_steps > horizon:
+        raise ValueError(f"rtc_exec_steps must be in [1, {horizon}], got {exec_steps}")
+    tail = prev[exec_steps:]
+    zeros = np.zeros((exec_steps, ACTION_DIM), dtype=np.float32)
+    stitched = np.concatenate([tail, zeros], axis=0)
+    if stitched.shape != expected:
+        raise ValueError(f"RTC stitched previous action shape must be {expected}, got {stitched.shape}")
+    return stitched
+
+
+def _rtc_exec_steps_from_mapping(args: Any, obs: dict[str, Any], prediction_horizon: int) -> int:
+    prediction_horizon = int(prediction_horizon)
+    if "rtc_exec_steps" in obs:
+        exec_steps = int(obs["rtc_exec_steps"])
+    elif obs.get("rtc_prefetch", False):
+        exec_steps = int(args.rtc_min_exec_horizon)
+    else:
+        exec_steps = int(args.action_horizon)
+    if exec_steps <= 0 or exec_steps > prediction_horizon:
+        raise ValueError(f"rtc_exec_steps must be in [1, {prediction_horizon}], got {exec_steps}")
+    return exec_steps
+
+
+def _select_rtc_infer_plan(
+    args: Any,
+    obs: dict[str, Any],
+    *,
+    is_first_policy_chunk: bool,
+    prev_shape: tuple[int, ...] | None,
+    delay_buffer: deque[int] | list[int] | tuple[int, ...],
+) -> dict[str, Any]:
+    """Choose RTC inference shape/steps without touching model state."""
+    if not bool(args.enable_rtc):
+        return {
+            "rtc_enabled": False,
+            "infer_horizon": int(args.action_horizon),
+            "infer_steps": int(args.num_inference_steps),
+            "rtc_exec_steps": None,
+            "rtc_prefix_steps": 0,
+            "rtc_active": False,
+            "rtc_mode": "disabled",
+        }
+
+    if is_first_policy_chunk:
+        return {
+            "rtc_enabled": True,
+            "infer_horizon": int(args.action_horizon),
+            "infer_steps": int(args.num_inference_steps),
+            "rtc_exec_steps": int(args.action_horizon),
+            "rtc_prefix_steps": 0,
+            "rtc_active": False,
+            "rtc_mode": "first_chunk_baseline",
+        }
+
+    infer_horizon = int(args.rtc_prediction_horizon)
+    infer_steps = int(args.rtc_num_inference_steps)
+    rtc_exec_steps = _rtc_exec_steps_from_mapping(args, obs, prediction_horizon=infer_horizon)
+    max_prefix = max(0, infer_horizon - rtc_exec_steps)
+    delay_values = [int(v) for v in delay_buffer] or [int(args.rtc_init_delay)]
+    rtc_prefix_steps = min(
+        max(delay_values),
+        int(args.rtc_max_delay),
+        max_prefix,
+    )
+    prev_shape_ok = prev_shape == (infer_horizon, ACTION_DIM)
+    rtc_active = bool(prev_shape_ok and rtc_prefix_steps > 0)
+    return {
+        "rtc_enabled": True,
+        "infer_horizon": infer_horizon,
+        "infer_steps": infer_steps,
+        "rtc_exec_steps": int(rtc_exec_steps),
+        "rtc_prefix_steps": int(rtc_prefix_steps if rtc_active else 0),
+        "rtc_active": rtc_active,
+        "rtc_mode": "psi0_30" if infer_horizon > int(args.action_horizon) else "fastwam_safe",
+    }
+
+
+def _compute_first_step_diagnostics(action: np.ndarray, state: np.ndarray) -> dict[str, Any]:
+    action = np.asarray(action, dtype=np.float32)
+    state = np.asarray(state, dtype=np.float32).reshape(-1)
+    if action.ndim != 2 or action.shape[1] != ACTION_DIM or action.shape[0] <= 0:
+        raise ValueError(f"action must be [T,{ACTION_DIM}], got {action.shape}")
+    if state.shape[0] < STATE_DIM:
+        raise ValueError(f"state must have at least {STATE_DIM} dims, got {state.shape}")
+    first = action[0]
+    current_hand = state[29:43]
+    hand_delta = first[:14] - current_hand
+    token = first[TOKEN_SLICE]
+    token_q = _fsq_quantize_token(first[None, :])[0, TOKEN_SLICE]
+    token_q_delta = token - token_q
+    return {
+        "first_hand_delta_l2": float(np.linalg.norm(hand_delta)),
+        "first_hand_delta_max": float(np.max(np.abs(hand_delta))),
+        "first_token_l2": float(np.linalg.norm(token)),
+        "first_token_max": float(np.max(np.abs(token))),
+        "first_token_fsq_delta_l2": float(np.linalg.norm(token_q_delta)),
+        "first_token_fsq_delta_max": float(np.max(np.abs(token_q_delta))),
+        "token_clip_fraction": _token_clip_fraction(action),
+        "hand_range": [float(np.min(action[:, :14])), float(np.max(action[:, :14]))],
+        "token_range": [float(np.min(action[:, TOKEN_SLICE])), float(np.max(action[:, TOKEN_SLICE]))],
+    }
+
+
 class FastWAMG1SonicPolicy:
     def __init__(self, args: Args) -> None:
         self.args = args
@@ -279,12 +468,29 @@ class FastWAMG1SonicPolicy:
         checkpoint = Path(args.checkpoint).expanduser()
         if checkpoint.is_dir():
             raise ValueError(f"FastWAM serving expects a .pt weights checkpoint, got directory: {checkpoint}")
+        dataset_stats_path = Path(args.dataset_stats).expanduser()
+        mismatch_msg = _stats_match_message(checkpoint, dataset_stats_path)
+        if mismatch_msg:
+            if args.strict_stats_match:
+                raise ValueError(mismatch_msg)
+            LOGGER.warning("%s", mismatch_msg)
+        self._artifact_info = {
+            "checkpoint_path": str(checkpoint),
+            "dataset_stats_path": str(dataset_stats_path),
+            "checkpoint_fingerprint": _file_fingerprint(checkpoint),
+            "dataset_stats_fingerprint": _file_fingerprint(dataset_stats_path),
+            "checkpoint_run_dataset_stats_path": (
+                None
+                if _find_checkpoint_run_stats(checkpoint) is None
+                else str(_find_checkpoint_run_stats(checkpoint))
+            ),
+        }
         LOGGER.info("Loading FastWAM checkpoint: %s", checkpoint)
         self.model.load_checkpoint(str(checkpoint))
         self.model.eval()
 
         self.processor = instantiate(self.cfg.data.train.processor).eval()
-        stats = load_dataset_stats_from_json(args.dataset_stats)
+        stats = load_dataset_stats_from_json(str(dataset_stats_path))
         self.processor.set_normalizer_from_stats(stats)
         if args.enable_rtc and bool(getattr(self.processor, "use_stepwise_action_norm", False)):
             raise ValueError(
@@ -305,6 +511,8 @@ class FastWAMG1SonicPolicy:
         self._last_boundary_smoothed_l2: float | None = None
         self._last_boundary_cont_l2: float | None = None
         self._last_boundary_fsq_l2: float | None = None
+        self._last_action_diagnostics: dict[str, Any] = {}
+        self._last_infer_info: dict[str, Any] = {}
         self._output_dir = None if args.output_dir is None else Path(args.output_dir).expanduser()
         if self._output_dir is not None:
             self._output_dir.mkdir(parents=True, exist_ok=True)
@@ -383,6 +591,7 @@ class FastWAMG1SonicPolicy:
         reset_info = reset_info or {}
         LOGGER.info("Reset requested: %s", reset_info)
         try:
+            self._append_recording_frames_from_reset(reset_info)
             self._save_session_videos()
         except Exception as e:
             LOGGER.warning("Session video save failed on reset: %s", e)
@@ -397,6 +606,8 @@ class FastWAMG1SonicPolicy:
         self._last_boundary_smoothed_l2 = None
         self._last_boundary_cont_l2 = None
         self._last_boundary_fsq_l2 = None
+        self._last_action_diagnostics = {}
+        self._last_infer_info = {}
         self._reset_rtc_state("reset")
 
     def _reset_rtc_state(self, reason: str) -> None:
@@ -440,7 +651,11 @@ class FastWAMG1SonicPolicy:
         LOGGER.info("Session log dir: %s", self._session_dir)
 
     def _build_converted_obs(
-        self, image_or_frames: np.ndarray, state: np.ndarray, prompt: str
+        self,
+        image_or_frames: np.ndarray,
+        state: np.ndarray,
+        prompt: str,
+        recording_frames: np.ndarray | None = None,
     ) -> dict[str, Any]:
         """Pack the post-validation observation into a dreamzero-style dict for dumping."""
         frames = np.asarray(image_or_frames)
@@ -448,12 +663,20 @@ class FastWAMG1SonicPolicy:
             frames = frames[None, ...]
         if frames.ndim != 4 or frames.shape[-1] != 3:
             raise ValueError(f"Dump video.head must be [T,H,W,3], got {frames.shape}")
-        return {
+        converted = {
             "video.head": np.ascontiguousarray(frames),          # (T, H, W, 3) uint8
             "state.qpos": state[:29].reshape(1, -1).astype(np.float64),
             "state.hand_joints": state[29:].reshape(1, -1).astype(np.float64),
             "annotation.task": prompt,
         }
+        if recording_frames is not None:
+            rec = np.asarray(recording_frames)
+            if rec.ndim == 3:
+                rec = rec[None, ...]
+            if rec.ndim != 4 or rec.shape[-1] != 3:
+                raise ValueError(f"Dump recording.video.head must be [T,H,W,3], got {rec.shape}")
+            converted["recording.video.head"] = np.ascontiguousarray(rec)
+        return converted
 
     def _smooth_action_boundary(self, action: np.ndarray) -> np.ndarray:
         self._last_boundary_raw_l2 = None
@@ -508,42 +731,42 @@ class FastWAMG1SonicPolicy:
         delay_steps = min(delay_steps, int(self.args.rtc_max_delay))
         self._rtc_delay_buffer.append(delay_steps)
 
-    def _rtc_exec_steps_from_obs(self, obs: dict[str, Any]) -> int:
-        if "rtc_exec_steps" in obs:
-            exec_steps = int(obs["rtc_exec_steps"])
-        elif obs.get("rtc_prefetch", False):
-            exec_steps = int(self.args.rtc_min_exec_horizon)
-        else:
-            exec_steps = int(self.args.action_horizon)
-        if exec_steps <= 0 or exec_steps > int(self.args.rtc_prediction_horizon):
-            raise ValueError(
-                f"rtc_exec_steps must be in [1, {self.args.rtc_prediction_horizon}], got {exec_steps}"
-            )
-        return exec_steps
+    def _rtc_exec_steps_from_obs(self, obs: dict[str, Any], prediction_horizon: int | None = None) -> int:
+        prediction_horizon = int(prediction_horizon or self.args.rtc_prediction_horizon)
+        return _rtc_exec_steps_from_mapping(self.args, obs, prediction_horizon)
 
-    def _build_rtc_prev_actions(self, exec_steps: int) -> torch.Tensor:
+    def _build_rtc_prev_actions(self, exec_steps: int, prediction_horizon: int | None = None) -> torch.Tensor:
         if self._rtc_prev_action_norm is None:
             raise RuntimeError("RTC previous action state is not initialized.")
-        prev = np.asarray(self._rtc_prev_action_norm, dtype=np.float32)
-        expected = (int(self.args.rtc_prediction_horizon), ACTION_DIM)
-        if prev.shape != expected:
-            self._reset_rtc_state("prev_action_shape_mismatch")
-            raise ValueError(f"RTC previous action shape must be {expected}, got {prev.shape}")
-        tail = prev[exec_steps:]
-        zeros = np.zeros((exec_steps, ACTION_DIM), dtype=np.float32)
-        stitched = np.concatenate([tail, zeros], axis=0)
-        if stitched.shape != expected:
-            raise ValueError(f"RTC stitched previous action shape must be {expected}, got {stitched.shape}")
+        prediction_horizon = int(prediction_horizon or self.args.rtc_prediction_horizon)
+        stitched = _build_rtc_prev_actions_np(
+            np.asarray(self._rtc_prev_action_norm, dtype=np.float32),
+            exec_steps=exec_steps,
+            horizon=prediction_horizon,
+        )
         return torch.from_numpy(stitched).unsqueeze(0)
 
-    def _dump_chunk(self, converted_obs: dict, action: np.ndarray) -> None:
+    def _dump_chunk(
+        self,
+        converted_obs: dict,
+        action: np.ndarray,
+        *,
+        action_raw: np.ndarray | None = None,
+        action_norm: np.ndarray | None = None,
+        save_first_diagnostics: bool = False,
+    ) -> None:
         if self._session_dir is None:
             return
         input_frames = converted_obs.get("video.head")
         if input_frames is not None:
             input_frames = np.asarray(input_frames)
-            if self.args.dump_session_video:
-                self._input_frames_per_chunk.append(input_frames.copy())
+        recording_frames = converted_obs.get("recording.video.head")
+        if recording_frames is not None:
+            recording_frames = np.asarray(recording_frames)
+
+        session_video_frames = recording_frames if recording_frames is not None else input_frames
+        if self.args.dump_session_video and session_video_frames is not None:
+            self._input_frames_per_chunk.append(session_video_frames.copy())
 
         action_arr = np.asarray(action)
         self._actions_per_chunk.append(action_arr.copy())
@@ -566,6 +789,17 @@ class FastWAMG1SonicPolicy:
                     except Exception as e:
                         LOGGER.warning("Chunk %d input png save failed: %s", self._chunk_idx, e)
 
+        # Record-only frames from the live client. These are used for the session
+        # input_video.mp4 and intentionally do not affect model inference.
+        if recording_frames is not None:
+            np.save(chunk_dir / "recording_images.npy", recording_frames)
+            if self.args.dump_images:
+                for t, img in enumerate(recording_frames):
+                    try:
+                        imageio.imwrite(chunk_dir / f"recording_{t:02d}.png", img)
+                    except Exception as e:
+                        LOGGER.warning("Chunk %d recording png save failed: %s", self._chunk_idx, e)
+
         # Instruction
         task = converted_obs.get("annotation.task", "")
         with (chunk_dir / "instruction.txt").open("w") as f:
@@ -581,6 +815,12 @@ class FastWAMG1SonicPolicy:
             np.savez(chunk_dir / "state.npz", **state_data)
 
         np.save(chunk_dir / "action.npy", action_arr)
+        if save_first_diagnostics:
+            raw = action_arr if action_raw is None else np.asarray(action_raw)
+            np.save(chunk_dir / "action_raw.npy", raw)
+            np.save(chunk_dir / "action_fsq.npy", _fsq_quantize_token(action_arr))
+            if action_norm is not None:
+                np.save(chunk_dir / "action_norm.npy", np.asarray(action_norm))
 
         self._chunk_idx += 1
 
@@ -602,6 +842,19 @@ class FastWAMG1SonicPolicy:
                 )
             except Exception as e:
                 LOGGER.warning("Session input video save failed: %s", e)
+
+    def _append_recording_frames_from_reset(self, reset_info: dict[str, Any]) -> None:
+        if self._session_dir is None or not self.args.dump_session_video:
+            return
+        try:
+            recording_frames = _optional_rgb_image_frames(reset_info, "recording/head")
+        except Exception as e:
+            LOGGER.warning("Reset recording frames ignored: %s", e)
+            return
+        if recording_frames is None:
+            return
+        self._input_frames_per_chunk.append(recording_frames.copy())
+        LOGGER.info("Appended %d reset recording frames before video flush.", len(recording_frames))
 
     def _append_timing_log(
         self,
@@ -625,6 +878,9 @@ class FastWAMG1SonicPolicy:
             "elapsed_s": float(elapsed),
             "timestamp": time.time(),
         }
+        summary.update(self._last_infer_info)
+        summary.update(self._last_action_diagnostics)
+        summary.update(self._artifact_info)
         if self._last_boundary_raw_l2 is not None:
             summary["boundary_raw_l2"] = self._last_boundary_raw_l2
             summary["boundary_smoothed_l2"] = self._last_boundary_smoothed_l2
@@ -659,6 +915,8 @@ class FastWAMG1SonicPolicy:
                 self._last_boundary_smoothed_l2 = None
                 self._last_boundary_cont_l2 = None
                 self._last_boundary_fsq_l2 = None
+                self._last_action_diagnostics = {}
+                self._last_infer_info = {}
                 self._reset_rtc_state("session_change")
 
             if self._session_dir is None:
@@ -684,6 +942,7 @@ class FastWAMG1SonicPolicy:
                     self._append_rtc_delay(int(round(float(client_delay))))
 
             image_frames = _rgb_image_frames(obs)
+            recording_frames = _optional_rgb_image_frames(obs, "recording/head")
             image = image_frames[-1]
             state = _state_vector(obs)
 
@@ -696,27 +955,30 @@ class FastWAMG1SonicPolicy:
             proprio = normalize_state(self.processor, state)
 
             rtc_enabled = bool(self.args.enable_rtc)
-            rtc_exec_steps = None
-            rtc_prefix_steps = 0
-            rtc_active = False
             rtc_prev_actions = None
             rtc_reset_reason = self._rtc_reset_reason
-            infer_horizon = int(self.args.action_horizon)
-            infer_steps = int(self.args.num_inference_steps)
+            is_first_policy_chunk = self._last_action_chunk is None
+            client_delay = obs.get("rtc_client_elapsed_ticks")
+            prev_shape = None if self._rtc_prev_action_norm is None else tuple(self._rtc_prev_action_norm.shape)
+            rtc_plan = _select_rtc_infer_plan(
+                self.args,
+                obs,
+                is_first_policy_chunk=is_first_policy_chunk,
+                prev_shape=prev_shape,
+                delay_buffer=self._rtc_delay_buffer,
+            )
+            infer_horizon = int(rtc_plan["infer_horizon"])
+            infer_steps = int(rtc_plan["infer_steps"])
+            rtc_exec_steps = rtc_plan["rtc_exec_steps"]
+            rtc_prefix_steps = int(rtc_plan["rtc_prefix_steps"])
+            rtc_active = bool(rtc_plan["rtc_active"])
 
             if rtc_enabled:
-                infer_horizon = int(self.args.rtc_prediction_horizon)
-                infer_steps = int(self.args.rtc_num_inference_steps)
-                rtc_exec_steps = self._rtc_exec_steps_from_obs(obs)
-                max_prefix = max(0, infer_horizon - rtc_exec_steps)
-                rtc_prefix_steps = min(
-                    max(int(v) for v in self._rtc_delay_buffer),
-                    int(self.args.rtc_max_delay),
-                    max_prefix,
-                )
-                rtc_active = self._rtc_prev_action_norm is not None and rtc_prefix_steps > 0
                 if rtc_active:
-                    rtc_prev_actions = self._build_rtc_prev_actions(rtc_exec_steps)
+                    rtc_prev_actions = self._build_rtc_prev_actions(
+                        int(rtc_exec_steps),
+                        prediction_horizon=infer_horizon,
+                    )
                 self._last_rtc_info = {
                     "rtc_enabled": True,
                     "rtc_active": bool(rtc_active),
@@ -729,10 +991,18 @@ class FastWAMG1SonicPolicy:
                     "rtc_prefetch": bool(obs.get("rtc_prefetch", False)),
                     "rtc_request_step": None if obs.get("rtc_request_step") is None else int(obs["rtc_request_step"]),
                     "rtc_client_elapsed_ticks": None if client_delay is None else int(round(float(client_delay))),
+                    "rtc_mode": str(rtc_plan["rtc_mode"]),
                 }
                 self._rtc_reset_reason = None
             else:
                 self._last_rtc_info = {"rtc_enabled": False}
+            self._last_infer_info = {
+                "is_first_policy_chunk": bool(is_first_policy_chunk),
+                "prediction_horizon_used": int(infer_horizon),
+                "num_inference_steps_used": int(infer_steps),
+                "recording_frame_count": 0 if recording_frames is None else int(len(recording_frames)),
+                "recording_shape": None if recording_frames is None else list(recording_frames.shape),
+            }
 
             with torch.inference_mode():
                 pred = self.model.infer_action(
@@ -761,18 +1031,19 @@ class FastWAMG1SonicPolicy:
                 action_for_return = action_norm[: self.args.action_horizon]
             else:
                 action_for_return = action_norm
-            action = denormalize_action(self.processor, action_for_return).astype(np.float32, copy=False)
-            if action.shape != (self.args.action_horizon, ACTION_DIM):
+            action_raw = denormalize_action(self.processor, action_for_return).astype(np.float32, copy=False)
+            if action_raw.shape != (self.args.action_horizon, ACTION_DIM):
                 if rtc_enabled:
                     self._reset_rtc_state("return_action_shape_mismatch")
                 raise ValueError(
-                    f"Expected action shape ({self.args.action_horizon}, {ACTION_DIM}), got {action.shape}"
+                    f"Expected action shape ({self.args.action_horizon}, {ACTION_DIM}), got {action_raw.shape}"
                 )
-            action = self._smooth_action_boundary(action)
+            action = self._smooth_action_boundary(action_raw)
             if not np.isfinite(action).all():
                 if rtc_enabled:
                     self._reset_rtc_state("nonfinite_action")
                 raise FloatingPointError("FastWAM action contains non-finite values")
+            self._last_action_diagnostics = _compute_first_step_diagnostics(action, state)
             self._record_boundary_metrics(action)
             self._last_action_chunk = action.copy()
 
@@ -797,8 +1068,19 @@ class FastWAMG1SonicPolicy:
                 )
 
             try:
-                converted_obs = self._build_converted_obs(image_frames, state, full_prompt)
-                self._dump_chunk(converted_obs, action)
+                converted_obs = self._build_converted_obs(
+                    image_frames,
+                    state,
+                    full_prompt,
+                    recording_frames=recording_frames,
+                )
+                self._dump_chunk(
+                    converted_obs,
+                    action,
+                    action_raw=action_raw,
+                    action_norm=action_for_return.detach().to(device="cpu", dtype=torch.float32).numpy(),
+                    save_first_diagnostics=bool(is_first_policy_chunk),
+                )
             except Exception as e:
                 LOGGER.warning("Chunk dump failed: %s", e)
             self._append_timing_log(session_id, full_prompt, tuple(image.shape), action, elapsed)
@@ -885,8 +1167,8 @@ def main() -> None:
                 "RTC and boundary smoothing both rewrite chunk boundaries. "
                 "Set --smooth-boundary-steps 0, or pass --allow-rtc-with-boundary-smoothing explicitly."
             )
-        if args.rtc_prediction_horizon <= args.action_horizon:
-            raise ValueError("--rtc-prediction-horizon must be larger than --action-horizon")
+        if args.rtc_prediction_horizon < args.action_horizon:
+            raise ValueError("--rtc-prediction-horizon must be >= --action-horizon")
         if args.rtc_min_exec_horizon <= 0 or args.rtc_min_exec_horizon >= args.rtc_prediction_horizon:
             raise ValueError("--rtc-min-exec-horizon must be in [1, rtc_prediction_horizon)")
         if args.rtc_delay_buffer_size <= 0:
