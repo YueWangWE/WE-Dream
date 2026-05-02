@@ -283,6 +283,20 @@ def _fsq_quantize_token(action: np.ndarray) -> np.ndarray:
     return quantized
 
 
+def _normalize_action(processor: Any, action: np.ndarray) -> np.ndarray:
+    action_meta = processor.shape_meta["action"]
+    if len(action_meta) != 1:
+        raise ValueError("G1 SONIC FastWAM baseline expects a single merged action key.")
+    action_key = action_meta[0]["key"]
+    action_tensor = torch.as_tensor(action, dtype=torch.float32)
+    if action_tensor.ndim == 2:
+        action_tensor = action_tensor.unsqueeze(0)
+    if action_tensor.ndim != 3:
+        raise ValueError(f"Expected action [T,D] or [1,T,D], got {tuple(action_tensor.shape)}")
+    normalizer = processor.normalizer.normalizers["action"][action_key]
+    return normalizer.forward(action_tensor).squeeze(0).detach().cpu().numpy().astype(np.float32, copy=False)
+
+
 def _token_clip_fraction(action: np.ndarray) -> float:
     token = np.asarray(action, dtype=np.float32)[..., TOKEN_SLICE]
     if token.size == 0:
@@ -1027,7 +1041,6 @@ class FastWAMG1SonicPolicy:
                     raise ValueError(
                         f"Expected RTC normalized action shape {expected_norm_shape}, got {tuple(action_norm.shape)}"
                     )
-                self._rtc_prev_action_norm = action_norm.numpy().astype(np.float32, copy=True)
                 action_for_return = action_norm[: self.args.action_horizon]
             else:
                 action_for_return = action_norm
@@ -1043,6 +1056,21 @@ class FastWAMG1SonicPolicy:
                 if rtc_enabled:
                     self._reset_rtc_state("nonfinite_action")
                 raise FloatingPointError("FastWAM action contains non-finite values")
+            if rtc_enabled:
+                rtc_state_norm = action_norm.detach().to(device="cpu", dtype=torch.float32).numpy().astype(np.float32, copy=True)
+                if int(self.args.smooth_boundary_steps) > 0:
+                    returned_action_norm = _normalize_action(self.processor, action)
+                    if returned_action_norm.shape != (self.args.action_horizon, ACTION_DIM):
+                        self._reset_rtc_state("returned_action_norm_shape_mismatch")
+                        raise ValueError(
+                            "Expected normalized returned action shape "
+                            f"({self.args.action_horizon}, {ACTION_DIM}), got {returned_action_norm.shape}"
+                        )
+                    rtc_state_norm[: self.args.action_horizon] = returned_action_norm
+                    self._last_rtc_info["rtc_state_aligned_to_returned_action"] = True
+                else:
+                    self._last_rtc_info["rtc_state_aligned_to_returned_action"] = False
+                self._rtc_prev_action_norm = rtc_state_norm
             self._last_action_diagnostics = _compute_first_step_diagnostics(action, state)
             self._record_boundary_metrics(action)
             self._last_action_chunk = action.copy()

@@ -61,11 +61,14 @@ Do not modify the original GR00T `g1_sonic_client.py` for FastWAM testing.
 - RTC is experimental and off by default. Enable it with `ENABLE_RTC=1`.
 - RTC first chunk is baseline-safe: after reset/session change, the first policy chunk uses
   `H=24` and `NUM_INFERENCE_STEPS`, with `rtc_active=false`.
-- RTC later chunks use hard-prefix continuity from the previous normalized action chunk. The live
-  default is `RTC_PREDICTION_HORIZON=24`; `30` is an explicit ablation.
+- RTC later chunks use hard-prefix continuity from the previous normalized action chunk. If output
+  boundary smoothing is explicitly combined with RTC, the server re-normalizes the returned action
+  before storing RTC history so the next RTC condition matches the action stream sent to the client.
+  The live default is `RTC_PREDICTION_HORIZON=24`; `30` is an explicit ablation.
 - The client waits for the first valid FastWAM chunk before sending WBC start by default.
-- The client replaces the WBC default/fallback hand sentinel with the 0422 dataset-initial hand
-  fallback before policy requests. That fallback is the 14-dim zero vector.
+- The client can replace the WBC default/fallback hand sentinel with the 0422 dataset-initial hand
+  fallback before policy requests. That fallback is the 14-dim zero vector and is limited to startup
+  by `--max-invalid-hand-state-fallbacks 1` by default.
 - The client can send continuous record-only frames through `recording/head`; these frames are saved
   into `input_video.mp4` and do not affect inference.
 
@@ -224,6 +227,7 @@ Important client defaults:
 --start-after-first-chunk
 --require-valid-hand-state
 --invalid-hand-state-fallback dataset_initial
+--max-invalid-hand-state-fallbacks 1
 --send-recording-frames
 ```
 

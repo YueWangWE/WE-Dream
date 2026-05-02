@@ -364,9 +364,9 @@ GR00T_ROOT=$PWD python g1_sonic_fastwam_client.py \
   --rtc-prefetch-timeout-sec 1.0
 ```
 
-The client waits for a valid first chunk before WBC start, replaces the WBC default hand sentinel
-with the dataset-initial hand fallback for policy inference, and sends continuous record-only camera
-frames for local input video traces.
+The client waits for a valid first chunk before WBC start, can replace the WBC default hand sentinel
+with the dataset-initial hand fallback for startup policy inference, limits that replacement to one
+use by default, and sends continuous record-only camera frames for local input video traces.
 
 ## Checkpoint Bundle
 
