@@ -17,6 +17,7 @@ from safetensors.torch import load_file
 import json
 from huggingface_hub import hf_hub_download
 from groot.vla.common.utils import cprint
+import random
 
 
 logger = logging.getLogger(__name__)
@@ -211,6 +212,7 @@ class WANPolicyHead(ActionHead):
         self.ys = None
         self.current_start_frame = 0
         self.language = None
+        self._history_buffer = []  # [(raw_last_frame, vae_latent), ...] for KV replay
 
         self.ip_rank = 0
         self.ip_size = 1
@@ -750,13 +752,19 @@ class WANPolicyHead(ActionHead):
         # Compute loss
         with torch.amp.autocast(dtype=torch.bfloat16, device_type=torch.device(self._device).type):
             if action_attend_to_noisy_video is None and self.config.action_attend_video_ratio < 1.0:
-                flag_tensor = torch.zeros(1, dtype=torch.long, device=self._device)
-                if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
-                    flag_tensor[0] = 1 if (torch.rand(1).item() < self.config.action_attend_video_ratio) else 0
+                
+                # 使用操作系统级别的真实随机数，完全不影响 torch/numpy 的全局 seed 状态
+                # 也不需要关心 rank，每张卡每次执行到这里都会获取完全独立的随机概率
+                rand_prob = random.SystemRandom().random()
+                action_attend_to_noisy_video = (rand_prob < self.config.action_attend_video_ratio)
+                
+                # 打印日志以供调试观察
                 if torch.distributed.is_initialized():
-                    torch.distributed.broadcast(flag_tensor, src=0)
-                action_attend_to_noisy_video = bool(flag_tensor.item())
-                print(f"\033[93m[Train] action_attend_to_noisy_video={action_attend_to_noisy_video}\033[0m")
+                    rank = torch.distributed.get_rank()
+                else:
+                    rank = 0
+                print(f"\033[93m[Train - Rank {rank}] action_attend_to_noisy_video={action_attend_to_noisy_video} (prob: {rand_prob:.4f})\033[0m")
+
 
             _attn_flag = {}
             if action_attend_to_noisy_video is not None:
@@ -1413,7 +1421,465 @@ class WANPolicyHead(ActionHead):
 
         video_pred = None if output is None else output.transpose(1, 2)
         return BatchFeature(data={"action_pred": latents_action, "video_pred": video_pred})
+
+
     
+    # inference function with constant history
+    def lazy_joint_video_action_with_constant_history(self, backbone_output: BatchFeature, action_input: BatchFeature, latent_video: torch.Tensor | None = None, action_only_inference: bool | None = None, action_attend_to_noisy_video: bool | None = None) -> BatchFeature:
+        # Resolve runtime flags: parameter takes priority, then stored instance defaults.
+        _action_only_inference = self.action_only_inference if action_only_inference is None else action_only_inference
+        # action_attend_to_noisy_video=None means the model-level default will be used when
+        # passed down to _run_diffusion_steps → self.model.
+        _action_attend_to_noisy_video = self.action_attend_to_noisy_video if action_attend_to_noisy_video is None else action_attend_to_noisy_video
+
+        if _action_only_inference:
+            assert not _action_attend_to_noisy_video, (
+                "action_only_inference requires action_attend_to_noisy_video=False"
+            )
+
+        start_time = time.perf_counter()
+
+        # Tracking time taken on GPU for various operations.
+        start_text_encoder_event = torch.cuda.Event(enable_timing=True)
+        end_text_encoder_event = torch.cuda.Event(enable_timing=True)
+        start_image_encoder_event = torch.cuda.Event(enable_timing=True)
+        end_image_encoder_event = torch.cuda.Event(enable_timing=True)
+        start_vae_event = torch.cuda.Event(enable_timing=True)
+        end_vae_event = torch.cuda.Event(enable_timing=True)
+        start_kv_event = torch.cuda.Event(enable_timing=True)
+        end_kv_event = torch.cuda.Event(enable_timing=True)
+        start_diffusion_events = [torch.cuda.Event(enable_timing=True) for _ in range(self.num_inference_steps)]
+        end_diffusion_events = [torch.cuda.Event(enable_timing=True) for _ in range(self.num_inference_steps)]
+
+        self.set_frozen_modules_to_eval_mode()
+        data = action_input 
+        
+        videos = data["images"]
+
+        embodiment_id = action_input.embodiment_id
+        state_features = action_input.state
+
+        videos = rearrange(videos, "b t h w c -> b c t h w")
+
+        if videos.dtype == torch.uint8:
+            videos = videos.float() / 255.0
+            videos = videos.to(dtype=self.dtype)
+            b, c, t, h, w = videos.shape
+            videos = videos.permute(0, 2, 1, 3, 4)  # [b, t, c, h, w]
+            videos = videos.reshape(b * t, c, h, w)
+            videos = self.normalize_video(videos)
+            videos = videos.reshape(b, t, c, h, w).permute(0, 2, 1, 3, 4)  # back to [b, c, t, h, w]
+            assert videos.min() >= -1.0 and videos.max() <= 1.0, "videos must be in [-1,1] range"
+            videos = videos.to(dtype=self.dtype)
+
+        state_features = state_features.to(dtype=torch.bfloat16)
+        videos = videos.to(dtype=torch.bfloat16)
+
+        _needs_replay = False
+        if self.language is None:
+            print("language is None, reset current_start_frame to 0")
+            self.language = data["text"]
+            self.current_start_frame = 0
+            self._history_buffer = []
+        elif not torch.equal(self.language, data["text"]):
+            print("language changed, reset current_start_frame to 0")
+            self.current_start_frame = 0
+            self.language = data["text"]
+            self._history_buffer = []
+        elif videos.shape[2] == 1:
+            print("videos.shape[2] == 1, reset current_start_frame to 0")
+            self.current_start_frame = 0
+            self._history_buffer = []
+        elif self.current_start_frame >= self.model.local_attn_size:
+            _needs_replay = True
+            print(f"current_start_frame ({self.current_start_frame}) >= local_attn_size ({self.model.local_attn_size}), will replay KV cache")
+
+        print("self.model.local_attn_size: ", self.model.local_attn_size)
+        
+        if self.ip_rank == 0:
+            print("videos shape", videos.shape, self.num_frames)
+
+        start_text_encoder_event.record()
+
+        text_inputs = self._prepare_text_inputs(data, skip_cfg=_action_only_inference)
+        prompt_embs = [self.encode_prompt(text, attention_mask) for text, attention_mask in text_inputs]
+
+        end_text_encoder_event.record()
+        
+        start_image_encoder_event.record()
+
+        _, _, num_frames, height, width = videos.shape  # shape (B, C=3, 1 or 4 or 9, 176, 320)
+        _pixel_height, _pixel_width = height, width
+        if videos.shape[2] == 4 or videos.shape[2] == 9:
+            # special case for real-world eval where language is updated # wow!
+            image = videos[:, :, -1:].transpose(1, 2)
+        else:
+            image = videos[:, :, :1].transpose(1, 2)
+
+        _raw_last_frame = image.clone()
+
+        if self.current_start_frame == 0:
+            print("encode the latest frame as condition image")
+            clip_feas, ys, image = self.encode_image(image, self.num_frames, height, width)
+            self.clip_feas = clip_feas.to(dtype=image.dtype)
+            self.ys = ys.to(dtype=image.dtype)
+        
+        assert self.clip_feas is not None and self.ys is not None, "clip_feas and ys must be set"
+
+        end_image_encoder_event.record()
+
+        start_vae_event.record()
+
+        if latent_video is not None and self.current_start_frame != 0:
+            image = latent_video
+            if self.ip_rank == 0:
+                print("image shape@@", image.shape)
+        elif self.current_start_frame != 0:
+            # this is for real world execution
+            if (videos.shape[2] - 1) // 4 == self.num_frame_per_block:
+                print("no further action")
+            elif videos.shape[2] // 4 != self.num_frame_per_block:
+                # Repeating videos along dim 2.
+                repeat_factor = self.num_frame_per_block // (videos.shape[2] // 4)
+                videos = torch.repeat_interleave(videos, repeat_factor, dim=2)
+            
+                first_frame = videos[:, :, 0:1]  # Extract first frame
+                videos = torch.cat([first_frame, videos], dim=2)
+            else: 
+                first_frame = videos[:, :, 0:1]  # Extract first frame
+                videos = torch.cat([first_frame, videos], dim=2)
+           
+            image = self.vae.encode(
+                videos,
+                tiled=self.tiled,
+                tile_size=(self.tile_size_height, self.tile_size_width),
+                tile_stride=(self.tile_stride_height, self.tile_stride_width),
+            )
+
+        end_vae_event.record()
+
+        noise_obs = self.generate_noise((image.shape[0], 16, self.num_frame_per_block, height//8, width//8), seed=self.seed, device='cuda', dtype=torch.bfloat16)
+        noise_action = self.generate_noise((image.shape[0], self.action_horizon, self.model.action_dim), seed=self.seed, device='cuda', dtype=torch.bfloat16)
+        batch_size, num_channels, num_latent_frames, height, width = noise_obs.shape
+        ######### Generate video #########
+        frame_seqlen = int(height * width / 4)
+        seq_len = frame_seqlen * num_latent_frames
+
+        image = image.transpose(1, 2)
+        noise_obs = noise_obs.transpose(1, 2)
+        _current_vae_latent = image.clone() if self.current_start_frame != 0 else None
+
+        if self.current_start_frame == 0 or _needs_replay:
+            # Reinitialize KV cache and crossattn cache for each new sequence.
+            self.kv_cache1, self.kv_cache_neg = self._create_kv_caches(
+                batch_size=batch_size,
+                dtype=noise_obs.dtype,
+                device=noise_obs.device,
+                frame_seqlen=frame_seqlen,
+            )
+            self.crossattn_cache, self.crossattn_cache_neg = self._create_crossattn_caches(
+                batch_size=batch_size,
+                dtype=noise_obs.dtype,
+                device=noise_obs.device,
+            )
+
+        assert self.kv_cache1 is not None
+        assert self.kv_cache_neg is not None
+        assert self.crossattn_cache is not None
+        assert self.crossattn_cache_neg is not None
+        kv_caches = self._get_caches(
+            [self.kv_cache1, self.kv_cache_neg],
+            skip_cfg=_action_only_inference,
+        )
+        crossattn_caches = self._get_caches(
+            [self.crossattn_cache, self.crossattn_cache_neg],
+            skip_cfg=_action_only_inference,
+        )
+
+        start_kv_event.record()
+
+        if _needs_replay:
+            buf = self._history_buffer
+            print(f"Replay: rebuilding KV cache from {len(buf)} buffered entries")
+
+            clip_feas, ys, cond_latent = self.encode_image(
+                buf[0][0], self.num_frames, _pixel_height, _pixel_width)
+            self.clip_feas = clip_feas.to(dtype=cond_latent.dtype)
+            self.ys = ys.to(dtype=cond_latent.dtype)
+
+            self.current_start_frame = 0
+            _ts_cond = torch.ones([batch_size, 1], device=noise_obs.device, dtype=torch.int64) * 0
+            self._run_diffusion_steps(
+                noisy_input=cond_latent,
+                timestep=_ts_cond * 0,
+                action=None,
+                timestep_action=None,
+                state=None,
+                embodiment_id=None,
+                context=prompt_embs,
+                seq_len=frame_seqlen,
+                y=self.ys[:, :, 0:1],
+                clip_feature=self.clip_feas,
+                kv_caches=kv_caches,
+                crossattn_caches=crossattn_caches,
+                kv_cache_metadata=dict(
+                    start_frame=0,
+                    update_kv_cache=True,
+                ),
+            )
+            self.current_start_frame = 1
+
+            _ts_obs = torch.ones(
+                [batch_size, self.num_frame_per_block],
+                device=noise_obs.device, dtype=torch.int64) * 0
+            for _buf_idx in range(1, len(buf)):
+                self.current_start_frame += self.num_frame_per_block
+                _sf = self.current_start_frame - self.num_frame_per_block
+                _replay_lat = buf[_buf_idx][1][:, -self.num_frame_per_block:]
+                if self.current_start_frame <= self.ys.shape[2]:
+                    _y = self.ys[:, :, _sf:self.current_start_frame]
+                else:
+                    _y = self.ys[:, :, -self.num_frame_per_block:]
+                self._run_diffusion_steps(
+                    noisy_input=_replay_lat.transpose(1, 2),
+                    timestep=_ts_obs * 0,
+                    action=None,
+                    timestep_action=None,
+                    state=None,
+                    embodiment_id=None,
+                    context=prompt_embs,
+                    seq_len=seq_len,
+                    y=_y,
+                    clip_feature=self.clip_feas,
+                    kv_caches=kv_caches,
+                    crossattn_caches=crossattn_caches,
+                    kv_cache_metadata=dict(
+                        start_frame=_sf,
+                        update_kv_cache=True,
+                    ),
+                )
+
+            self.current_start_frame += self.num_frame_per_block
+            print(f"Replay: done, csf={self.current_start_frame}")
+
+        elif self.current_start_frame == 0:
+            timestep = torch.ones([batch_size, 1], device=noise_obs.device, dtype=torch.int64) * 0
+            self._run_diffusion_steps(
+                noisy_input=image.transpose(1, 2),
+                timestep=timestep * 0,
+                action=None,
+                timestep_action=None,
+                state=None,
+                embodiment_id=None,
+                context=prompt_embs,
+                seq_len=frame_seqlen,
+                y=self.ys[:, :, 0:1],
+                clip_feature=self.clip_feas,
+                kv_caches=kv_caches,
+                crossattn_caches=crossattn_caches,
+                kv_cache_metadata=dict(
+                    start_frame=0,
+                    update_kv_cache=True,
+                ),
+            )
+            self.current_start_frame += 1
+            
+        timestep = torch.ones([batch_size, self.num_frame_per_block], device=noise_obs.device, dtype=torch.int64) * 0
+
+        if self.current_start_frame != 1:
+            current_ref_latents = image[:, -self.num_frame_per_block:]
+            if self.current_start_frame <= self.ys.shape[2]:
+                y = self.ys[:, :, self.current_start_frame - self.num_frame_per_block : self.current_start_frame]
+            else:
+                y = self.ys[:, :, -self.num_frame_per_block:]
+            self._run_diffusion_steps(
+                noisy_input=current_ref_latents.transpose(1, 2),
+                timestep=timestep * 0,
+                action=None,
+                timestep_action=None,
+                state=None,
+                embodiment_id=None,
+                context=prompt_embs,
+                seq_len=seq_len,
+                y=y,
+                clip_feature=self.clip_feas,
+                kv_caches=kv_caches,
+                crossattn_caches=crossattn_caches,
+                kv_cache_metadata=dict(
+                    start_frame=self.current_start_frame - self.num_frame_per_block,
+                    update_kv_cache=True,
+                ),
+            )
+
+        end_kv_event.record()
+
+        noisy_input = noise_obs
+        noisy_input_action = noise_action
+
+        # Step 3.1: Spatial denoising loop
+
+        sample_scheduler = FlowUniPCMultistepScheduler(
+            num_train_timesteps=self.scheduler.num_train_timesteps,
+            shift=1,
+            use_dynamic_shifting=False)
+        sample_scheduler_action = FlowUniPCMultistepScheduler(
+            num_train_timesteps=self.scheduler.num_train_timesteps,
+            shift=1,
+            use_dynamic_shifting=False)
+        sample_scheduler.set_timesteps(
+            self.num_inference_steps, device=noise_obs.device, shift=self.sigma_shift)
+        sample_scheduler_action.set_timesteps(
+            self.num_inference_steps, device=noise_obs.device, shift=self.sigma_shift)
+
+        # Decoupled inference: video sigmas end at video_final_noise instead of 0
+        # This rescales the schedule so video still takes all denoising steps, 
+        # but ends at a higher noise level (e.g., 1.0 → 0.9 → 0.8 instead of 1.0 → 0.5 → 0.0)
+        if self.config.decouple_inference_noise:
+            video_final_noise = self.config.video_inference_final_noise
+            # Rescale video sigmas: map [sigma_max, 0] -> [sigma_max, video_final_noise]
+            sigma_max = sample_scheduler.sigmas[0].item()
+            sample_scheduler.sigmas = sample_scheduler.sigmas * (sigma_max - video_final_noise) / sigma_max + video_final_noise
+            sample_scheduler.timesteps = (sample_scheduler.sigmas[:-1] * 1000).to(torch.int64)
+            if self.ip_rank == 0:
+                print(f"Decoupled inference: video sigmas {sigma_max:.3f} -> {sample_scheduler.sigmas[-1].item():.3f}")
+
+        start_diffusion_events = [torch.cuda.Event(enable_timing=True) for _ in sample_scheduler.timesteps]
+        end_diffusion_events = [torch.cuda.Event(enable_timing=True) for _ in sample_scheduler.timesteps]
+        prev_predictions = [] 
+        self.skip_countdown = 0
+        dit_compute_steps = 0
+        for index, current_timestep in enumerate(sample_scheduler.timesteps):
+            start_diffusion_events[index].record()
+
+            # Get timesteps from respective schedulers
+            action_timestep = sample_scheduler_action.timesteps[index]
+            video_timestep = sample_scheduler.timesteps[index]  # Already rescaled if decoupled
+
+            # set current timestep
+            timestep = torch.ones(
+                [batch_size, self.num_frame_per_block],
+                device=noise_obs.device,
+                dtype=torch.int64,
+            ) * video_timestep
+            timestep_action = torch.ones(
+                [batch_size, self.action_horizon],
+                device=noise_obs.device,
+                dtype=torch.int64,
+            ) * action_timestep
+
+            should_run_model = self.should_run_model(index, current_timestep, prev_predictions, action_only=_action_only_inference)
+            if should_run_model:
+                dit_compute_steps += 1
+                if self.current_start_frame + self.num_frame_per_block <= self.ys.shape[2]:
+                    y = self.ys[:, :, self.current_start_frame : self.current_start_frame + self.num_frame_per_block]
+                else:
+                    y = self.ys[:, :, -self.num_frame_per_block:]
+                predictions = self._run_diffusion_steps(
+                    noisy_input=noisy_input.transpose(1, 2),
+                    timestep=timestep,
+                    action=noisy_input_action,
+                    timestep_action=timestep_action,
+                    state=state_features,
+                    embodiment_id=embodiment_id,
+                    context=prompt_embs,
+                    seq_len=seq_len,
+                    y=y,
+                    clip_feature=self.clip_feas,
+                    kv_caches=kv_caches,
+                    crossattn_caches=crossattn_caches,
+                    kv_cache_metadata=dict(
+                        start_frame=self.current_start_frame,
+                        update_kv_cache=False,
+                    ),
+                    action_attend_to_noisy_video=_action_attend_to_noisy_video,
+                    action_only=_action_only_inference,
+                    skip_cfg=_action_only_inference,
+                )
+                flow_pred_cond, flow_pred_cond_action = predictions[0]
+
+                if _action_only_inference:
+                    flow_pred = None
+                else:
+                    flow_pred_uncond, flow_pred_uncond_action = predictions[1]
+                    flow_pred = flow_pred_uncond + self.cfg_scale * (flow_pred_cond - flow_pred_uncond)
+                prev_predictions.append((current_timestep, flow_pred, flow_pred_cond_action))
+                max_cache_size = 2
+                if len(prev_predictions) > max_cache_size:
+                    prev_predictions.pop(0)
+
+            else:
+                assert len(prev_predictions) > 0, "prev_predictions must be set when skipping"
+                _, flow_pred, flow_pred_cond_action = prev_predictions[-1]
+
+            end_diffusion_events[index].record()
+
+            if not _action_only_inference:
+                # Video: denoising step (uses rescaled schedule if decoupled)
+                noisy_input = sample_scheduler.step(
+                    model_output=flow_pred.transpose(1, 2),
+                    timestep=video_timestep,
+                    sample=noisy_input,
+                    step_index=index,
+                    return_dict=False,
+                )[0]
+
+            # Action: always fully denoises with standard schedule (1000->0)
+            noisy_input_action = sample_scheduler_action.step(
+                model_output=flow_pred_cond_action,
+                timestep=action_timestep,
+                sample=noisy_input_action,
+                step_index=index,
+                return_dict=False,
+            )[0]
+
+        latents_action = noisy_input_action
+
+        if _action_only_inference:
+            # Video generation was skipped; advance the frame counter and return
+            # only the action prediction. The noisy_input tensor was never updated
+            # so it still holds the initial random noise — callers should not use it.
+            self.current_start_frame += self.num_frame_per_block
+            output = None
+        else:
+            latents = noisy_input
+            output = latents
+            if self.current_start_frame == 1:
+                output = torch.cat([image, output], dim=1)
+            self.current_start_frame += self.num_frame_per_block
+
+        # Do torch.cuda.synchronize() to ensure all operations are completed before timing.
+        # This isn't expected to affect inference performance since it's at the end of an inference step.
+        torch.cuda.synchronize()
+
+        total_time = time.perf_counter() - start_time
+        text_encoder_time = start_text_encoder_event.elapsed_time(end_text_encoder_event) / 1000
+        image_encoder_time = start_image_encoder_event.elapsed_time(end_image_encoder_event) / 1000
+        vae_time = start_vae_event.elapsed_time(end_vae_event) / 1000
+        kv_creation_time = start_kv_event.elapsed_time(end_kv_event) / 1000
+        diffusion_times = [s.elapsed_time(e) for s, e in zip(start_diffusion_events, end_diffusion_events)]
+        diffusion_time = sum(diffusion_times) / 1000
+        scheduler_time = total_time - kv_creation_time - diffusion_time - text_encoder_time - image_encoder_time - vae_time
+
+        if self.ip_rank == 0:
+            print(f"Time taken: Total {total_time:.2f} seconds, "
+                  f"Text Encoder {text_encoder_time:.2f} seconds, "
+                  f"Image Encoder {image_encoder_time:.2f} seconds, "
+                  f"VAE {vae_time:.2f} seconds, "
+                  f"KV Cache Creation {kv_creation_time:.2f} seconds, "
+                  f"Diffusion {diffusion_time:.2f} seconds, "
+                  f"DIT Compute Steps {dit_compute_steps} steps, "
+                  f"Scheduler {scheduler_time:.2f} seconds")
+
+        if _current_vae_latent is not None:
+            self._history_buffer.append((_raw_last_frame, _current_vae_latent))
+            _max_buf = (self.model.local_attn_size - self.num_frame_per_block - 1) // self.num_frame_per_block
+            if len(self._history_buffer) > _max_buf:
+                self._history_buffer = self._history_buffer[-_max_buf:]
+
+        video_pred = None if output is None else output.transpose(1, 2)
+        return BatchFeature(data={"action_pred": latents_action, "video_pred": video_pred})
+
+
     def cache_predict_order1(self, current_timestep, timestep_1, f1, timestep_2, f2):
         h_curr = current_timestep - timestep_1
         h_past = timestep_1 - timestep_2
@@ -1480,12 +1946,13 @@ class WANPolicyHead(ActionHead):
                 - ``"normal"``: warm up only normal (video+action) mode.
                 - ``"action_only"``: warm up only action-only mode.
 
-        A full cycle of current_start_frame values is: 0 → 1 → 5 → (>=local_attn_size → reset).
+        A full cycle of current_start_frame values is: 0 → 1 → 3 → 5 → ... → (>=local_attn_size → sliding window).
         We need to exercise:
           1. Initial frame (videos.shape[2]==1, current_start_frame resets to 0)
-          2. Subsequent chunk (videos.shape[2]==4, current_start_frame!=0, !=1)
-        Repeating until the reset triggers ensures every distinct KV-cache length
-        has been compiled.
+          2. Subsequent chunks (videos.shape[2]==4, current_start_frame!=0, !=1)
+          3. Sliding window path (current_start_frame >= local_attn_size)
+        This ensures every distinct KV-cache length (including post-trim shapes
+        during sliding) has been compiled.
         """
         import time as _time
 
@@ -1514,10 +1981,11 @@ class WANPolicyHead(ActionHead):
         local_attn_size = self.model.local_attn_size
         num_fpb = self.num_frame_per_block
 
-        num_chunks_until_reset = max(
+        num_chunks_to_fill = max(
             (local_attn_size - 1 + num_fpb - 1) // num_fpb, 1
         )
-        calls_per_mode = 1 + num_chunks_until_reset + 1
+        # 1 initial + chunks to fill KV cache + 1 sliding window call
+        calls_per_mode = 1 + num_chunks_to_fill + 1
         total_calls = calls_per_mode * len(modes)
 
         print(f"{YELLOW}[Warmup] Starting torch.compile warmup "
@@ -1550,6 +2018,7 @@ class WANPolicyHead(ActionHead):
             self.kv_cache_neg = None
             self.crossattn_cache = None
             self.crossattn_cache_neg = None
+            self._history_buffer = []
 
             print(f"{YELLOW}[Warmup] === Mode: {mode_name} "
                   f"(action_only={action_only}, attend_video={attend_video}) ==={RESET}")
@@ -1602,6 +2071,7 @@ class WANPolicyHead(ActionHead):
         self.kv_cache_neg = None
         self.crossattn_cache = None
         self.crossattn_cache_neg = None
+        self._history_buffer = []
         self.skip_countdown = 0
 
         print(f"{GREEN}[Warmup] ✓ torch.compile warmup complete! "
