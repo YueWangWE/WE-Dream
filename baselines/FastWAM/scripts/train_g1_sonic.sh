@@ -52,6 +52,8 @@ USER_ENV_VARS=(
   FASTWAM_G1_SONIC_RAW_ROOT
   FASTWAM_G1_SONIC_DATA_ROOTS_DIR
   FASTWAM_G1_SONIC_MAPPING_JSON
+  FASTWAM_PRETRAINED_NORM_STATS
+  FASTWAM_NORM_DEFAULT_MODE
   FASTWAM_REDIRECT_COMMON_FILES
   DIFFSYNTH_MODEL_BASE_PATH
   DIFFSYNTH_DOWNLOAD_SOURCE
@@ -297,6 +299,8 @@ echo "[G1 SONIC] output dir override: ${OUTPUT_DIR_OVERRIDE:-<task default>}"
 echo "[G1 SONIC] batch size: ${BATCH_SIZE}"
 echo "[G1 SONIC] learning rate: ${LEARNING_RATE}"
 echo "[G1 SONIC] checkpoint keep last: ${CHECKPOINT_KEEP_LAST}"
+echo "[G1 SONIC] pretrained norm stats: ${FASTWAM_PRETRAINED_NORM_STATS:-<dataset-calculated>}"
+echo "[G1 SONIC] norm default mode override: ${FASTWAM_NORM_DEFAULT_MODE:-<config-default>}"
 
 if [ -n "${RESUME}" ] && [ ! -e "${RESUME}" ]; then
   echo "ERROR: RESUME checkpoint not found: ${RESUME}" >&2
@@ -331,6 +335,20 @@ if [ "${DATA_FORMAT}" = "raw" ]; then
   HYDRA_ARGS+=(
     "data.train.task_mapping_json=${FASTWAM_G1_SONIC_MAPPING_JSON}"
     "data.val.task_mapping_json=${FASTWAM_G1_SONIC_MAPPING_JSON}"
+  )
+fi
+
+if [ -n "${FASTWAM_PRETRAINED_NORM_STATS:-}" ]; then
+  HYDRA_ARGS+=(
+    "data.train.pretrained_norm_stats=${FASTWAM_PRETRAINED_NORM_STATS}"
+    "data.val.pretrained_norm_stats=${FASTWAM_PRETRAINED_NORM_STATS}"
+  )
+fi
+
+if [ -n "${FASTWAM_NORM_DEFAULT_MODE:-}" ]; then
+  HYDRA_ARGS+=(
+    "data.train.processor.norm_default_mode=${FASTWAM_NORM_DEFAULT_MODE}"
+    "data.val.processor.norm_default_mode=${FASTWAM_NORM_DEFAULT_MODE}"
   )
 fi
 

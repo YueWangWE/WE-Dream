@@ -611,7 +611,8 @@ class FastWAM(torch.nn.Module):
         check_finite("video_weight", video_weight)
         loss_video = (loss_video_per_sample * video_weight).mean()
 
-        action_loss_token = F.mse_loss(pred_action.float(), target_action.float(), reduction="none").mean(dim=2) # [B, T]
+        action_loss_dim = F.mse_loss(pred_action.float(), target_action.float(), reduction="none")  # [B, T, D]
+        action_loss_token = action_loss_dim.mean(dim=2) # [B, T]
         if action_is_pad is not None:
             valid = (~action_is_pad).to(device=action_loss_token.device, dtype=action_loss_token.dtype)
             valid_sum = valid.sum(dim=1).clamp(min=1.0)
@@ -628,12 +629,43 @@ class FastWAM(torch.nn.Module):
         check_finite("loss_video", loss_video)
         check_finite("loss_action", loss_action)
 
+        action_group_logs = {}
+        if action_loss_dim.shape[-1] >= 78:
+            def reduce_action_group(group_loss: torch.Tensor, contribution_dim: int | None = None) -> torch.Tensor:
+                if contribution_dim is None:
+                    group_loss_token = group_loss.mean(dim=2)
+                else:
+                    group_loss_token = group_loss.sum(dim=2) / float(contribution_dim)
+                if action_is_pad is not None:
+                    group_per_sample = (group_loss_token * valid).sum(dim=1) / valid_sum
+                else:
+                    group_per_sample = group_loss_token.mean(dim=1)
+                return (group_per_sample * action_weight).mean()
+
+            loss_action_hand = reduce_action_group(action_loss_dim[:, :, :14])
+            loss_action_token_group = reduce_action_group(action_loss_dim[:, :, 14:78])
+            loss_action_hand_contrib = reduce_action_group(
+                action_loss_dim[:, :, :14],
+                contribution_dim=action_loss_dim.shape[-1],
+            )
+            loss_action_token_contrib = reduce_action_group(
+                action_loss_dim[:, :, 14:78],
+                contribution_dim=action_loss_dim.shape[-1],
+            )
+            action_group_logs = {
+                "loss_action_hand": self.loss_lambda_action * float(loss_action_hand.detach().item()),
+                "loss_action_token": self.loss_lambda_action * float(loss_action_token_group.detach().item()),
+                "loss_action_hand_contrib": self.loss_lambda_action * float(loss_action_hand_contrib.detach().item()),
+                "loss_action_token_contrib": self.loss_lambda_action * float(loss_action_token_contrib.detach().item()),
+            }
+
         loss_total = self.loss_lambda_video * loss_video + self.loss_lambda_action * loss_action
         check_finite("loss_total", loss_total)
         loss_dict = {
             "loss_video": self.loss_lambda_video * float(loss_video.detach().item()),
             "loss_action": self.loss_lambda_action * float(loss_action.detach().item()),
         }
+        loss_dict.update(action_group_logs)
         return loss_total, loss_dict
 
     @torch.no_grad()

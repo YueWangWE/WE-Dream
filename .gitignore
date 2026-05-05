@@ -256,6 +256,7 @@ docs/tmp/*
 .codex
 .claude/
 .env
+baselines/FastWAM/docs/tmp/
 
 .hf_upload_stage
 .hf_upload_stage2

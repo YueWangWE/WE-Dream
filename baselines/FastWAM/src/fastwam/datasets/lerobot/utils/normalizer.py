@@ -14,7 +14,7 @@ from fastwam.utils.pytorch_utils import dict_apply
 logger = get_logger(__name__)
 
 ConstConstStr = Annotated[str, "format: 'const_min/const_max', where const_min and const_max give the constant range"]
-NormMode = Union[Literal["min/max", "q01/q99", "z-score"], ConstConstStr]
+NormMode = Union[Literal["min/max", "q01/q99", "q01/q99_clip1", "z-score"], ConstConstStr]
 
 class LinearNormalizer:
     def __init__(
@@ -96,6 +96,12 @@ class SingleFieldLinearNormalizer:
     def __init__(self, stats, mode: NormMode="min/max"):
         self.stats = stats
         self.mode = mode
+        self.clip_min = -5.0
+        self.clip_max = 5.0
+        self.ignore_dim = None
+        self.input_min = None
+        self.zero_range_forward_raw = False
+        self.zero_range_backward_constant = False
 
         if mode == "z-score":
             input_mean, input_std = stats["mean"], stats["std"]
@@ -106,6 +112,12 @@ class SingleFieldLinearNormalizer:
                 input_min, input_max = stats["min"], stats["max"]
             elif mode == "q01/q99":
                 input_min, input_max = stats["q01"], stats["q99"]
+            elif mode == "q01/q99_clip1":
+                input_min, input_max = stats["q01"], stats["q99"]
+                self.clip_min = self.output_min
+                self.clip_max = self.output_max
+                self.zero_range_forward_raw = True
+                self.zero_range_backward_constant = True
             else: 
                 # parse const_min/const_max
                 input_min, input_max = map(float, mode.split("/"))
@@ -114,6 +126,8 @@ class SingleFieldLinearNormalizer:
 
             input_range = input_max - input_min
             ignore_dim = input_range < self.range_tol
+            self.ignore_dim = ignore_dim.clone()
+            self.input_min = input_min.clone()
             input_range[ignore_dim] = self.output_max - self.output_min
             scale = (self.output_max - self.output_min) / input_range
             offset = self.output_min - scale * input_min
@@ -125,12 +139,25 @@ class SingleFieldLinearNormalizer:
         return self.stats
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x * self.scale + self.offset
-        x = torch.clamp(x, -5.0, 5.0)
-        return x
+        scale = self.scale.to(device=x.device)
+        offset = self.offset.to(device=x.device)
+        y = x * scale + offset
+        if self.zero_range_forward_raw and self.ignore_dim is not None and bool(self.ignore_dim.any()):
+            ignore_dim = self.ignore_dim.to(device=x.device)
+            y = y.clone()
+            y[..., ignore_dim] = x[..., ignore_dim]
+        y = torch.clamp(y, self.clip_min, self.clip_max)
+        return y
     def backward(self, x: torch.Tensor) -> torch.Tensor:
-        x = (x - self.offset) / self.scale
-        return x
+        scale = self.scale.to(device=x.device)
+        offset = self.offset.to(device=x.device)
+        y = (x - offset) / scale
+        if self.zero_range_backward_constant and self.ignore_dim is not None and bool(self.ignore_dim.any()):
+            ignore_dim = self.ignore_dim.to(device=x.device)
+            input_min = self.input_min.to(device=x.device)
+            y = y.clone()
+            y[..., ignore_dim] = input_min[ignore_dim]
+        return y
 
 def save_dataset_stats_to_json(dataset_stats: dict, file_path: str):
 
