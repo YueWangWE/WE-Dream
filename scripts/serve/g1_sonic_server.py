@@ -4,22 +4,22 @@ Inference server for G1 Sonic policy (DreamZero).
 Wraps GrootSimPolicy in a websocket server using the roboarena interface.
 Converts between roboarena observation/action format and DreamZero's g1_sonic format.
 
-g1_sonic observation keys (from client):
-    observation/head:        (H, W, 3) or (T, H, W, 3) RGB image
-    observation/qpos:        (29,) joint positions
-    observation/hand_joints: (14,) hand joint positions
-    prompt:                  str
-    session_id:              str
+Default (no --include-neck):
+    Observation keys (from client):
+        observation/head:        (H, W, 3) or (T, H, W, 3) RGB image
+        observation/qpos:        (29,)
+        observation/hand_joints: (14,)
+    DreamZero internal keys:
+        video.head, state.qpos (1,29), state.hand_joints (1,14), annotation.task
+    Action output keys:
+        action.hand_joints (N,14) + action.token (N,64) -> (N, 78)
 
-g1_sonic DreamZero internal keys:
-    video.head:              (T, H, W, 3) multi-frame video
-    state.qpos:              (1, 29)
-    state.hand_joints:       (1, 14)
-    annotation.task:         str
-
-g1_sonic action output keys:
-    action.hand_joints:      (N, 14)
-    action.token:            (N, 64)
+With --include-neck (must match a g1_sonic_neck checkpoint):
+    Observation keys also include:
+        observation/neck:        (2,)
+    DreamZero internal keys also include state.neck (1,2)
+    Action output keys:
+        action.hand_joints (N,14) + action.neck (N,2) + action.token (N,64) -> (N, 80)
 
 Usage:
     export CUDA_VISIBLE_DEVICES=0,1
@@ -28,6 +28,13 @@ Usage:
         --port 5000 \
         --enable-dit-cache \
         --model-path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000
+
+    # Neck variant
+    python -m torch.distributed.run --standalone --nproc_per_node=1 \
+        scripts/serve/g1_sonic_server.py \
+        --port 5000 \
+        --include-neck \
+        --model-path ./checkpoints/dreamzero_g1_sonic_throw_trash_wan/checkpoint-10000
 """
 
 import dataclasses
@@ -71,16 +78,41 @@ class Args:
     index: int = 0
     max_chunk_size: int | None = None
     warmup_mode: str = "both"
+    include_neck: bool = False
+    """Switch to the g1_sonic_neck embodiment (state 45 / action 80, with a 2-dim neck channel).
+    The model checkpoint must have been trained with INCLUDE_NECK=1."""
 
 
 # ---------- g1_sonic embodiment constants ----------
-EMBODIMENT_TAG = "g1_sonic"
 FRAMES_PER_CHUNK = 4
 
-ACTION_ORDERED_KEYS = [
+# Default (no neck): action = hand_joints(14) + token(64) = 78
+ACTION_ORDERED_KEYS_DEFAULT = [
     "action.hand_joints",   # (N, 14)
     "action.token",         # (N, 64)
 ]
+
+# Neck variant: action = hand_joints(14) + neck(2) + token(64) = 80
+ACTION_ORDERED_KEYS_NECK = [
+    "action.hand_joints",   # (N, 14)
+    "action.neck",          # (N, 2)
+    "action.token",         # (N, 64)
+]
+
+
+def _resolve_embodiment(include_neck: bool) -> tuple[str, list[str], list[str]]:
+    """Returns (embodiment_tag, action_ordered_keys, dump_state_keys)."""
+    if include_neck:
+        return (
+            "g1_sonic_neck",
+            ACTION_ORDERED_KEYS_NECK,
+            ["state.qpos", "state.hand_joints", "state.neck"],
+        )
+    return (
+        "g1_sonic",
+        ACTION_ORDERED_KEYS_DEFAULT,
+        ["state.qpos", "state.hand_joints"],
+    )
 
 
 class G1SonicRoboarenaPolicy:
@@ -91,10 +123,13 @@ class G1SonicRoboarenaPolicy:
         groot_policy: GrootSimPolicy,
         signal_group: dist.ProcessGroup,
         output_dir: str | None = None,
+        include_neck: bool = False,
     ) -> None:
         self._policy = groot_policy
         self._signal_group = signal_group
         self._output_dir = output_dir
+        self._include_neck = include_neck
+        _, self._action_ordered_keys, self._dump_state_keys = _resolve_embodiment(include_neck)
         
         # Frame buffers for accumulation (per camera view)
         self._frame_buffers: dict[str, list[np.ndarray]] = {
@@ -193,6 +228,19 @@ class G1SonicRoboarenaPolicy:
         else:
             assert False, "server receive None hand_joints"
 
+        # State: observation/neck -> state.neck  (1, 2), only when --include-neck
+        if self._include_neck:
+            assert "observation/neck" in obs, (
+                "--include-neck is set but client did not send observation/neck"
+            )
+            neck = obs["observation/neck"]
+            if neck.ndim == 1:
+                neck = neck.reshape(1, -1)
+            else:
+                assert neck.ndim == 2, f"neck has shape {neck.shape}, expected 2D (1, d)"
+            assert neck.shape[-1] == 2, f"expected neck dim 2, got {neck.shape[-1]}"
+            converted["state.neck"] = neck.astype(np.float64)
+
         # Prompt
         if "prompt" in obs:
             converted["annotation.task"] = obs["prompt"]
@@ -202,9 +250,10 @@ class G1SonicRoboarenaPolicy:
     # ---- action conversion ----
 
     def _convert_action(self, action_dict: dict) -> np.ndarray:
-        """Convert DreamZero action dict -> (N, 78) array for client."""
+        """Convert DreamZero action dict -> (N, action_dim) array for client.
+        action_dim = 78 by default, 80 with --include-neck."""
         parts = []
-        for key in ACTION_ORDERED_KEYS:
+        for key in self._action_ordered_keys:
             value = action_dict.get(key)
             assert value is not None, f"Missing action key: {key}"
             if isinstance(value, torch.Tensor):
@@ -273,7 +322,7 @@ class G1SonicRoboarenaPolicy:
 
         # State
         state_data = {}
-        for key in ("state.qpos", "state.hand_joints"):
+        for key in self._dump_state_keys:
             val = converted_obs.get(key)
             if val is not None:
                 state_data[key.replace(".", "_")] = np.asarray(val)
@@ -630,8 +679,12 @@ def main(args: Args) -> None:
     signal_group = dist.new_group(backend="gloo", timeout=timeout_delta)
     logger.info(f"Rank {rank} initialized signal_group (gloo)")
 
+    embodiment_tag_str, _, _ = _resolve_embodiment(args.include_neck)
+    logger.info(
+        "[MODE] include_neck=%s -> embodiment_tag=%s", args.include_neck, embodiment_tag_str
+    )
     policy = GrootSimPolicy(
-        embodiment_tag=EmbodimentTag(EMBODIMENT_TAG),
+        embodiment_tag=EmbodimentTag(embodiment_tag_str),
         model_path=args.model_path,
         device="cuda" if torch.cuda.is_available() else "cpu",
         device_mesh=device_mesh,
@@ -663,6 +716,7 @@ def main(args: Args) -> None:
         groot_policy=policy,
         signal_group=signal_group,
         output_dir=output_dir,
+        include_neck=args.include_neck,
     )
 
     server_config = PolicyServerConfig(

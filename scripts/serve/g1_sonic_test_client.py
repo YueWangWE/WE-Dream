@@ -32,13 +32,15 @@ from eval_utils.policy_client import WebsocketClientPolicy
 
 # Frame schedule constants
 # RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24]  # 8 frames
-RELATIVE_OFFSETS = [1, 8, 16, 24] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
+RELATIVE_OFFSETS = [1, 8, 16, 24] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame!
                                   # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
 # g1_sonic dims
-STATE_DIM = 43   # qpos(29) + hand_joints(14)
-ACTION_DIM = 78  # hand_joints(14) + token(64)
+STATE_DIM_DEFAULT = 43      # qpos(29) + hand_joints(14)
+ACTION_DIM_DEFAULT = 78     # hand_joints(14) + token(64)
+STATE_DIM_NECK = 45         # qpos(29) + hand_joints(14) + neck(2)
+ACTION_DIM_NECK = 80        # hand_joints(14) + neck(2) + token(64)
 
 CAMERA_KEY = "observation/head"
 
@@ -93,7 +95,18 @@ def main():
                         help="Send zero images instead of real video")
     parser.add_argument("--action-only", action="store_true",
                         help="Enable action-only inference (skip video denoising for faster speed)")
+    parser.add_argument("--include-neck", action="store_true",
+                        help="Use g1_sonic_neck variant (state 45 / action 80, with neck channel). "
+                             "Server must be launched with --include-neck and a matching checkpoint.")
     args = parser.parse_args()
+
+    if args.include_neck:
+        state_dim, action_dim = STATE_DIM_NECK, ACTION_DIM_NECK
+        hand_slice, neck_slice, token_slice = slice(0, 14), slice(14, 16), slice(16, 80)
+    else:
+        state_dim, action_dim = STATE_DIM_DEFAULT, ACTION_DIM_DEFAULT
+        hand_slice, neck_slice, token_slice = slice(0, 14), None, slice(14, 78)
+    logging.info(f"[MODE] include_neck={args.include_neck}, state_dim={state_dim}, action_dim={action_dim}")
 
     logging.basicConfig(level=logging.INFO)
 
@@ -128,6 +141,14 @@ def main():
         all_states = np.array(table.column("observation.state").to_pylist(), dtype=np.float32)
         all_actions = np.array(table.column("action").to_pylist(), dtype=np.float32)
         logging.info(f"States: {all_states.shape}, Actions: {all_actions.shape}")
+        assert all_states.shape[1] == state_dim, (
+            f"parquet state dim {all_states.shape[1]} != expected {state_dim} "
+            f"(toggle --include-neck to match)"
+        )
+        assert all_actions.shape[1] == action_dim, (
+            f"parquet action dim {all_actions.shape[1]} != expected {action_dim} "
+            f"(toggle --include-neck to match)"
+        )
     else:
         assert False, f"Parquet file not found at {parquet_path}. Using zero states."
 
@@ -167,6 +188,8 @@ def main():
     if all_states is not None:
         obs["observation/qpos"] = all_states[0, :29]
         obs["observation/hand_joints"] = all_states[0, 29:43]
+        if args.include_neck:
+            obs["observation/neck"] = all_states[0, 43:45]
     else:
         assert False, "all_states not fould"
         obs["observation/qpos"] = np.zeros(29, dtype=np.float32)
@@ -208,6 +231,8 @@ def main():
         if all_states is not None:
             obs["observation/qpos"] = all_states[state_idx, :29]
             obs["observation/hand_joints"] = all_states[state_idx, 29:43]
+            if args.include_neck:
+                obs["observation/neck"] = all_states[state_idx, 43:45]
         else:
             obs["observation/qpos"] = np.zeros(29, dtype=np.float32)
             obs["observation/hand_joints"] = np.zeros(14, dtype=np.float32)
@@ -253,13 +278,19 @@ def main():
 
 
         # Per-component MSE
-        mse_hand = np.mean((gt_cat[:, :14] - pred_cat[:, :14]) ** 2)
-        mse_token = np.mean((gt_cat[:, 14:] - pred_cat[:, 14:]) ** 2)
-        l1_loss_hand = np.mean(np.abs(gt_cat[:, :14] - pred_cat[:, :14]))
-        l1_loss_token = np.mean(np.abs(gt_cat[:, 14:] - pred_cat[:, 14:]))
+        mse_hand = np.mean((gt_cat[:, hand_slice] - pred_cat[:, hand_slice]) ** 2)
+        mse_token = np.mean((gt_cat[:, token_slice] - pred_cat[:, token_slice]) ** 2)
+        l1_loss_hand = np.mean(np.abs(gt_cat[:, hand_slice] - pred_cat[:, hand_slice]))
+        l1_loss_token = np.mean(np.abs(gt_cat[:, token_slice] - pred_cat[:, token_slice]))
         logging.info(f"  hand_joints MSE: {mse_hand:.6f}")
+        if neck_slice is not None:
+            mse_neck = np.mean((gt_cat[:, neck_slice] - pred_cat[:, neck_slice]) ** 2)
+            l1_loss_neck = np.mean(np.abs(gt_cat[:, neck_slice] - pred_cat[:, neck_slice]))
+            logging.info(f"  neck MSE:        {mse_neck:.6f}")
         logging.info(f"  token MSE:       {mse_token:.6f}")
         logging.info(f"  hand_joints L1 Loss: {l1_loss_hand:.6f}")
+        if neck_slice is not None:
+            logging.info(f"  neck L1 Loss:        {l1_loss_neck:.6f}")
         logging.info(f"  token L1 Loss:       {l1_loss_token:.6f}")
 
     logging.info("Done.")

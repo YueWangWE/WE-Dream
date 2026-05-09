@@ -65,7 +65,7 @@ VALID_EMBODIMENT_TAGS = [
     "dream", "dream_pretrain", "dream_pretrain_egodex", "dream_pretrain_egoverse",
     "dream_pretrain_egoverse_360", "dream_pretrain_egoverse_480",
     "yam", "xdof",
-    "g1_head_single", "g1_sonic",
+    "g1_head_single", "g1_sonic", "g1_sonic_neck",
     "gr1_unified_segmentation", "language_table_sim", "gr1_isaac",
     "sim_behavior_r1_pro", "mecka_hands", "real_r1_pro_sharpa", "real_teleop_g1",
 ]

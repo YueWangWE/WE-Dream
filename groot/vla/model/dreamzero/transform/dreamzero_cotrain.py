@@ -122,6 +122,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC.value]:
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC_NECK.value]:
+                        processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
                         processed_item = "A single-view video shows that a human " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGODEX.value]:
@@ -159,6 +161,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_HEAD_SINGLE.value]:
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC.value]:
+                        item = "A single-view head camera video shows that a robot " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC_NECK.value]:
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
                         item = "A single-view video shows that a human " + str(item).lower()

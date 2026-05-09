@@ -300,6 +300,13 @@ class EmbodimentTag(Enum):
     The G1 Sonic dataset with qpos+hand_joints state and hand_joints+token action.
     """
 
+    G1_SONIC_NECK = "g1_sonic_neck"
+    """
+    Variant of G1 Sonic that also exposes a 2-dim neck channel:
+    state = qpos(29) + hand_joints(14) + neck(2) = 45 dims;
+    action = hand_joints(14) + neck(2) + token(64) = 80 dims.
+    """
+
     XDOF = "xdof"
     """
     The XDOF robot.

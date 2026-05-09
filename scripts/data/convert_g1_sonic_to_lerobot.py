@@ -12,15 +12,19 @@ Input layout (per episode):
 Each frame in data.json:
   {
     "timestamp": int (nanoseconds),
-    "states": {"qpos": float[29], "quat": float[4], "hand_joints": float[14]},
-    "actions": {"qpos": float[29], "hand_joints": float[14], "token": float[64]},
+    "states": {"qpos": float[29], "quat": float[4], "hand_joints": float[14], "neck": float[2]?},
+    "actions": {"qpos": float[29], "hand_joints": float[14], "neck": float[2]?, "token": float[64]},
     "image": "color/frame_XXXXXX.jpg",
     "token": float[64]
   }
 
 Used fields:
-  State  = states.qpos (29) + states.hand_joints (14) = 43 dims
-  Action = actions.hand_joints (14) + actions.token (64) = 78 dims
+  Default (no --include-neck):
+    State  = states.qpos (29) + states.hand_joints (14) = 43 dims
+    Action = actions.hand_joints (14) + actions.token (64) = 78 dims
+  With --include-neck (datasets that contain the neck field):
+    State  = states.qpos (29) + states.hand_joints (14) + states.neck (2) = 45 dims
+    Action = actions.hand_joints (14) + actions.neck (2) + actions.token (64) = 80 dims
   Video  = color/*.jpg (single head camera)
 
 Output layout:
@@ -47,8 +51,12 @@ import pandas as pd
 
 STATE_DIM = 43   # qpos(29) + hand_joints(14)
 ACTION_DIM = 78  # hand_joints(14) + token(64)
+STATE_DIM_NECK = 45   # qpos(29) + hand_joints(14) + neck(2)
+ACTION_DIM_NECK = 80  # hand_joints(14) + neck(2) + token(64)
+NECK_DIM = 2
 
 MAPPING_FILE = Path(__file__).with_name("g1_sonic_mapping.json")
+MAPPING_FILE_NECK = Path(__file__).with_name("g1_sonic_mapping_neck.json")
 
 
 def parse_args() -> argparse.Namespace:
@@ -87,16 +95,41 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--train-ratio", type=float, default=0.8, help="Train split ratio")
     parser.add_argument("--val-ratio", type=float, default=0.1, help="Validation split ratio")
     parser.add_argument("--test-ratio", type=float, default=0.1, help="Test split ratio")
+    parser.add_argument(
+        "--include-neck",
+        action="store_true",
+        help="Include states.neck (2) and actions.neck (2). State becomes 45 dims, action 80 dims. "
+             "Use this for datasets that contain the neck field (e.g. data/throw_trash).",
+    )
     return parser.parse_args()
+
+
+def _pad_to_macro_block(frame: np.ndarray, macro_block_size: int = 16) -> np.ndarray:
+    """Pad an HxWxC frame on bottom/right with zeros so H and W are multiples of macro_block_size.
+
+    We pad rather than resize so the image content is preserved exactly. imageio's ffmpeg writer
+    would otherwise resize silently (e.g. 376 -> 384), causing a mismatch between the height
+    recorded in info.json and the actual height decoded from the mp4 at training time.
+    """
+    h, w = frame.shape[:2]
+    pad_h = (-h) % macro_block_size
+    pad_w = (-w) % macro_block_size
+    if pad_h == 0 and pad_w == 0:
+        return frame
+    return cv2.copyMakeBorder(
+        frame, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=(0, 0, 0)
+    )
 
 
 def _write_video_mp4(frames_bgr: list[np.ndarray], output_path: Path, fps: float) -> tuple[int, int]:
     if not frames_bgr:
         raise ValueError(f"No frames to write: {output_path}")
-    height, width = frames_bgr[0].shape[:2]
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Pad to macro-block-aligned size BEFORE writing, so imageio doesn't silently resize.
+    frames_padded = [_pad_to_macro_block(f) for f in frames_bgr]
+    height, width = frames_padded[0].shape[:2]
     # Convert BGR -> RGB for imageio
-    frames_rgb = [cv2.cvtColor(f, cv2.COLOR_BGR2RGB) for f in frames_bgr]
+    frames_rgb = [cv2.cvtColor(f, cv2.COLOR_BGR2RGB) for f in frames_padded]
     iio.imwrite(output_path, frames_rgb, fps=fps, codec="libx264")
     return height, width
 
@@ -141,6 +174,8 @@ def _build_info_json(
     image_hw: tuple[int, int],
     chunk_size: int,
     splits: dict[str, str],
+    state_dim: int,
+    action_dim: int,
 ) -> dict[str, Any]:
     image_h, image_w = image_hw
     return {
@@ -167,8 +202,8 @@ def _build_info_json(
                     "has_audio": False,
                 },
             },
-            "observation.state": {"dtype": "float32", "shape": [STATE_DIM], "names": None},
-            "action": {"dtype": "float32", "shape": [ACTION_DIM], "names": None},
+            "observation.state": {"dtype": "float32", "shape": [state_dim], "names": None},
+            "action": {"dtype": "float32", "shape": [action_dim], "names": None},
             "annotation.task": {"dtype": "string", "shape": [1], "names": None},
             "episode_index": {"dtype": "int64", "shape": [1], "names": None},
             "frame_index": {"dtype": "int64", "shape": [1], "names": None},
@@ -206,8 +241,17 @@ def _discover_episodes(input_dir: Path) -> list[Path]:
     return episodes
 
 
-def _load_episode(ep_dir: Path) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
-    """Load one episode, return (state [T,43], action [T,78], frames_bgr)."""
+def _load_episode(
+    ep_dir: Path,
+    include_neck: bool = False,
+) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
+    """Load one episode, return (state, action, frames_bgr).
+
+    Without ``include_neck``: state is 43 dims (qpos+hand_joints),
+    action is 78 dims (hand_joints+token).
+    With ``include_neck``: state is 45 dims (qpos+hand_joints+neck),
+    action is 80 dims (hand_joints+neck+token).
+    """
     with open(ep_dir / "data.json") as f:
         data = json.load(f)
 
@@ -217,21 +261,38 @@ def _load_episode(ep_dir: Path) -> tuple[np.ndarray, np.ndarray, list[np.ndarray
         print(f"  [WARN] {ep_dir.name}: skipped {len(data) - len(valid_data)} frames missing 'image' field")
     data = valid_data
 
+    state_dim = STATE_DIM_NECK if include_neck else STATE_DIM
+    action_dim = ACTION_DIM_NECK if include_neck else ACTION_DIM
+
     t = len(data)
-    state = np.zeros((t, STATE_DIM), dtype=np.float32)
-    action = np.zeros((t, ACTION_DIM), dtype=np.float32)
+    state = np.zeros((t, state_dim), dtype=np.float32)
+    action = np.zeros((t, action_dim), dtype=np.float32)
     frames_bgr = []
 
     for i, frame in enumerate(data):
-        # State: qpos(29) + hand_joints(14)
         qpos = np.array(frame["states"]["qpos"], dtype=np.float32)
         hand_state = np.array(frame["states"]["hand_joints"], dtype=np.float32)
-        state[i] = np.concatenate([qpos, hand_state])
-
-        # Action: hand_joints(14) + token(64)
         hand_action = np.array(frame["actions"]["hand_joints"], dtype=np.float32)
         token = np.array(frame["actions"]["token"], dtype=np.float32)
-        action[i] = np.concatenate([hand_action, token])
+
+        if include_neck:
+            if "neck" not in frame["states"] or "neck" not in frame["actions"]:
+                raise KeyError(
+                    f"--include-neck requested but frame {i} of {ep_dir} is missing "
+                    f"states.neck or actions.neck"
+                )
+            neck_state = np.array(frame["states"]["neck"], dtype=np.float32)
+            neck_action = np.array(frame["actions"]["neck"], dtype=np.float32)
+            if neck_state.shape[0] != NECK_DIM or neck_action.shape[0] != NECK_DIM:
+                raise ValueError(
+                    f"Expected neck dim {NECK_DIM}, got states.neck={neck_state.shape[0]}, "
+                    f"actions.neck={neck_action.shape[0]} in {ep_dir}"
+                )
+            state[i] = np.concatenate([qpos, hand_state, neck_state])
+            action[i] = np.concatenate([hand_action, neck_action, token])
+        else:
+            state[i] = np.concatenate([qpos, hand_state])
+            action[i] = np.concatenate([hand_action, token])
 
         # Image
         img_path = ep_dir / frame["image"]
@@ -268,7 +329,12 @@ def main() -> None:
     output_root.mkdir(parents=True, exist_ok=True)
     (output_root / "meta").mkdir(parents=True, exist_ok=True)
 
-    print(f"Found {len(episode_dirs)} episodes under {input_dir}")
+    state_dim = STATE_DIM_NECK if args.include_neck else STATE_DIM
+    action_dim = ACTION_DIM_NECK if args.include_neck else ACTION_DIM
+    print(
+        f"Found {len(episode_dirs)} episodes under {input_dir}; "
+        f"state_dim={state_dim}, action_dim={action_dim}, include_neck={args.include_neck}"
+    )
 
     global_episode = 0
     global_frame_index_offset = 0
@@ -276,11 +342,8 @@ def main() -> None:
     first_hw: tuple[int, int] | None = None
 
     for ep_dir in episode_dirs:
-        state, action, frames_bgr = _load_episode(ep_dir)
+        state, action, frames_bgr = _load_episode(ep_dir, include_neck=args.include_neck)
         t = state.shape[0]
-
-        if first_hw is None:
-            first_hw = frames_bgr[0].shape[:2]
 
         chunk_idx = global_episode // args.chunk_size
         parquet_path = output_root / f"data/chunk-{chunk_idx:03d}/episode_{global_episode:06d}.parquet"
@@ -290,7 +353,14 @@ def main() -> None:
         )
         parquet_path.parent.mkdir(parents=True, exist_ok=True)
 
-        _write_video_mp4(frames_bgr, video_path, args.fps)
+        ep_hw = _write_video_mp4(frames_bgr, video_path, args.fps)
+        if first_hw is None:
+            first_hw = ep_hw
+        elif ep_hw != first_hw:
+            raise ValueError(
+                f"Inconsistent video resolution across episodes: {ep_hw} vs {first_hw} "
+                f"(at {ep_dir})"
+            )
 
         df = pd.DataFrame(
             {
@@ -331,13 +401,16 @@ def main() -> None:
         image_hw=first_hw,
         chunk_size=args.chunk_size,
         splits=splits,
+        state_dim=state_dim,
+        action_dim=action_dim,
     )
     info_path = output_root / "meta/info.json"
     with open(info_path, "w") as f:
         json.dump(info, f, indent=2)
 
+    mapping_src = MAPPING_FILE_NECK if args.include_neck else MAPPING_FILE
     mapping_out = output_root / "meta/g1_sonic_mapping.json"
-    with open(MAPPING_FILE, "r") as src, open(mapping_out, "w") as dst:
+    with open(mapping_src, "r") as src, open(mapping_out, "w") as dst:
         dst.write(src.read())
 
     print("Done.")

@@ -11,7 +11,9 @@
 
 ## 1. 数据约定
 
-以 `scripts/data/g1_sonic_mapping.json` 为准：
+以 `scripts/data/g1_sonic_mapping.json`（默认）或 `scripts/data/g1_sonic_mapping_neck.json`（含 neck 的变体）为准：
+
+**默认（不含 neck）**
 
 - 视频：仅 `video.head`（来自 `color/` 目录的 JPG 帧）
 - 状态（总 43 维）：
@@ -21,6 +23,20 @@
   - `action.hand_joints`: `[0, 14)` — 目标手部关节
   - `action.token`: `[14, 78)` — tokenized action（量化步长 0.0625）
 - **不使用** `states.quat`、`actions.qpos`、顶层 `token`
+
+**含 neck 变体（数据有 `states.neck` / `actions.neck`，例如 `data/throw_trash`）**
+
+通过命令行 `--include-neck`（数据转换）/ `INCLUDE_NECK=1`（多任务转换、训练）切换。embodiment tag 变成 `g1_sonic_neck`。
+
+- 视频：同上
+- 状态（总 45 维）：
+  - `state.qpos`: `[0, 29)`
+  - `state.hand_joints`: `[29, 43)`
+  - `state.neck`: `[43, 45)` — 头颈 2 维
+- 动作（总 80 维）：
+  - `action.hand_joints`: `[0, 14)`
+  - `action.neck`: `[14, 16)` — 头颈 2 维
+  - `action.token`: `[16, 80)`
 
 原始数据格式：
 
@@ -97,9 +113,9 @@ data/pour_water/
 
 ```bash
 python scripts/data/convert_g1_sonic_to_lerobot.py \
-  --input-dir data/pick_bottle_and_turn_and_pour_into_cup \
-  --output-root data/g1_sonic_lerobot_pickbottle \
-  --task-text "pick the bottle and turn and pour into cup" \
+  --input-dir data/throw_trash \
+  --output-root data/g1_sonic_lerobot_throw_trash \
+  --task-text "pick the white toy and turn left and walk and throw it into the trash can" \
   --fps 30 \
   --train-ratio 1.0 \
   --val-ratio 0.0 \
@@ -109,20 +125,50 @@ python scripts/data/convert_g1_sonic_to_lerobot.py \
 
 调试小样本可加 `--max-episodes 1`。
 
+数据如果含 `states.neck` / `actions.neck`（如 `data/throw_trash`），加 `--include-neck`：
+
+```bash
+python scripts/data/convert_g1_sonic_to_lerobot.py \
+  --input-dir data/throw_trash \
+  --output-root data/g1_sonic_lerobot_throw_trash \
+  --task-text "pick the white toy and turn left and walk and throw it into the trash can" \
+  --fps 30 \
+  --train-ratio 1.0 --val-ratio 0.0 --test-ratio 0.0 \
+  --overwrite \
+  --include-neck
+```
+
+输出 parquet 中 `observation.state` 是 45 维、`action` 是 80 维；`meta/g1_sonic_mapping.json` 来自 `scripts/data/g1_sonic_mapping_neck.json`。
+
 说明：
 
 - `--task-text "pour water"` 会把所有帧的 `annotation.task` 统一写成该文本。
 - 若不指定 `--task-text`，默认使用输入目录名（如 `pour water`）。
 - `--train-ratio/--val-ratio/--test-ratio` 会写入 `meta/info.json` 的 `splits`。
+- `--include-neck`：state 从 43→45，action 从 78→80；与不带该 flag 的输出**不可混用**于同一次训练。
 
 ### Step B: LeRobot -> GEAR 元数据
 
+不含 neck（默认）：
+
 ```bash
 python scripts/data/convert_lerobot_to_gear.py \
-  --dataset-path data/g1_sonic_lerobot_pickbottle \
+  --dataset-path data/g1_sonic_lerobot_throw_trash \
   --embodiment-tag g1_sonic \
   --state-keys '{"qpos":[0,29],"hand_joints":[29,43]}' \
   --action-keys '{"hand_joints":[0,14],"token":[14,78]}' \
+  --task-key annotation.task \
+  --force true
+```
+
+含 neck（搭配 Step A 的 `--include-neck`）：
+
+```bash
+python scripts/data/convert_lerobot_to_gear.py \
+  --dataset-path data/g1_sonic_lerobot_throw_trash \
+  --embodiment-tag g1_sonic_neck \
+  --state-keys '{"qpos":[0,29],"hand_joints":[29,43],"neck":[43,45]}' \
+  --action-keys '{"hand_joints":[0,14],"neck":[14,16],"token":[16,80]}' \
   --task-key annotation.task \
   --force true
 ```
@@ -151,7 +197,7 @@ python scripts/data/convert_lerobot_to_gear.py \
    bash scripts/data/convert_g1_sonic_multitask.sh
    ```
 
-   可选环境变量：`FPS`、`TRAIN_RATIO/VAL_RATIO/TEST_RATIO`、`MAX_EPISODES`（调试用）、`SKIP_EXISTING=1`（已转换则跳过）。
+   可选环境变量：`FPS`、`TRAIN_RATIO/VAL_RATIO/TEST_RATIO`、`MAX_EPISODES`（调试用）、`SKIP_EXISTING=1`（已转换则跳过）、`INCLUDE_NECK=1`（数据含 neck 字段时启用，自动给 Step A 加 `--include-neck`、并把 Step B 的 embodiment-tag/state-keys/action-keys 切到 g1_sonic_neck 版本）。
 
    输出：
 
@@ -172,6 +218,18 @@ SMOKE_TEST=1 \
 <!-- Historical resource-allocation detail omitted. -->
 bash scripts/train/g1_sonic_training.sh
 ```
+
+如果数据是 neck 变体（Step A/B 用了 `--include-neck` / `INCLUDE_NECK=1`），训练同样设置 `INCLUDE_NECK=1`：
+
+```bash
+G1_SONIC_DATA_ROOT=./data/g1_sonic_lerobot_throw_trash \
+INCLUDE_NECK=1 \
+SMOKE_TEST=1 \
+<!-- Historical resource-allocation detail omitted. -->
+bash scripts/train/g1_sonic_training.sh
+```
+
+`INCLUDE_NECK=1` 会把训练自动切到 `data=dreamzero/g1_sonic_relative_neck`、把默认 `MAX_STATE_DIM` / `MAX_ACTION_DIM` 调成 45/80，并把 mixture_spec 的 embodiment key 由 `g1_sonic` 改成 `g1_sonic_neck`。注意：所有 `G1_SONIC_DATA_ROOT(S)` 指向的数据集 `meta/embodiment.json` 必须是 `g1_sonic_neck`，**不能与不含 neck 的数据集混采**。
 
 #### C.1 单数据集训练
 
@@ -311,9 +369,11 @@ bash scripts/train/g1_sonic_training.sh # don't forget to check all args in it.
 
 ### Step D: 真机推理（Server / Client / Test Client）
 
-三个脚本位于 `scripts/serve/`：
+三个脚本位于 `scripts/serve/`，server 和 client 必须**同时**带 `--include-neck`、并且 ckpt 是 g1_sonic_neck 训出来的，否则维度对不上会立刻 assert。
 
 **E1. 启动推理服务器**
+
+不含 neck（默认）：
 
 ```bash
 export CUDA_VISIBLE_DEVICES=0
@@ -321,22 +381,42 @@ export CUDA_VISIBLE_DEVICES=0
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path ./checkpoints/dreamzero_g1_sonic_0422/checkpoint-3500 \
+    --model-path ./checkpoints/dreamzero_g1_sonic_0422_giga_wan/kept/checkpoint-5000 \
     --warmup-mode both
 ```
 
-服务器会在 `ws://0.0.0.0:5000` 上监听，接收 observation 后返回 `(N, 78)` 动作序列。
+含 neck：
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+<!-- Historical resource-allocation detail omitted. -->
+    scripts/serve/g1_sonic_server.py \
+    --port 5000 \
+    --enable-dit-cache \
+    --include-neck \
+    --model-path ./checkpoints/dreamzero_g1_sonic_throw_trash_wan/checkpoint-5000 \
+    --warmup-mode both
+```
+
+服务器在 `ws://0.0.0.0:5000` 监听。返回的 action 维度：默认 `(N, 78)`，加 `--include-neck` 时 `(N, 80)`。
 
 **E2. 真机 Client（连接机器人）**
 
 ```bash
 python scripts/serve/g1_sonic_client.py \
-    --host localhost \
-    --port 5000 \
+    --policy-host localhost --policy-port 5000 \
     --prompt "pour water"
+# 含 neck：
+python scripts/serve/g1_sonic_client.py \
+    --policy-host localhost --policy-port 5000 \
+    --prompt "..." --include-neck
 ```
 
-注意：`g1_sonic_client.py` 中的 `RSCamera` 和动作执行部分需要根据实际机器人接口修改（标注了 `TODO`）。
+注意：
+
+- `g1_sonic_client.py` 中的 `RSCamera` 和动作执行部分需要根据实际机器人接口修改（标注了 `TODO`）。
+- `--include-neck` 会让 client 把 `state["neck"]` 一起发给 server。当前 `WBCStateReader._recv_loop` 里 neck 字段名兜底为 `data["neck_q_measured"]`（找不到就用 `[0,0]`）；真机若 neck 字段名不一样，到 [g1_sonic_client.py](scripts/serve/g1_sonic_client.py) 里搜 `TODO(neck)` 改成实际名字。
+- `TokenPublisher.publish_token` 在含 neck 模式下，目前**只把 hand_joints + token 通过 Protocol v4 发给下游 WBC**，neck 这 2 维只暂存在 `_last_neck`、不发 ZMQ；如果你需要把 neck 也发给 WBC，到同一处 `TODO(neck)` 扩展 `pack_pose_message`。
 
 **E3. Open-loop Test Client（无需机器人）**
 
@@ -345,8 +425,7 @@ python scripts/serve/g1_sonic_client.py \
 ```bash
 export CUDA_VISIBLE_DEVICES=0
 PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
-    --host localhost \
-    --port 5000 \
+    --host localhost --port 5000 \
     --video-dir ./data/g1_sonic_lerobot_0422/pour_water_1/videos/chunk-000/observation.images.head \
     --video-name episode_000000.mp4 \
     --num-chunks 200 \
@@ -354,7 +433,21 @@ PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
     --action-only
 ```
 
-会输出 overall MSE、hand_joints MSE 和 token MSE。
+含 neck（数据集和 ckpt 都是 neck 变体）：
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
+    --host localhost --port 5000 \
+    --video-dir ./data/g1_sonic_lerobot_throw_trash/videos/chunk-000/observation.images.head \
+    --video-name episode_000000.mp4 \
+    --num-chunks 200 \
+    --prompt "pick the white toy and turn left and walk and throw it into the trash can" \
+    --action-only \
+    --include-neck
+```
+
+输出：默认打印 overall MSE、hand_joints MSE、token MSE；加 `--include-neck` 还会多打 neck MSE。如果 parquet 里的 state/action 维度和 flag 不一致会立刻 assert（可以用来当数据/flag 是否对齐的快速自检）。
 
 ---
 
@@ -371,9 +464,14 @@ PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
 
 ### 6.1 维度不一致
 
-确保：
+不含 neck（默认）：
 - `max_state_dim=43`
 - `max_action_dim=78`
+
+含 neck（`INCLUDE_NECK=1` / `--include-neck`）：
+- `max_state_dim=45`
+- `max_action_dim=80`
+- `meta/embodiment.json` 中 embodiment_tag 是 `g1_sonic_neck`
 
 ### 6.2 加载 AgiBot 权重时 size mismatch
 
@@ -387,9 +485,19 @@ PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
 
 ## 7. 最小自检清单
 
+不含 neck（默认）：
+
 - `meta/embodiment.json` 中是 `g1_sonic`
 - `meta/modality.json` 动作 key 为 `hand_joints / token`
 - parquet 中 `observation.state` 向量长度是 `43`
 - parquet 中 `action` 向量长度是 `78`
 - 训练脚本能在 `SMOKE_TEST=1` 下跑通初始化
 - 评估脚本可生成 `mse.txt` 与 `all_action_dims.png`
+
+含 neck（`INCLUDE_NECK=1`）：
+
+- `meta/embodiment.json` 中是 `g1_sonic_neck`
+- `meta/modality.json` 状态 key 为 `qpos / hand_joints / neck`，动作 key 为 `hand_joints / neck / token`
+- parquet 中 `observation.state` 向量长度是 `45`
+- parquet 中 `action` 向量长度是 `80`
+- 训练脚本启动后日志里能看到 `[MODE] G1 Sonic (neck variant): state=45, action=80, embodiment=g1_sonic_neck`

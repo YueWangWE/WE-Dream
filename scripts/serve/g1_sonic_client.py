@@ -78,7 +78,9 @@ RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1] # from boqian: must be 4 fr
 ACTION_HORIZON = 24
 
     # g1_sonic action layout: hand_joints(14) + token(64) = 78
-ACTION_DIM = 78
+    # g1_sonic_neck action layout: hand_joints(14) + neck(2) + token(64) = 80
+ACTION_DIM_DEFAULT = 78
+ACTION_DIM_NECK = 80
 
 # Image buffer
 IMAGE_BUFFER_SIZE = 100
@@ -161,6 +163,10 @@ class WBCStateReader:
                         "qpos": np.array(data["body_q_measured"], dtype=np.float32),
                         "left_hand_q": np.array(data.get("left_hand_q_measured", [0]*7), dtype=np.float32),
                         "right_hand_q": np.array(data.get("right_hand_q_measured", [0]*7), dtype=np.float32),
+                        # TODO(neck): replace "neck_q_measured" with the real field name on the
+                        #             WBC publisher. Falls back to zeros so --include-neck does
+                        #             not crash when the publisher hasn't been updated yet.
+                        "neck": np.array(data.get("neck_q_measured", [0]*2), dtype=np.float32),
                     }
             except zmq.Again:
                 pass
@@ -184,11 +190,13 @@ class WBCStateReader:
             qpos = self._latest["qpos"].copy()
             left_hand_q = self._latest["left_hand_q"].copy()
             right_hand_q = self._latest["right_hand_q"].copy()
+            neck = self._latest.get("neck", np.zeros(2, dtype=np.float32)).copy()
 
             return {
                 "qpos": qpos,
                 "left_hand_q": left_hand_q,
                 "right_hand_q": right_hand_q,
+                "neck": neck,
             }
 
     def close(self):
@@ -202,12 +210,13 @@ class WBCStateReader:
 class TokenPublisher:
     """ZMQ publisher for token-only streaming (Protocol v4)."""
 
-    def __init__(self, host="*", port=5556, topic="pose"):
+    def __init__(self, host="*", port=5556, topic="pose", include_neck=False):
         self._context = zmq.Context()
         self._socket = self._context.socket(zmq.PUB)
         self._socket.bind(f"tcp://{host}:{port}")
         self._topic = topic
         self._frame_index = 0
+        self._include_neck = include_neck
 
     def send_command(self, start=False, stop=False, planner=False):
         msg = build_command_message(start=start, stop=stop, planner=planner)
@@ -219,11 +228,24 @@ class TokenPublisher:
         Publish action-only message (Protocol v4).
 
         Args:
-            action: np.ndarray of shape (14+64,) - latent vector from encoder
+            action: np.ndarray of shape
+                - (78,) when include_neck=False  (hand_joints[14] + token[64])
+                - (80,) when include_neck=True   (hand_joints[14] + neck[2] + token[64])
         """
         action = action.reshape(1, -1)
+        if self._include_neck:
+            # Layout: hand[0:14] + neck[14:16] + token[16:80]
+            token = action[:, 16:]
+            # TODO(neck): the current Protocol v4 message has no neck slot. Decide whether to
+            #             extend pack_pose_message with a "neck_joints" field, route the neck
+            #             through a separate channel, or drop it before publishing. For now
+            #             we forward only hand_joints + token so the downstream WBC stays
+            #             unchanged; the neck values are kept in `_last_neck` for inspection.
+            self._last_neck = action[:, 14:16]
+        else:
+            token = action[:, 14:]
         pose_data = {
-            "token_state": action[:, 14:], # (1, 64)
+            "token_state": token, # (1, 64)
             "left_hand_joints": action[:, :7], # (1, 7)
             "right_hand_joints": action[:, 7:14], # (1, 7)
         }
@@ -246,7 +268,7 @@ class TokenPublisher:
 class PolicyClientManager:
     """Manages communication with autonomous policy server."""
 
-    def __init__(self, host, port, prompt, action_only=False):
+    def __init__(self, host, port, prompt, action_only=False, include_neck=False):
         if not POLICY_CLIENT_AVAILABLE:
             raise RuntimeError("Policy client not available!")
 
@@ -254,6 +276,7 @@ class PolicyClientManager:
         self._port = port
         self._prompt = prompt
         self._action_only = action_only
+        self._include_neck = include_neck
         self._client = None
         self._session_id = None
 
@@ -301,6 +324,8 @@ class PolicyClientManager:
             "prompt": self._prompt,
             "session_id": self._session_id,
         }
+        if self._include_neck:
+            obs["observation/neck"] = state["neck"]
         if self._action_only:
             obs["action_only_inference"] = True
             obs["action_attend_to_noisy_video"] = False
@@ -310,16 +335,24 @@ class PolicyClientManager:
             action_from_policy = self._client.infer(obs)
 
             hand_joints = action_from_policy[:, :14] # (N, 14)
-            token_ori = action_from_policy[:, 14:] # (N, 64)
+            if self._include_neck:
+                neck_action = action_from_policy[:, 14:16] # (N, 2)
+                token_ori = action_from_policy[:, 16:]      # (N, 64)
+            else:
+                neck_action = None
+                token_ori = action_from_policy[:, 14:]      # (N, 64)
 
-            
+
             # 量化token到FSQ级别
             token_qtz = fsq_quantize(token_ori) # (N, 64)
             print(f"[PolicyClient] Token quantized: shape={token_ori.shape}, "
                     f"original_range=[{token_ori.min():.4f},{token_ori.max():.4f}], "
                     f"quantized_range=[{token_qtz.min():.4f},{token_qtz.max():.4f}]")
 
-            action = np.concatenate([hand_joints, token_qtz], axis=-1) # (N, 14+64)
+            if self._include_neck:
+                action = np.concatenate([hand_joints, neck_action, token_qtz], axis=-1) # (N, 14+2+64)
+            else:
+                action = np.concatenate([hand_joints, token_qtz], axis=-1) # (N, 14+64)
 
             return action
         except Exception as e:
@@ -353,12 +386,14 @@ class TokenPolicyClient:
                  zmq_host, zmq_port, zmq_topic,
                  camera_host, camera_port,
                  wbc_host, wbc_port, wbc_topic,
-                 action_only=False):
+                 action_only=False, include_neck=False):
         # Initialize components
+        self._include_neck = include_neck
         self._camera = RSCamera(host=camera_host, port=camera_port)
         self._state_reader = WBCStateReader(host=wbc_host, port=wbc_port, topic=wbc_topic)
-        self._token_publisher = TokenPublisher(host=zmq_host, port=zmq_port, topic=zmq_topic)
-        self._policy_client = PolicyClientManager(host=policy_host, port=policy_port, prompt=prompt, action_only=action_only)
+        self._token_publisher = TokenPublisher(host=zmq_host, port=zmq_port, topic=zmq_topic, include_neck=include_neck)
+        self._policy_client = PolicyClientManager(host=policy_host, port=policy_port, prompt=prompt,
+                                                  action_only=action_only, include_neck=include_neck)
 
         # Threading components
         self._running = threading.Event()
@@ -615,11 +650,17 @@ def main():
                        help="WBC state topic (default: g1_debug)")
     parser.add_argument("--action-only", action="store_true",
                        help="Enable action-only inference (skip video denoising for faster speed)")
+    parser.add_argument("--include-neck", action="store_true",
+                       help="Use g1_sonic_neck variant (action 80 dims, with neck channel). "
+                            "Server must be launched with --include-neck and a matching checkpoint.")
 
     args = parser.parse_args()
 
     if args.action_only:
         print("[Main] Action-only mode enabled: video denoising will be skipped")
+    if args.include_neck:
+        print("[Main] include_neck=True: action_dim=80, expects observation/neck. "
+              "See TODOs in WBCStateReader._recv_loop and TokenPublisher.publish_token.")
 
     # Create and start client
     client = TokenPolicyClient(
@@ -635,6 +676,7 @@ def main():
         wbc_port=args.wbc_port,
         wbc_topic=args.wbc_topic,
         action_only=args.action_only,
+        include_neck=args.include_neck,
     )
 
     try:

@@ -1,0 +1,59 @@
+{
+  "embodiment": "g1_sonic_neck",
+  "video": {
+    "video.head": {
+      "source_key": "color",
+      "description": "Head camera JPG frames from color/ directory"
+    }
+  },
+  "state": {
+    "state.qpos": {
+      "source_key": "states.qpos",
+      "start": 0,
+      "end": 29,
+      "dim": 29
+    },
+    "state.hand_joints": {
+      "source_key": "states.hand_joints",
+      "start": 29,
+      "end": 43,
+      "dim": 14
+    },
+    "state.neck": {
+      "source_key": "states.neck",
+      "start": 43,
+      "end": 45,
+      "dim": 2
+    }
+  },
+  "action": {
+    "action.hand_joints": {
+      "source_key": "actions.hand_joints",
+      "start": 0,
+      "end": 14,
+      "dim": 14
+    },
+    "action.neck": {
+      "source_key": "actions.neck",
+      "start": 14,
+      "end": 16,
+      "dim": 2
+    },
+    "action.token": {
+      "source_key": "actions.token",
+      "start": 16,
+      "end": 80,
+      "dim": 64
+    }
+  },
+  "concat_dims": {
+    "observation.state": 45,
+    "action": 80
+  },
+  "relative_action_keys": [],
+  "notes": [
+    "Variant of g1_sonic that includes states.neck (2) and actions.neck (2)",
+    "states.quat, actions.qpos, and top-level token are NOT used",
+    "action.token is quantized at 0.0625 step, range [-0.5, 0.5]"
+  ]
+}
