@@ -339,19 +339,45 @@ python scripts/data/visualize_hand_actions_on_video.py \
 
 ## 6. 上传数据集到 HuggingFace
 
-将处理好的 LeRobot 数据集上传到 HuggingFace Hub：
+数据集包含 ~326 个 chunk（每个 chunk 约 1000 个 parquet + 1000 个视频），直接一次性上传会因文件数过多触发 HuggingFace 的 500 错误或 API 速率限制。因此使用分 chunk 上传脚本 `scripts/data/upload_egodex_chunked.sh`，按 chunk 逐批调用 `huggingface-cli upload`。
+
+### 基本用法
 
 ```bash
-cd /data/boqianli/liboqian_data/WAM_processed_data
-HF_XET_HIGH_PERFORMANCE=1 huggingface-cli upload-large-folder \
-  Boqian-Li/WAM_Psi_Egodex_dataset . \
-  --repo-type=dataset \
-  --num-workers 16
+# 串行上传（最安全）
+bash scripts/data/upload_egodex_chunked.sh
+
+# 3 个 chunk 并行上传（加快速度）
+bash scripts/data/upload_egodex_chunked.sh --parallel 3
+
+# 断点续传：从第 100 个 chunk 继续
+bash scripts/data/upload_egodex_chunked.sh --parallel 2 --start-chunk 100
+
+# 预览模式（只打印命令，不实际上传）
+bash scripts/data/upload_egodex_chunked.sh --parallel 3 --dry-run
 ```
 
-- `HF_XET_HIGH_PERFORMANCE=1`：启用 xet 高性能传输，加速大文件上传
-- `--num-workers 16`：16 线程并行上传
-- 命令支持断点续传，中断后重新执行会自动跳过已上传的文件
+### 参数说明
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `--parallel N` | 1 | 并行上传的 chunk 数量（建议 ≤3，避免触发速率限制） |
+| `--start-chunk N` | 0 | 从第 N 个 chunk 开始（用于断点续传） |
+| `--data-dir PATH` | `/data/boqianli/liboqian_data/WAM_processed_data/Egodex_hand_pretrain_lerobot` | 本地数据集路径 |
+| `--repo REPO` | `Boqian-Li/WAM_Psi_Egodex_dataset` | HuggingFace 仓库名 |
+| `--dry-run` | - | 只打印命令不执行 |
+
+> 建议在 tmux 中运行。脚本会自动处理 videos 目录下的软链接（`huggingface-cli upload` 会解引用 symlink 上传实际文件）。
+
+### 上传可视化视频
+
+```bash
+huggingface-cli upload \
+  Boqian-Li/WAM_Psi_Egodex_dataset \
+  /data/boqianli/liboqian_data/WAM_processed_data/viz_hand_on_video_egodex \
+  viz_hand_on_video_egodex \
+  --repo-type=dataset
+```
 
 ---
 
