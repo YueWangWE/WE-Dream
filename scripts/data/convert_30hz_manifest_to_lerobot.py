@@ -10,12 +10,18 @@ Each output episode contains:
 
 from __future__ import annotations
 
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+os.environ.setdefault("BLOSC_NTHREADS", "2")
+
 import argparse
 import ast
 import gc
 import hashlib
 import json
-import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -584,11 +590,13 @@ def _ffmpeg_write_h264(frames_bgr: list[np.ndarray], out: Path, fps: float, h: i
         "-pix_fmt", "rgb24",
         "-s", f"{w}x{h}",
         "-r", f"{fps}",
+        "-threads", "4",
         "-i", "-",
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
         "-preset", "fast",
         "-crf", "23",
+        "-threads", "4",
         "-f", "mp4",  # explicit output format (needed when filename has .tmp suffix)
         str(out),
     ]

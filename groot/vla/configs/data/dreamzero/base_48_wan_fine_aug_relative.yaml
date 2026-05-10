@@ -728,6 +728,73 @@ transform_dream_pretrain:
     - ${model_specific_transform}
 
 ################################################################################
+# hand_pretrain (Hand action pretrain: state 1 dim, action 48 dim hand pose, 1 view)
+################################################################################
+
+modality_config_hand_pretrain:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys:
+      - video.front
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - state.proprio
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys:
+      - action.hand_pose
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - annotation.task
+
+transform_hand_pretrain:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    # Video transforms
+    - <<: *totensor_cfg
+      apply_to: ${modality_config_hand_pretrain.video.modality_keys}
+    - <<: *crop_cfg
+      apply_to: ${modality_config_hand_pretrain.video.modality_keys}
+    - <<: *resize_cfg
+      apply_to: ${modality_config_hand_pretrain.video.modality_keys}
+    - <<: *color_jitter_cfg
+      apply_to: ${modality_config_hand_pretrain.video.modality_keys}
+    - <<: *to_numpy_cfg
+      apply_to: ${modality_config_hand_pretrain.video.modality_keys}
+
+    # State transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_hand_pretrain.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_hand_pretrain.state.modality_keys}
+      normalization_modes:
+        state.proprio: q99
+
+    # Action transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_hand_pretrain.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_hand_pretrain.action.modality_keys}
+      normalization_modes:
+        action.hand_pose: q99
+
+    # ConcatTransform
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order: ${modality_config_hand_pretrain.video.modality_keys}
+      state_concat_order: ${modality_config_hand_pretrain.state.modality_keys}
+      action_concat_order: ${modality_config_hand_pretrain.action.modality_keys}
+
+    # Model-specific transform
+    - ${model_specific_transform}
+
+################################################################################
 # Modality Configs
 ################################################################################
 
@@ -744,6 +811,9 @@ modality_configs:
   dream_pretrain_egoverse: ${modality_config_dream_pretrain}
   dream_pretrain_egoverse_360: ${modality_config_dream_pretrain}
   dream_pretrain_egoverse_480: ${modality_config_dream_pretrain}
+  hand_pretrain_egodex: ${modality_config_hand_pretrain}
+  hand_pretrain_egoverse_360: ${modality_config_hand_pretrain}
+  hand_pretrain_egoverse_480: ${modality_config_hand_pretrain}
 
 ################################################################################
 # Transforms
@@ -762,6 +832,9 @@ transforms:
   dream_pretrain_egoverse: ${transform_dream_pretrain}
   dream_pretrain_egoverse_360: ${transform_dream_pretrain}
   dream_pretrain_egoverse_480: ${transform_dream_pretrain}
+  hand_pretrain_egodex: ${transform_hand_pretrain}
+  hand_pretrain_egoverse_360: ${transform_hand_pretrain}
+  hand_pretrain_egoverse_480: ${transform_hand_pretrain}
 
 ################################################################################
 # Metadata Versions
@@ -780,6 +853,9 @@ metadata_versions:
   dream_pretrain_egoverse: '0221'
   dream_pretrain_egoverse_360: '0221'
   dream_pretrain_egoverse_480: '0221'
+  hand_pretrain_egodex: '0221'
+  hand_pretrain_egoverse_360: '0221'
+  hand_pretrain_egoverse_480: '0221'
 
 ################################################################################
 # FPS (per embodiment, null means use dataset default)
@@ -796,3 +872,6 @@ fps:
   dream_pretrain_egoverse: 30
   dream_pretrain_egoverse_360: 30
   dream_pretrain_egoverse_480: 30
+  hand_pretrain_egodex: 30
+  hand_pretrain_egoverse_360: 30
+  hand_pretrain_egoverse_480: 30

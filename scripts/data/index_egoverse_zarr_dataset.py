@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,13 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=100,
         help="Refresh tqdm postfix every N episodes. Use 0 to disable postfix updates.",
+    )
+    parser.add_argument(
+        "--num_workers",
+        type=int,
+        default=0,
+        help="Number of parallel workers for reading zarr metadata. "
+        "0 = auto (use all CPU cores), 1 = serial (no multiprocessing).",
     )
     return parser.parse_args()
 
@@ -115,6 +124,41 @@ def _pick_task_text(task_description: str, task_name: str, task: str) -> str:
     return ""
 
 
+def _process_single_zarr(zarr_json_path_str: str) -> dict[str, Any]:
+    """Worker function: process one zarr episode and return a record dict."""
+    zarr_json_path = Path(zarr_json_path_str)
+    episode_dir = zarr_json_path.parent
+    episode_uid = episode_dir.name
+
+    meta, error = _read_episode_meta(zarr_json_path)
+    if error:
+        meta = {
+            "embodiment": "",
+            "fps": -1.0,
+            "num_frames": -1,
+            "task_name": "",
+            "task_description": "",
+            "task": "",
+            "feature_keys": [],
+            "has_front_camera": False,
+        }
+
+    task_text = _pick_task_text(
+        task_description=str(meta.get("task_description", "")),
+        task_name=str(meta.get("task_name", "")),
+        task=str(meta.get("task", "")),
+    )
+
+    return {
+        "episode_uid": episode_uid,
+        "episode_dir": str(episode_dir),
+        "zarr_json_path": zarr_json_path_str,
+        "error": error,
+        "task_text": task_text,
+        **meta,
+    }
+
+
 def main() -> None:
     args = parse_args()
     root = Path(args.egoverse_root).expanduser().resolve()
@@ -123,66 +167,68 @@ def main() -> None:
 
     zarr_jsons = _collect_zarr_jsons(root, recursive=args.recursive)
     total = len(zarr_jsons)
-    records: list[dict[str, Any]] = []
-    embodiment_counts: dict[str, int] = {}
-    has_front_count = 0
-    bad_count = 0
     start_time = time.perf_counter()
+
+    num_workers = args.num_workers
+    if num_workers == 0:
+        num_workers = os.cpu_count() or 4
 
     print("[index_egoverse_zarr_dataset] start", flush=True)
     print(f"  root: {root}", flush=True)
     print(f"  total_zarr_episodes: {total}", flush=True)
+    print(f"  num_workers: {num_workers}", flush=True)
 
-    progress = tqdm(
-        zarr_jsons,
-        total=total,
-        desc="Indexing EgoVerse zarr",
-        unit="episode",
-        dynamic_ncols=True,
-        miniters=max(args.progress_every, 1),
-    )
-    for idx, zarr_json_path in enumerate(progress, start=1):
-        episode_dir = zarr_json_path.parent
-        episode_uid = episode_dir.name
-        meta, error = _read_episode_meta(zarr_json_path)
-        if error:
-            bad_count += 1
-            meta = {
-                "embodiment": "",
-                "fps": -1.0,
-                "num_frames": -1,
-                "task_name": "",
-                "task_description": "",
-                "task": "",
-                "feature_keys": [],
-                "has_front_camera": False,
+    records: list[dict[str, Any]] = []
+    embodiment_counts: dict[str, int] = {}
+    has_front_count = 0
+    bad_count = 0
+
+    if num_workers == 1:
+        # Serial mode (original behavior)
+        progress = tqdm(zarr_jsons, total=total, desc="Indexing EgoVerse zarr", unit="episode", dynamic_ncols=True)
+        for idx, zarr_json_path in enumerate(progress, start=1):
+            rec = _process_single_zarr(str(zarr_json_path))
+            records.append(rec)
+            if rec["error"]:
+                bad_count += 1
+            embodiment = str(rec.get("embodiment", ""))
+            embodiment_counts[embodiment] = embodiment_counts.get(embodiment, 0) + 1
+            if bool(rec.get("has_front_camera", False)):
+                has_front_count += 1
+            if args.progress_every > 0 and (idx % args.progress_every == 0 or idx == total):
+                progress.set_postfix(bad=bad_count, no_front=(idx - has_front_count), refresh=False)
+        progress.close()
+    else:
+        # Parallel mode
+        zarr_path_strs = [str(p) for p in zarr_jsons]
+        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+            futures = {
+                executor.submit(_process_single_zarr, p): i
+                for i, p in enumerate(zarr_path_strs)
             }
+            results_by_index: dict[int, dict[str, Any]] = {}
+            completed_count = 0
+            progress = tqdm(
+                as_completed(futures), total=total, desc="Indexing EgoVerse zarr (parallel)", unit="episode", dynamic_ncols=True
+            )
+            for future in progress:
+                idx = futures[future]
+                rec = future.result()
+                results_by_index[idx] = rec
+                completed_count += 1
+                if rec["error"]:
+                    bad_count += 1
+                if bool(rec.get("has_front_camera", False)):
+                    has_front_count += 1
+                if args.progress_every > 0:
+                    progress.set_postfix(bad=bad_count, no_front=(completed_count - has_front_count), refresh=False)
+            progress.close()
 
-        task_text = _pick_task_text(
-            task_description=str(meta.get("task_description", "")),
-            task_name=str(meta.get("task_name", "")),
-            task=str(meta.get("task", "")),
-        )
-
-        embodiment = str(meta.get("embodiment", ""))
-        embodiment_counts[embodiment] = embodiment_counts.get(embodiment, 0) + 1
-        if bool(meta.get("has_front_camera", False)):
-            has_front_count += 1
-
-        records.append(
-            {
-                "episode_uid": episode_uid,
-                "episode_dir": str(episode_dir),
-                "zarr_json_path": str(zarr_json_path),
-                "error": error,
-                "task_text": task_text,
-                **meta,
-            }
-        )
-
-        if args.progress_every > 0 and (idx % args.progress_every == 0 or idx == total):
-            progress.set_postfix(bad=bad_count, no_front=(idx - has_front_count), refresh=False)
-    progress.close()
+        # Restore original sorted order
+        records = [results_by_index[i] for i in range(total)]
+        for rec in records:
+            embodiment = str(rec.get("embodiment", ""))
+            embodiment_counts[embodiment] = embodiment_counts.get(embodiment, 0) + 1
 
     summary = {
         "egoverse_root": str(root),

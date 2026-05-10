@@ -8,11 +8,12 @@
 #   bash scripts/data/upload_egodex_chunked.sh [选项]
 #
 # 选项:
-#   --parallel N       并行上传的 chunk 数量（默认 1）
-#   --start-chunk N    从第 N 个 chunk 开始（默认 0，用于断点续传）
-#   --data-dir PATH    本地数据集根目录
-#   --repo REPO        HuggingFace 仓库名
-#   --dry-run          只打印要执行的命令，不实际上传
+#   --parallel N            并行上传的 chunk 数量（默认 1）
+#   --start-chunk N         从第 N 个 chunk 开始（默认 0，用于断点续传）
+#   --data-dir PATH         本地数据集根目录
+#   --repo REPO             HuggingFace 仓库名
+#   --remote-prefix PREFIX  远端目录前缀（默认取 --data-dir 的 basename）
+#   --dry-run               只打印要执行的命令，不实际上传
 
 set -uo pipefail
 
@@ -22,19 +23,25 @@ PARALLEL=1
 START_CHUNK=0
 DATA_DIR="/data/boqianli/liboqian_data/WAM_processed_data/Egodex_hand_pretrain_lerobot"
 REPO="Boqian-Li/WAM_Psi_Egodex_dataset"
-REMOTE_PREFIX="Egodex_hand_pretrain_lerobot"
+REMOTE_PREFIX=""
 DRY_RUN=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --parallel)    PARALLEL="$2";    shift 2 ;;
-        --start-chunk) START_CHUNK="$2"; shift 2 ;;
-        --data-dir)    DATA_DIR="$2";    shift 2 ;;
-        --repo)        REPO="$2";        shift 2 ;;
-        --dry-run)     DRY_RUN=true;     shift ;;
+        --parallel)       PARALLEL="$2";       shift 2 ;;
+        --start-chunk)    START_CHUNK="$2";     shift 2 ;;
+        --data-dir)       DATA_DIR="$2";        shift 2 ;;
+        --repo)           REPO="$2";            shift 2 ;;
+        --remote-prefix)  REMOTE_PREFIX="$2";   shift 2 ;;
+        --dry-run)        DRY_RUN=true;         shift ;;
         *) echo "未知参数: $1"; exit 1 ;;
     esac
 done
+
+# Default REMOTE_PREFIX to the basename of DATA_DIR
+if [[ -z "$REMOTE_PREFIX" ]]; then
+    REMOTE_PREFIX="$(basename "$DATA_DIR")"
+fi
 
 TOTAL_CHUNKS=$(ls -d "${DATA_DIR}/data/chunk-"* 2>/dev/null | wc -l)
 if [[ $TOTAL_CHUNKS -eq 0 ]]; then

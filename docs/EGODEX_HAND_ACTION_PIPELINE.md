@@ -394,6 +394,7 @@ bash scripts/data/upload_egodex_chunked.sh --parallel 3 --dry-run
 | `--start-chunk N` | 0 | 从第 N 个 chunk 开始（用于断点续传） |
 | `--data-dir PATH` | `/data/boqianli/liboqian_data/WAM_processed_data/Egodex_hand_pretrain_lerobot` | 本地数据集路径 |
 | `--repo REPO` | `Boqian-Li/WAM_Psi_Egodex_dataset` | HuggingFace 仓库名 |
+| `--remote-prefix PREFIX` | `basename(--data-dir)` | 远端目录前缀，默认自动取 `--data-dir` 的最后一级目录名 |
 | `--dry-run` | - | 只打印命令不执行 |
 
 > 建议在 tmux 中运行。脚本会自动处理 videos 目录下的软链接（`huggingface-cli upload` 会解引用 symlink 上传实际文件）。
@@ -465,3 +466,65 @@ huggingface-cli upload \
 
 ### Q4: 置信度低的帧怎么处理？
 目前不做过滤，所有帧都输出。如需过滤，可在提取脚本中添加 `--min_confidence` 参数，根据 HDF5 中的 `confidences/` 组进行过滤。
+
+---
+
+## 9. 从 HuggingFace 下载数据集
+
+数据集位于 `Boqian-Li/WAM_Psi_Egodex_dataset`，目标文件夹为 `Egodex_hand_pretrain_lerobot/`。
+
+### 方式一：hf download（简单通用）
+
+```bash
+# 登录（避免被限流）
+huggingface-cli login
+
+# 下载（hf_xet 已集成，自动走 Xet 协议批量传输）
+hf download Boqian-Li/WAM_Psi_Egodex_dataset \
+  --repo-type dataset \
+  --include "Egodex_hand_pretrain_lerobot/**" \
+  --local-dir /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/
+
+# 重命名（如果本地目录名需要大写 D）
+mv /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/Egodex_hand_pretrain_lerobot \
+   /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/EgoDex_hand_pretrain_lerobot
+```
+
+> 依赖：`pip install huggingface_hub[hf_xet]`
+
+### 方式二：git sparse clone + git-xet（大量小文件最快）
+
+适合本数据集（~326 chunk × 2000 文件 ≈ 65 万小文件），Xet 协议可批量传输。
+
+```bash
+# 0. 安装 git-xet 和 git-lfs（无需 sudo，安装到 ~/.local/bin）
+curl --proto '=https' --tlsv1.2 -sSf \
+  https://raw.githubusercontent.com/huggingface/xet-core/refs/heads/main/git_xet/install.sh | sh
+# 如果脚本因缺少 sudo 失败，手动安装：
+#   mkdir -p ~/.local/bin
+#   curl -sSL -o /tmp/git-xet.zip https://github.com/huggingface/xet-core/releases/download/git-xet-v0.2.1/git-xet-linux-x86_64.zip
+#   unzip /tmp/git-xet.zip -d /tmp && cp /tmp/git-xet ~/.local/bin/ && chmod +x ~/.local/bin/git-xet
+export PATH="$HOME/.local/bin:$PATH"
+git xet install
+git lfs install
+
+# 1. Sparse clone（只拉元数据，不下载文件内容）
+git clone --depth 1 --filter=blob:none --sparse \
+  <processed-dataset-url> \
+  /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/_hf_clone
+
+cd /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/_hf_clone
+
+# 2. 设置 sparse-checkout 只拉目标文件夹
+git sparse-checkout set Egodex_hand_pretrain_lerobot
+
+# 3. 拉取 LFS/Xet 文件内容
+git lfs pull --include="Egodex_hand_pretrain_lerobot/**"
+
+# 4. 移动到目标位置
+mv Egodex_hand_pretrain_lerobot/* \
+   /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/EgoDex_hand_pretrain_lerobot/
+
+# 5. 清理
+cd .. && rm -rf _hf_clone
+```
