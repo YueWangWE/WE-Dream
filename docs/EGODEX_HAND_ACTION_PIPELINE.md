@@ -335,6 +335,35 @@ python scripts/data/visualize_hand_actions_on_video.py \
 
 投影点准确覆盖视频中手的位置即表示坐标变换和数据提取正确。
 
+### 5.3 对比验证（原始 HDF5 vs 处理后 LeRobot）
+
+将原始 EgoDex HDF5 标注和处理后的 LeRobot 48-D action 向量分别投影到同一视频帧上，左右拼接输出，直观对比数据处理管线是否正确。
+
+```bash
+# 随机采样 50 个 episode
+python scripts/data/compare_hand_viz_original_vs_lerobot.py \
+  --dataset_root data/egodex_hand_pretrain_lerobot \
+  --index_jsonl data/egodex/index/egodex_index.jsonl \
+  --output_dir data/egodex_compare_viz \
+  --num_episodes 50 \
+  --max_frames 200 \
+  --seed 42
+
+# 指定特定 episode
+python scripts/data/compare_hand_viz_original_vs_lerobot.py \
+  --dataset_root data/egodex_hand_pretrain_lerobot \
+  --index_jsonl data/egodex/index/egodex_index.jsonl \
+  --output_dir data/egodex_compare_viz \
+  --episode_ids 0 100 500 1000 5000
+```
+
+输出为左右拼接的 MP4 视频（3840x1080）：
+
+- **左半边**（"Original HDF5"）：直接从原始 HDF5 的 `transforms/` 读取手部关节，实时做 world→camera 变换后投影
+- **右半边**（"Processed LeRobot"）：从处理后的 parquet 读取 48-D action 向量投影
+
+两边关键点位置完全重合即表示整个数据处理管线正确。
+
 ---
 
 ## 6. 上传数据集到 HuggingFace
