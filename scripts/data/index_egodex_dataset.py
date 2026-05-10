@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +46,13 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=100,
         help="Refresh tqdm postfix every N processed hdf5 files. Use 0 to disable postfix updates.",
+    )
+    parser.add_argument(
+        "--num_workers",
+        type=int,
+        default=0,
+        help="Number of parallel workers for reading HDF5 metadata. "
+        "0 = auto (use all CPU cores), 1 = serial (no multiprocessing).",
     )
     return parser.parse_args()
 
@@ -98,6 +107,50 @@ def _read_hdf5_meta(h5_path: Path) -> dict[str, Any]:
     }
 
 
+def _process_single_h5(h5_path_str: str, root_str: str) -> dict[str, Any]:
+    """Worker function: process one HDF5 file and return a record dict."""
+    h5_path = Path(h5_path_str)
+    root = Path(root_str)
+
+    rel = h5_path.relative_to(root)
+    parts = rel.parts
+    split = parts[0] if len(parts) >= 1 else "unknown_split"
+    task = parts[1] if len(parts) >= 2 else "unknown_task"
+    episode_stem = h5_path.stem
+
+    mp4_path = h5_path.with_suffix(".mp4")
+    has_mp4 = mp4_path.exists()
+
+    try:
+        meta = _read_hdf5_meta(h5_path)
+        error = ""
+    except Exception as exc:  # noqa: BLE001
+        meta = {
+            "num_frames": -1,
+            "has_confidences": False,
+            "num_transform_keys": 0,
+            "llm_type": "",
+            "which_llm_description": "",
+            "llm_description": "",
+            "llm_description2": "",
+            "active_prompt": "",
+        }
+        error = f"{type(exc).__name__}: {exc}"
+
+    episode_uid = f"{split}/{task}/{episode_stem}"
+    return {
+        "episode_uid": episode_uid,
+        "split": split,
+        "task": task,
+        "episode_stem": episode_stem,
+        "hdf5_path": h5_path_str,
+        "mp4_path": str(mp4_path),
+        "mp4_exists": has_mp4,
+        "error": error,
+        **meta,
+    }
+
+
 def main() -> None:
     args = parse_args()
     root = Path(args.egodex_root).expanduser().resolve()
@@ -106,75 +159,70 @@ def main() -> None:
 
     h5_files = sorted(root.rglob("*.hdf5"))
     total_h5 = len(h5_files)
-    records: list[dict[str, Any]] = []
-    split_counter: dict[str, int] = {}
-    task_counter: dict[str, int] = {}
-    missing_mp4 = 0
     start_time = time.perf_counter()
+
+    num_workers = args.num_workers
+    if num_workers == 0:
+        num_workers = os.cpu_count() or 4
 
     print("[index_egodex_dataset] start", flush=True)
     print(f"  root: {root}", flush=True)
     print(f"  total_hdf5: {total_h5}", flush=True)
+    print(f"  num_workers: {num_workers}", flush=True)
 
-    progress = tqdm(
-        h5_files,
-        total=total_h5,
-        desc="Indexing EgoDex",
-        unit="file",
-        dynamic_ncols=True,
-        miniters=max(args.progress_every, 1),
-    )
+    records: list[dict[str, Any]] = []
+    split_counter: dict[str, int] = {}
+    task_counter: dict[str, int] = {}
+    missing_mp4 = 0
 
-    for idx, h5_path in enumerate(progress, start=1):
-        rel = h5_path.relative_to(root)
-        parts = rel.parts
-        split = parts[0] if len(parts) >= 1 else "unknown_split"
-        task = parts[1] if len(parts) >= 2 else "unknown_task"
-        episode_stem = h5_path.stem
-
-        mp4_path = h5_path.with_suffix(".mp4")
-        has_mp4 = mp4_path.exists()
-        if not has_mp4:
-            missing_mp4 += 1
-            if args.strict_pair:
-                raise FileNotFoundError(f"Paired mp4 not found for {h5_path}")
-
-        try:
-            meta = _read_hdf5_meta(h5_path)
-            error = ""
-        except Exception as exc:  # noqa: BLE001
-            meta = {
-                "num_frames": -1,
-                "has_confidences": False,
-                "num_transform_keys": 0,
-                "llm_type": "",
-                "which_llm_description": "",
-                "llm_description": "",
-                "llm_description2": "",
-                "active_prompt": "",
+    if num_workers == 1:
+        # Serial mode (original behavior)
+        progress = tqdm(h5_files, total=total_h5, desc="Indexing EgoDex", unit="file", dynamic_ncols=True)
+        for idx, h5_path in enumerate(progress, start=1):
+            rec = _process_single_h5(str(h5_path), str(root))
+            records.append(rec)
+            if not rec["mp4_exists"]:
+                missing_mp4 += 1
+                if args.strict_pair:
+                    raise FileNotFoundError(f"Paired mp4 not found for {rec['hdf5_path']}")
+            split_counter[rec["split"]] = split_counter.get(rec["split"], 0) + 1
+            task_counter[rec["task"]] = task_counter.get(rec["task"], 0) + 1
+            if args.progress_every > 0 and (idx % args.progress_every == 0 or idx == total_h5):
+                progress.set_postfix(missing_mp4=missing_mp4, refresh=False)
+        progress.close()
+    else:
+        # Parallel mode
+        h5_path_strs = [str(p) for p in h5_files]
+        root_str = str(root)
+        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+            futures = {
+                executor.submit(_process_single_h5, p, root_str): i
+                for i, p in enumerate(h5_path_strs)
             }
-            error = f"{type(exc).__name__}: {exc}"
+            results_by_index: dict[int, dict[str, Any]] = {}
+            progress = tqdm(
+                as_completed(futures), total=total_h5, desc="Indexing EgoDex (parallel)", unit="file", dynamic_ncols=True
+            )
+            for future in progress:
+                idx = futures[future]
+                rec = future.result()
+                results_by_index[idx] = rec
+                if not rec["mp4_exists"]:
+                    missing_mp4 += 1
+                if args.progress_every > 0:
+                    progress.set_postfix(missing_mp4=missing_mp4, refresh=False)
+            progress.close()
 
-        episode_uid = f"{split}/{task}/{episode_stem}"
-        rec = {
-            "episode_uid": episode_uid,
-            "split": split,
-            "task": task,
-            "episode_stem": episode_stem,
-            "hdf5_path": str(h5_path),
-            "mp4_path": str(mp4_path),
-            "mp4_exists": has_mp4,
-            "error": error,
-            **meta,
-        }
-        records.append(rec)
-        split_counter[split] = split_counter.get(split, 0) + 1
-        task_counter[task] = task_counter.get(task, 0) + 1
+        # Restore original sorted order
+        records = [results_by_index[i] for i in range(total_h5)]
+        for rec in records:
+            split_counter[rec["split"]] = split_counter.get(rec["split"], 0) + 1
+            task_counter[rec["task"]] = task_counter.get(rec["task"], 0) + 1
 
-        if args.progress_every > 0 and (idx % args.progress_every == 0 or idx == total_h5):
-            progress.set_postfix(missing_mp4=missing_mp4, refresh=False)
-
-    progress.close()
+        if args.strict_pair and missing_mp4 > 0:
+            for rec in records:
+                if not rec["mp4_exists"]:
+                    raise FileNotFoundError(f"Paired mp4 not found for {rec['hdf5_path']}")
 
     summary = {
         "egodex_root": str(root),

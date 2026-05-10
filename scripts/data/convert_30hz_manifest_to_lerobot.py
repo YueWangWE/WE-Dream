@@ -87,10 +87,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--video_mode",
-        choices=["symlink", "reencode"],
+        choices=["symlink", "copy", "reencode"],
         default="symlink",
         help="Video handling: 'symlink' creates symlinks to original MP4s (fast), "
-        "'reencode' decodes and re-encodes frames (slow but works for partial frames).",
+        "'copy' copies the original MP4 file as-is (portable, no re-encoding), "
+        "'reencode' decodes and re-encodes frames (slow but works for partial frames or zarr sources).",
     )
     parser.add_argument(
         "--num_workers",
@@ -255,7 +256,7 @@ def _parse_latent_cell(v: Any) -> list[float]:
 
 
 def _load_latent_table(path: Path, episode_uids: set[str] | None = None) -> pd.DataFrame:
-    latent_candidates = ("latent_action", "latent", "z_rep", "z_mu", "element")
+    latent_candidates = ("latent_action", "hand_action", "latent", "z_rep", "z_mu", "element")
     if path.is_dir():
         return _load_latent_table_from_shards(path, episode_uids, latent_candidates)
     suffix = path.suffix.lower()
@@ -681,11 +682,14 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
 
     image_hw: tuple[int, int] | None = None
 
-    if video_mode == "symlink" and frame_source == "mp4":
+    if video_mode in ("symlink", "copy") and frame_source == "mp4":
         abs_src = str(Path(src_path).resolve())
         if video_path.exists() or video_path.is_symlink():
             video_path.unlink()
-        video_path.symlink_to(abs_src)
+        if video_mode == "symlink":
+            video_path.symlink_to(abs_src)
+        else:
+            shutil.copy2(abs_src, str(video_path))
         cap = cv2.VideoCapture(src_path)
         if cap.isOpened():
             h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
