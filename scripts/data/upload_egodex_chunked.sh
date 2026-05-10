@@ -14,8 +14,10 @@
 #   --repo REPO        HuggingFace 仓库名
 #   --dry-run          只打印要执行的命令，不实际上传
 
-set -euo pipefail
+set -uo pipefail
 
+MAX_RETRIES=5
+RETRY_DELAY=60
 PARALLEL=1
 START_CHUNK=0
 DATA_DIR="/data/boqianli/liboqian_data/WAM_processed_data/Egodex_hand_pretrain_lerobot"
@@ -50,6 +52,26 @@ echo "  并行数:     ${PARALLEL}"
 echo "  Dry run:    ${DRY_RUN}"
 echo "============================================"
 
+upload_with_retry() {
+    local label="$1"
+    local desc="$2"
+    shift 2
+    local attempt=1
+    while true; do
+        if "$@"; then
+            return 0
+        fi
+        if [[ $attempt -ge $MAX_RETRIES ]]; then
+            echo "[${label}] ${desc} 重试 ${MAX_RETRIES} 次后仍然失败，退出"
+            exit 1
+        fi
+        local wait_time=$(( RETRY_DELAY * attempt ))
+        echo "[${label}] ${desc} 失败 (第 ${attempt} 次)，${wait_time}s 后重试..."
+        sleep "$wait_time"
+        attempt=$((attempt + 1))
+    done
+}
+
 upload_chunk() {
     local chunk_name="$1"
     local label="$2"
@@ -59,11 +81,13 @@ upload_chunk() {
         echo "[DRY RUN] huggingface-cli upload ${REPO} ${DATA_DIR}/data/${chunk_name} ${REMOTE_PREFIX}/data/${chunk_name} --repo-type=dataset"
         echo "[DRY RUN] huggingface-cli upload ${REPO} ${DATA_DIR}/videos/${chunk_name} ${REMOTE_PREFIX}/videos/${chunk_name} --repo-type=dataset"
     else
-        HF_XET_HIGH_PERFORMANCE=1 huggingface-cli upload \
+        upload_with_retry "${label}" "data/${chunk_name}" \
+            env HF_XET_HIGH_PERFORMANCE=1 huggingface-cli upload \
             "${REPO}" "${DATA_DIR}/data/${chunk_name}" "${REMOTE_PREFIX}/data/${chunk_name}" --repo-type=dataset
 
         echo "[${label}] 上传 videos/${chunk_name} ..."
-        HF_XET_HIGH_PERFORMANCE=1 huggingface-cli upload \
+        upload_with_retry "${label}" "videos/${chunk_name}" \
+            env HF_XET_HIGH_PERFORMANCE=1 huggingface-cli upload \
             "${REPO}" "${DATA_DIR}/videos/${chunk_name}" "${REMOTE_PREFIX}/videos/${chunk_name}" --repo-type=dataset
     fi
 
