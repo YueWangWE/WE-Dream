@@ -369,6 +369,42 @@ bash scripts/data/upload_egodex_chunked.sh --parallel 3 --dry-run
 
 > 建议在 tmux 中运行。脚本会自动处理 videos 目录下的软链接（`huggingface-cli upload` 会解引用 symlink 上传实际文件）。
 
+### 错误处理与重试机制
+
+脚本内置自动重试：每个 chunk 的 data/videos 上传失败后，会以递增间隔（60s, 120s, 180s...）自动重试，最多 5 次。若 5 次均失败则终止脚本，日志会显示失败的 chunk 编号和阶段（data/videos），用 `--start-chunk` 从该 chunk 继续即可。
+
+`huggingface-cli upload` 是幂等的（基于文件 hash 比对），重传不会导致文件重复或损坏。常见的 504 Gateway Timeout 通常只是响应超时，服务端的 commit 实际已成功，重试时会显示 `No files have been modified since last commit`。
+
+### 压缩提交历史（Squash）
+
+随着上传 chunk 增多，仓库的 commit 数会线性增长（每个 chunk 的 data 和 videos 各产生一次 commit）。commit 过多会导致服务端处理变慢，504 超时越来越频繁。
+
+当 504 开始频繁出现时，可以在暂停上传后压缩历史：
+
+```python
+from huggingface_hub import HfApi
+api = HfApi()
+api.super_squash_history(repo_id="Boqian-Li/WAM_Psi_Egodex_dataset", repo_type="dataset")
+```
+
+此操作将所有 commit 合并为一个，只压缩 git 历史，不修改任何文件。建议操作前后各运行一次验证脚本确认文件完整：
+
+```python
+from huggingface_hub import HfApi
+api = HfApi()
+repo_id = "Boqian-Li/WAM_Psi_Egodex_dataset"
+prefix = "Egodex_hand_pretrain_lerobot"
+
+data = set(f.path.split("/")[-1] for f in api.list_repo_tree(repo_id, path_in_repo=f"{prefix}/data", repo_type="dataset", recursive=False) if f.path.split("/")[-1].startswith("chunk-"))
+videos = set(f.path.split("/")[-1] for f in api.list_repo_tree(repo_id, path_in_repo=f"{prefix}/videos", repo_type="dataset", recursive=False) if f.path.split("/")[-1].startswith("chunk-"))
+
+print(f"data chunks: {len(data)}, video chunks: {len(videos)}")
+print(f"只有 data 没有 videos: {sorted(data - videos) or '无'}")
+print(f"只有 videos 没有 data: {sorted(videos - data) or '无'}")
+both = sorted(int(c.split('-')[1]) for c in data & videos)
+print(f"完整范围: chunk-{both[0]:03d} ~ chunk-{both[-1]:03d}")
+```
+
 ### 上传可视化视频
 
 ```bash
