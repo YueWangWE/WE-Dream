@@ -14,8 +14,8 @@ This script applies fixed rotation matrices (R_FIX_RIGHT, R_FIX_LEFT) to the
 6D wrist rotation columns in each parquet file's 'action' column so that the
 convention matches EgoDex.
 
-Intended pipeline position: run AFTER converting to GEAR format (Step 3.5),
-since the GEAR conversion does not touch the action column values.
+Intended pipeline position: run BEFORE converting to GEAR format (Step 3.5),
+so that GEAR stats (mean/std/min/max) are computed on the corrected data.
 
 Usage:
     python scripts/data/fix_mecka_rot6d_convention.py \\

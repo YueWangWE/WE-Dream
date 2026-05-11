@@ -22,22 +22,26 @@
 
 与 EgoDex 完全一致的 48-D 格式，表示双手在 **头部/设备坐标系** 下的姿态（EgoVerse zarr 原始数据存储在 SLAM 世界坐标系，提取时通过 `obs_head_pose` 变换到设备坐标系）：
 
-| 偏移 | 维度 | 内容 | 来源 |
-|------|------|------|------|
-| 0–2 | 3 | 左手腕 3D 位置 | `left.obs_wrist_pose[:3]` |
-| 3–8 | 6 | 左手腕 6D 连续旋转 | `left.obs_wrist_pose[3:7]` (quat wxyz→rot6d) |
-| 9–11 | 3 | 左拇指指尖 3D | `left.obs_keypoints` landmark 4 |
-| 12–14 | 3 | 左食指指尖 3D | `left.obs_keypoints` landmark 8 |
-| 15–17 | 3 | 左中指指尖 3D | `left.obs_keypoints` landmark 12 |
-| 18–20 | 3 | 左无名指指尖 3D | `left.obs_keypoints` landmark 16 |
-| 21–23 | 3 | 左小指指尖 3D | `left.obs_keypoints` landmark 20 |
-| 24–26 | 3 | 右手腕 3D 位置 | `right.obs_wrist_pose[:3]` |
-| 27–32 | 6 | 右手腕 6D 连续旋转 | `right.obs_wrist_pose[3:7]` (quat wxyz→rot6d) |
-| 33–35 | 3 | 右拇指指尖 3D | `right.obs_keypoints` landmark 4 |
-| 36–38 | 3 | 右食指指尖 3D | `right.obs_keypoints` landmark 8 |
-| 39–41 | 3 | 右中指指尖 3D | `right.obs_keypoints` landmark 12 |
-| 42–44 | 3 | 右无名指指尖 3D | `right.obs_keypoints` landmark 16 |
-| 45–47 | 3 | 右小指指尖 3D | `right.obs_keypoints` landmark 20 |
+| 偏移 | 维度 | 内容 | 来源 (MECKA/Scale/EgoDex) | 来源 (Aria) |
+|------|------|------|------|------|
+| 0–2 | 3 | 左手腕 3D 位置 | `left.obs_wrist_pose[:3]` | 同左 |
+| 3–8 | 6 | 左手腕 6D 连续旋转 | `left.obs_wrist_pose[3:7]` (quat→rot6d) | 同左 |
+| 9–11 | 3 | 左拇指指尖 3D | `left.obs_keypoints` landmark **4** | landmark **0** |
+| 12–14 | 3 | 左食指指尖 3D | `left.obs_keypoints` landmark **8** | landmark **1** |
+| 15–17 | 3 | 左中指指尖 3D | `left.obs_keypoints` landmark **12** | landmark **2** |
+| 18–20 | 3 | 左无名指指尖 3D | `left.obs_keypoints` landmark **16** | landmark **3** |
+| 21–23 | 3 | 左小指指尖 3D | `left.obs_keypoints` landmark **20** | landmark **4** |
+| 24–26 | 3 | 右手腕 3D 位置 | `right.obs_wrist_pose[:3]` | 同左 |
+| 27–32 | 6 | 右手腕 6D 连续旋转 | `right.obs_wrist_pose[3:7]` (quat→rot6d) | 同左 |
+| 33–35 | 3 | 右拇指指尖 3D | `right.obs_keypoints` landmark **4** | landmark **0** |
+| 36–38 | 3 | 右食指指尖 3D | `right.obs_keypoints` landmark **8** | landmark **1** |
+| 39–41 | 3 | 右中指指尖 3D | `right.obs_keypoints` landmark **12** | landmark **2** |
+| 42–44 | 3 | 右无名指指尖 3D | `right.obs_keypoints` landmark **16** | landmark **3** |
+| 45–47 | 3 | 右小指指尖 3D | `right.obs_keypoints` landmark **20** | landmark **4** |
+
+> **注意**：MECKA/Scale/EgoDex 使用 MediaPipe 21-keypoint 顺序，而 **Project Aria 使用完全不同的顺序**
+> （[0-4]=五指指尖, [5]=wrist, [6-19]=各指关节, [20]=palm_center）。
+> 提取脚本会根据 embodiment 自动选择正确的 fingertip 索引。
 
 ### 2.2 不同 embodiment 类型的处理
 
@@ -51,9 +55,94 @@
 | `eva_bimanual` | 机器人关节 | **跳过**（无手部追踪） |
 | `eva_right_arm` | 机器人关节 | **跳过** |
 
-### 2.3 zarr 零填充处理
+### 2.3 缺失帧与零填充处理（四个数据源详解）
 
-EgoVerse zarr 数组末尾可能有零填充。提取时使用 `zarr.json` 中的 `total_frames` 属性截断，只保留有效帧。
+EgoVerse 的三种 embodiment 以及 EgoDex 各自有不同的缺失帧处理机制。
+我们的提取脚本需要正确处理这些差异，确保最终输出的零填充都在 **camera/head frame** 下。
+
+---
+
+#### 2.3.1 EgoDex（Apple Vision Pro / ARKit）
+
+**原始数据**：HDF5 文件，每个关节一个 `(N, 4, 4)` SE(3) 矩阵，全部在 ARKit 世界坐标系下。
+
+- **不存在缺失帧**：ARKit 对每个录制帧都输出有效的变换矩阵。即使置信度低（可通过可选的
+  `confidences/` 组判断），变换矩阵本身仍然是有效值（可能是插值结果）。
+- **我们的处理**：直接做 world→camera 变换。唯一的防御机制是检查关节 key 是否存在于 HDF5 中
+  （如某个 HDF5 文件缺少 `leftThumbTip` key），缺失 key 的关节直接输出零——这些零**在 camera frame 下**。
+- **零填充坐标系**：**camera frame**（直接输出零，不经过坐标变换）。
+
+#### 2.3.2 MECKA
+
+**zarr 写入流程**（`mecka_to_zarr.py`）：
+
+1. 预分配 `np.zeros((num_frames, ...))` 用于 keypoints(63D) 和 wrist_pose(7D)
+2. 逐帧逐手：如果 CSV 中该帧该手有**完整的 21 个 landmarks** → 计算并写入；
+   否则 → 整手保持预分配的零（**全有或全无**，不存在部分 keypoint 缺失）
+3. 零值在 **SLAM 世界坐标系** 下，即 `[0,0,0]` 代表世界原点
+
+**缺失一致性**：当 keypoints 全零时，wrist_pose 也一定全零（`[0,0,0,0,0,0,0]`），两者完全同步。
+
+**我们的处理**：在 `_extract_one_hand` 中检测 `obs_keypoints`（63D）是否全零：
+- 全零 → 该帧该手直接输出 24D 零（**head frame**），跳过坐标变换
+- 非零 → 正常做 world→head 变换
+
+**为什么需要此修复**：世界系下的 `[0,0,0]` 经过 `p_head = R_w2h @ [0,0,0] + t_w2h = t_w2h` 变换后，
+变成头部到世界原点的偏移（约 ~1m 量级，因 MECKA 世界原点离交互区较近），产生错误的非零值。
+
+#### 2.3.3 Aria
+
+**VRS 提取流程**（`aria_utils.py AriaVRSExtractor`）：
+
+1. 每个 RGB 时间戳查询最近的手部追踪结果
+2. 如果手被检测到（confidence ≥ 0 且 `world_device_T` 可用）→ 填入真实的 keypoints 和 wrist_pose（世界系）
+3. 如果手**未检测到** → 该帧数据保持初始值 `np.full(..., 1e9)`（哨兵值）
+4. **`clean_data`**：在写入 zarr 前，检测任一维度 `≥ 1e8` → **整帧丢弃**（连图像、时间戳一起同步删除）
+
+**zarr 写入**（`ZarrWriter`）：`total_frames` = clean_data 后的真实帧数。
+数组按 `chunk_timesteps=100` 向上取整，不足部分用 `np.zeros` **末尾填充**。
+
+**我们的处理**：读取 `num_frames = total_frames` 只处理 `[:num_frames]`，末尾零填充自动跳过。
+有效帧范围内所有帧都有真实数据，**不需要任何零检测**。
+
+**零填充坐标系**：**不存在零填充问题**。唯一的零是 zarr 数组末尾的 chunk 对齐填充，被 `total_frames` 截断。
+
+#### 2.3.4 Scale
+
+**SFS 数据提取流程**（`sfs_data.py`）：
+
+1. `get_hand_keypoints_at_timestamp`：
+   - 如果该时间戳该手完全无检测数据，或检测到的 keypoint 数量 < 10 → `result.left = None`（整手缺失）
+   - 如果 ≥ 10 个 keypoint → 创建 `np.full((21, 3), INVALID_VALUE=1e9)` 数组，
+     填入检测到的 keypoint，**未检测到的个别 keypoint 保持 `1e9`**（理论上可能部分缺失）
+2. **实际数据验证**（50 个 episode / 89,702 帧抽样）：**部分 keypoint 缺失率为 0.000%**。
+   手要么 21 个 keypoint 全部检测到，要么整手缺失。
+
+**zarr 写入流程**（`sfs_to_egoverse_zarr.py`）：
+
+1. 预分配 `np.full((n_frames, 63), INVALID_VALUE)` 用于 keypoints
+2. 逐帧：如果 `hand_keypoints.left is not None` → 写入；否则 → 保持 `1e9`
+3. 写入 zarr 前：`np.where(arr >= 1e9 - 1, 0.0, arr)` 逐元素替换
+4. **keypoints**：`1e9` → `0.0`（可靠）
+5. **wrist_pose 的陷阱**：euler `(1e9, 1e9, 1e9)` 先被 `batch_pose6_to_pose7` 转成四元数（值在 [-1, 1]），
+   **逃过** `>=1e9-1` 检测 → 最终 wrist_pose = `[0, 0, 0, 垃圾qw, 垃圾qx, 垃圾qy, 垃圾qz]`
+
+**我们的处理**：与 MECKA 相同——检测 `obs_keypoints`（63D）全零作为整手缺失信号。
+选择 keypoints 而非 wrist_pose 作为检测信号，正是因为 Scale 的 wrist_pose 四元数不可靠。
+
+**零填充坐标系**：修复后在 **head frame**。修复前世界系下的零经过变换产生 ~9m 的巨大错误值
+（Scale 的 SLAM 世界原点距交互区约 9m，远大于 MECKA）。
+
+---
+
+#### 零填充总览
+
+| 数据源 | 缺失帧机制 | zarr/HDF5 中的表现 | 我们的检测方式 | 最终零填充坐标系 |
+|---|---|---|---|---|
+| **EgoDex** | 不存在缺失帧 | 所有帧有效 | key 存在性检查（防御） | camera frame |
+| **MECKA** | 预分配零（全有或全无） | kp+wp 同步全零 | `obs_keypoints` 63D 全零 | head frame |
+| **Aria** | `clean_data` 删除整帧 | 有效范围内无零帧 | 无需检测（`total_frames` 截断） | N/A |
+| **Scale** | `1e9` → `0.0` 替换 | kp 全零，wp 四元数垃圾 | `obs_keypoints` 63D 全零 | head frame |
 
 ### 2.4 四元数到 6-D 旋转的转换
 
@@ -68,32 +157,55 @@ EgoVerse 的 `obs_wrist_pose` 格式为 `(x, y, z, qw, qx, qy, qz)`，其中四�
 
 ### 2.5 手腕 rot6d 约定对齐（与 EgoDex 统一）
 
-不同 embodiment 的 zarr 数据使用不同的手腕局部坐标系定义：
-- **MECKA** (`compute_hand_pose_xyzquat`)：[ulnar, dorsum-mix, distal]（尺侧、掌背混合方向、远端）
-- **Aria** (`transform_device_wrist` + `T_ROT_CAM`)：不同的局部帧构造方式
-- **Scale** (`_compute_hand_orientation` + `flip_x`)：又一种不同的构造方式
+不同 embodiment 的 zarr 数据使用不同的手腕局部坐标系定义。`extract_egoverse_hand_actions.py`（Step 2）仅完成 world→camera 的坐标系变换，**不** 做任何 rot6d 约定修正。修正在后续的 embodiment-specific 脚本中完成（见 Step 3.5）。
 
-EgoDex (ARKit) 使用 [proximal, dorsum, radial]（近端、掌背、桡侧）。由于各 embodiment 的手腕旋转定义各不相同，**修正矩阵需要按 embodiment 单独推导和应用**。
-
-`extract_egoverse_hand_actions.py`（Step 2）仅完成 world→camera 的坐标系变换，**不** 做任何 rot6d 约定修正。修正在后续的 embodiment-specific 脚本中完成（见 Step 4.5）。
-
-**MECKA 修正后的约定**（以右手为例）：
+**EgoDex (ARKit) 目标约定**（以右手为例）：
 | 轴 | 方向 | 含义 |
 |---|---|---|
 | col0 (X/红) | 近端（指向前臂/身体） | proximal |
 | col1 (Y/绿) | 掌背方向（垂直于手掌向背面） | dorsum |
 | col2 (Z/蓝) | 桡侧（指向拇指方向） | radial |
 
-左手的三个轴方向与右手完全相反（解剖学对称），与 EgoDex 的左手行为一致。
+左手的三个轴方向与右手完全相反（解剖学对称），与 EgoDex 的左手行为一致：col0=distal, col1=palm, col2=ulnar。
 
-MECKA 使用的修正矩阵：
+#### MECKA 原始约定与修正
+
+MECKA (`compute_hand_pose_xyzquat`) 右手局部帧：[ulnar, dorsum-mix, distal]
 
 ```python
 R_FIX_RIGHT = [[0, 0, -1], [0, -1, 0], [-1, 0, 0]]  # det = +1
 R_FIX_LEFT  = [[0, 0, -1], [0,  1,  0], [ 1,  0,  0]]  # det = +1
 ```
 
-> **注意**：Aria 和 Scale 的修正矩阵尚未推导，需要针对各自的手腕局部帧构造方式单独分析和验证。
+#### Aria 原始约定与修正
+
+Aria (`transform_device_wrist` + `T_ROT_CAM`) 三种子类型（bimanual, left_arm, right_arm）手腕定义一致：
+
+| 手 | col0 (红) | col1 (绿) | col2 (蓝) |
+|---|---|---|---|
+| 右手 | dorsum (掌背) | radial (桡侧/拇指方向) | proximal (近端/前臂) |
+| 左手 | dorsum (掌背) | radial (桡侧/拇指方向) | distal (远端) |
+
+```python
+R_FIX_RIGHT_ARIA = [[0, 1, 0], [0, 0, 1], [1, 0, 0]]  # det = +1
+R_FIX_LEFT_ARIA  = [[0, -1, 0], [0, 0, -1], [1, 0, 0]]  # det = +1
+```
+
+#### Scale 原始约定与修正
+
+Scale (`_compute_hand_orientation` + `flip_x`)：
+
+| 手 | col0 (红) | col1 (绿) | col2 (蓝) |
+|---|---|---|---|
+| 右手 | ulnar (尺侧/小指方向) | palm (手心) | distal (远端) |
+| 左手 | radial (桡侧/拇指方向) | palm (手心) | distal (远端) |
+
+```python
+R_FIX_RIGHT_SCALE = [[0, 0, -1], [0, -1, 0], [-1, 0, 0]]  # det = +1, 与 MECKA 相同
+R_FIX_LEFT_SCALE  = [[0, 0, -1], [0,  1,  0], [ 1,  0,  0]]  # det = +1, 与 MECKA 相同
+```
+
+> Scale 的修正矩阵恰好与 MECKA 完全一致。
 
 ### 2.6 Keypoint 排列顺序
 
@@ -115,10 +227,12 @@ R_FIX_LEFT  = [[0, 0, -1], [0,  1,  0], [ 1,  0,  0]]  # det = +1
 - `scripts/data/extract_egoverse_hand_actions.py` — 提取 48-D 手部动作（仅做 world→camera 变换，**不**做 rot6d 约定修正）
 - `scripts/data/convert_30hz_manifest_to_lerobot.py` — 转 LeRobot 训练集（**共用**）
 - `scripts/data/convert_lerobot_to_gear.py` — 生成 GEAR 元数据（**共用**）
-- `scripts/data/fix_mecka_rot6d_convention.py` — 修正 MECKA 手腕 rot6d 约定（**仅 MECKA**，在 GEAR 转换后运行）
+- `scripts/data/fix_mecka_rot6d_convention.py` — 修正 MECKA 手腕 rot6d 约定（**仅 360p MECKA**）
+- `scripts/data/fix_egoverse_480_rot6d_convention.py` — 修正 Aria/Scale 手腕 rot6d 约定（**仅 480p**，自动区分 embodiment）
+- `scripts/data/fix_aria_fingertip_indices.py` — 修正 Aria fingertip 关键点索引（**仅 480p Aria**，需访问原始 zarr）
 - `scripts/train/pretrain_hand.sh` — 预训练入口
 
-> **最短路径**：Step 1 → Step 2 → Step 2.5 → Step 3 (×2) → Step 4 → Step 4.5 (MECKA) → Step 5
+> **最短路径**：Step 1 → Step 2 → Step 2.5 → Step 3 (×2) → Step 3.5 (fix fingertip + fix rot6d) → Step 4 (GEAR) → Step 5
 
 ---
 
@@ -344,7 +458,98 @@ wait
 - `--latent_file` 指向 shard 目录（脚本自动识别 `hand_action` 列名，inner join 自动排除无 hand_action 的 eva episode）
 - `--video_mode reencode`：zarr 帧必须重编码为 MP4（EgoVerse 无现成 mp4 文件）
 
+### Step 3.5a: 修正 Aria fingertip 关键点索引（仅旧版提取数据需要）
+
+Project Aria 的手部追踪使用与 MediaPipe 完全不同的 21-keypoint 排列：
+
+| 索引 | Aria | MediaPipe |
+|------|------|-----------|
+| 0 | thumb_fingertip | wrist |
+| 1 | index_fingertip | thumb_cmc |
+| 2 | middle_fingertip | thumb_mcp |
+| 3 | ring_fingertip | thumb_ip |
+| 4 | pinky_fingertip | thumb_tip |
+| 5 | **wrist** | index_mcp |
+| ... | ... | ... |
+| 20 | palm_center | pinky_tip |
+
+提取脚本（`extract_egoverse_hand_actions.py`）已修正为按 embodiment 自动选择正确索引，**用当前版本从头提取则无需进行此步**。
+仅对旧版提取脚本生成的 480p 数据，需要运行 post-hoc 修复脚本（从原始 zarr 重新读取正确 fingertip）：
+
+```bash
+python scripts/data/fix_aria_fingertip_indices.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_480 \
+  --index_jsonl data/egoverse/index/egoverse_index_480.jsonl \
+  --manifest_dir data/egoverse/manifests/hand_action_shards \
+  --num_workers 16
+```
+
+预览模式：
+
+```bash
+python scripts/data/fix_aria_fingertip_indices.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_480 \
+  --index_jsonl data/egoverse/index/egoverse_index_480.jsonl \
+  --manifest_dir data/egoverse/manifests/hand_action_shards \
+  --dry_run
+```
+
+> 此脚本仅修改 action 的 fingertip 列（[9:24] 和 [33:48]），不影响手腕位置/旋转。
+> 与 rot6d fix 互不干扰，执行顺序无所谓。
+
+### Step 3.5b: 修正手腕 rot6d 约定（按 embodiment 单独执行）
+
+Step 2 提取的 48-D 动作仅完成了 world→camera 坐标系变换，手腕 rot6d 的局部帧约定保留了各 embodiment 原始定义。此步骤按 embodiment 分别应用修正矩阵，将 rot6d 约定对齐到 EgoDex。
+
+> **⚠ 执行时机**：必须在 Step 4（GEAR 转换）**之前**运行，因为 GEAR 会计算 `stats.json`（action 的 mean/std/min/max 等），fix 后数据才能产出正确的统计量。
+
+**MECKA（360p）**：
+
+```bash
+python scripts/data/fix_mecka_rot6d_convention.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_360 \
+  --num_workers 16
+```
+
+预览模式（只检查不修改文件）：
+
+```bash
+python scripts/data/fix_mecka_rot6d_convention.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_360 \
+  --num_workers 16 \
+  --dry_run
+```
+
+> **⚠ 仅限 MECKA 数据**：`fix_mecka_rot6d_convention.py` 使用的 `R_FIX_RIGHT`/`R_FIX_LEFT` 是专门为 MECKA 推导的，**不适用于** Aria 和 Scale。
+
+**Aria / Scale（480p）**：
+
+480p 数据集混合了 Aria（bimanual/left_arm/right_arm）和 Scale 两种 embodiment，脚本自动根据 index 映射区分并应用对应的 R_FIX 矩阵。
+
+```bash
+python scripts/data/fix_egoverse_480_rot6d_convention.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_480 \
+  --index_jsonl data/egoverse/index/egoverse_index_480.jsonl \
+  --manifest_dir data/egoverse/manifests/hand_action_shards \
+  --num_workers 16
+```
+
+预览模式（只检查不修改文件）：
+
+```bash
+python scripts/data/fix_egoverse_480_rot6d_convention.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_480 \
+  --index_jsonl data/egoverse/index/egoverse_index_480.jsonl \
+  --manifest_dir data/egoverse/manifests/hand_action_shards \
+  --num_workers 16 \
+  --dry_run
+```
+
+> 脚本自动处理单手 episode（如 `aria_left_arm`）：全零的 rot6d 不做修正，避免 NaN。
+
 ### Step 4: 生成 GEAR 元数据
+
+> **⚠ 必须在所有 fix 步骤（Step 3.5a/3.5b）完成后再运行**，否则 `stats.json` 中的统计量会基于未修正的数据。
 
 **360p 子集**：
 
@@ -369,35 +574,6 @@ python scripts/data/convert_lerobot_to_gear.py \
   --task-key annotation.task \
   --force true
 ```
-
-### Step 4.5: 修正手腕 rot6d 约定（按 embodiment 单独执行）
-
-Step 2 提取的 48-D 动作仅完成了 world→camera 坐标系变换，手腕 rot6d 的局部帧约定保留了各 embodiment 原始定义。此步骤按 embodiment 分别应用修正矩阵，将 rot6d 约定对齐到 EgoDex。
-
-> **执行时机**：在 Step 4（GEAR 转换）之后运行，因为 GEAR 转换不修改 `action` 列数值。
-
-**MECKA（360p）**：
-
-```bash
-python scripts/data/fix_mecka_rot6d_convention.py \
-  --data_root data/egoverse_hand_pretrain_lerobot_360 \
-  --num_workers 16
-```
-
-预览模式（只检查不修改文件）：
-
-```bash
-python scripts/data/fix_mecka_rot6d_convention.py \
-  --data_root data/egoverse_hand_pretrain_lerobot_360 \
-  --num_workers 16 \
-  --dry_run
-```
-
-> **⚠ 仅限 MECKA 数据**：`fix_mecka_rot6d_convention.py` 使用的 `R_FIX_RIGHT`/`R_FIX_LEFT` 是专门为 MECKA 推导的，**不适用于** Aria 和 Scale。Aria 和 Scale 的修正矩阵需根据各自的手腕局部帧构造方式单独推导。
-
-**Aria / Scale（480p）**：
-
-> TODO：需分别推导 Aria 和 Scale 的修正矩阵，编写对应的 fix 脚本。
 
 ### Step 5: 启动 pretrain
 
@@ -554,7 +730,7 @@ python scripts/data/visualize_egoverse_hand_actions_on_video.py \
 | 旋转表示 | 3×3 旋转矩阵 → rot6d | 四元数 (qw,qx,qy,qz) → rotmat → rot6d → 后处理 R_fix 对齐（按 embodiment） |
 | 双手数据 | 全部双手 | 大多双手，少量单手 |
 | eva 机器人 | 无 | 有，已跳过 |
-| 零填充 | 无 | 部分 episode 末尾有，已用 total_frames 截断 |
+| 零填充 | 无 | Aria 末尾填充（total_frames 截断）+ MECKA/Scale 帧内整手填零（提取时逐帧检测跳过） |
 
 ---
 
@@ -567,10 +743,11 @@ eva 是机器人臂的数据（6-DOF 关节+夹爪），没有人手追踪数据
 缺失手的 24 维全部补零。模型训练时可通过 attention mask 或 loss masking 来忽略零值手的损失，但目前默认不做特殊处理。
 
 ### Q3: 坐标范围大致是多少？
-不同 embodiment 类型坐标范围差异较大（aria ~[-0.8, 0.3]m, scale ~[0, 12]m）。q99 归一化会自动处理这些差异。
+修复零填充后，各 embodiment 的手部位置坐标范围相近（~[-1, 1]m 量级），因为都已正确变换到头部/设备坐标系。
+缺失手帧输出为全零 24D 向量。q99 归一化会自动处理 embodiment 间的细微差异。
 
 ### Q4: 与 EgoDex 的 48-D 可以混合训练吗？
-可以。两个数据集的 48-D 格式完全一致（wrist pos + rot6d + 5 fingertips），坐标系也都在相机/设备坐标系下。手腕 rot6d 的局部坐标系约定需通过各 embodiment 的 R_FIX 后处理对齐到 EgoDex（MECKA 已完成，Aria/Scale 待推导）。训练时使用不同的 `embodiment_tag` 区分。
+可以。两个数据集的 48-D 格式完全一致（wrist pos + rot6d + 5 fingertips），坐标系也都在相机/设备坐标系下。手腕 rot6d 的局部坐标系约定已通过各 embodiment 的 R_FIX 后处理对齐到 EgoDex（MECKA、Aria、Scale 均已完成）。训练时使用不同的 `embodiment_tag` 区分。
 
 ---
 

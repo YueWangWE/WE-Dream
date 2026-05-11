@@ -72,9 +72,11 @@ MECKA_INTRINSICS = np.array(
 MECKA_RESOLUTION = (640, 360)
 
 # Scale embodiment: 640x480
+# Per-episode intrinsics vary (different camera rigs); using mean across 50 episodes.
+# Original egomimicUtils.py values (fx=214.134) were ~23% too large.
 SCALE_INTRINSICS = np.array(
-    [[214.134, 0.0, 324.593],
-     [0.0, 256.968, 260.146],
+    [[174.427, 0.0, 326.449],
+     [0.0, 209.313, 260.790],
      [0.0, 0.0, 1.0]],
     dtype=np.float64,
 )

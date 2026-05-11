@@ -525,6 +525,22 @@ def _jpeg_item_to_bgr(item: Any, frame_idx: int) -> np.ndarray:
     return frame
 
 
+def _item_to_jpeg_bytes(item: Any, frame_idx: int) -> bytes:
+    """Extract raw JPEG bytes from a zarr frame item *without* decoding to BGR."""
+    if isinstance(item, (bytes, bytearray, memoryview, np.bytes_)):
+        return bytes(item)
+    if isinstance(item, np.ndarray):
+        if item.dtype == object and item.shape == ():
+            inner = item.item()
+            if isinstance(inner, (bytes, bytearray, memoryview, np.bytes_)):
+                return bytes(inner)
+            if isinstance(inner, np.ndarray):
+                return _ndarray_to_bytes(inner, frame_idx)
+            raise RuntimeError(f"Unexpected zarr scalar payload type: {type(inner)}")
+        return _ndarray_to_bytes(item, frame_idx)
+    raise RuntimeError(f"Unexpected zarr frame type: {type(item)}")
+
+
 class ZarrFrontReader:
     def __init__(self, episode_dir: str) -> None:
         try:
@@ -540,6 +556,10 @@ class ZarrFrontReader:
 
     def read_frame(self, frame_idx: int) -> np.ndarray:
         return _jpeg_item_to_bgr(self._all[int(frame_idx)], frame_idx)
+
+    def read_jpeg_bytes(self, frame_idx: int) -> bytes:
+        """Return raw JPEG bytes for a frame without decoding."""
+        return _item_to_jpeg_bytes(self._all[int(frame_idx)], frame_idx)
 
 
 def _write_video(frames_bgr: list[np.ndarray], out: Path, fps: float) -> tuple[int, int]:
@@ -590,13 +610,13 @@ def _ffmpeg_write_h264(frames_bgr: list[np.ndarray], out: Path, fps: float, h: i
         "-pix_fmt", "rgb24",
         "-s", f"{w}x{h}",
         "-r", f"{fps}",
-        "-threads", "4",
+        "-threads", "2",
         "-i", "-",
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
         "-preset", "fast",
         "-crf", "23",
-        "-threads", "4",
+        "-threads", "2",
         "-f", "mp4",  # explicit output format (needed when filename has .tmp suffix)
         str(out),
     ]
@@ -633,6 +653,78 @@ def _ffmpeg_write_h264(frames_bgr: list[np.ndarray], out: Path, fps: float, h: i
     if proc.returncode != 0:
         err = b"".join(stderr_buf).decode(errors="replace")[:500]
         raise RuntimeError(f"ffmpeg failed for {out} (rc={proc.returncode}): {err}")
+
+
+def _ffmpeg_write_h264_from_jpegs(
+    jpeg_list: list[bytes], out: Path, fps: float
+) -> tuple[int, int]:
+    """Pipe raw JPEG bytes to ffmpeg as MJPEG stream → H264 mp4.
+
+    Bypasses the expensive cv2.imdecode + BGR→RGB + raw-pixel piping path.
+    ffmpeg decodes MJPEG internally (hardware-friendly) and writes H264.
+    Pipe bandwidth drops from ~920 KB/frame (raw pixels) to ~30-50 KB/frame (JPEG).
+
+    Returns (height, width) probed from the first JPEG.
+    """
+    import subprocess
+    import threading
+
+    if not jpeg_list:
+        raise ValueError("No JPEG frames to write")
+
+    first_arr = np.frombuffer(jpeg_list[0], dtype=np.uint8)
+    first_frame = cv2.imdecode(first_arr, cv2.IMREAD_COLOR)
+    if first_frame is None:
+        raise RuntimeError(f"Failed to decode first JPEG for dimension probe: {out}")
+    h, w = first_frame.shape[:2]
+    del first_frame, first_arr
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin = _get_ffmpeg_bin()
+    cmd = [
+        ffmpeg_bin, "-y", "-loglevel", "error",
+        "-f", "mjpeg",
+        "-r", f"{fps}",
+        "-i", "pipe:0",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-preset", "fast",
+        "-crf", "23",
+        "-threads", "2",
+        "-f", "mp4",
+        str(out),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    stderr_buf: list[bytes] = []
+
+    def _drain_stderr() -> None:
+        try:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                stderr_buf.append(chunk)
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_drain_stderr, daemon=True)
+    t.start()
+
+    try:
+        for jpeg_bytes in jpeg_list:
+            proc.stdin.write(jpeg_bytes)
+        proc.stdin.close()
+    except BrokenPipeError as e:
+        proc.wait(timeout=10)
+        t.join(timeout=5)
+        err = b"".join(stderr_buf).decode(errors="replace")[:500]
+        raise RuntimeError(f"ffmpeg pipe broke for {out}: {e}\nffmpeg stderr: {err}")
+    proc.wait()
+    t.join(timeout=5)
+    if proc.returncode != 0:
+        err = b"".join(stderr_buf).decode(errors="replace")[:500]
+        raise RuntimeError(f"ffmpeg failed for {out} (rc={proc.returncode}): {err}")
+    return h, w
 
 
 def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
@@ -708,9 +800,23 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
         else:
             cap.release()
     else:
-        frames_bgr: list[np.ndarray] = []
-
-        if frame_source == "mp4":
+        if frame_source == "egoverse_zarr":
+            # Fast path: pipe raw JPEG bytes directly to ffmpeg (skip decode).
+            zr = ZarrFrontReader(src_path)
+            jpeg_list: list[bytes] = [
+                zr.read_jpeg_bytes(int(fid)) for fid in frame_ids
+            ]
+            del zr
+            if jpeg_list:
+                video_tmp = video_path.with_suffix(video_path.suffix + ".tmp")
+                if video_tmp.exists():
+                    video_tmp.unlink()
+                h_w, w_w = _ffmpeg_write_h264_from_jpegs(jpeg_list, video_tmp, fps)
+                del jpeg_list
+                os.replace(video_tmp, video_path)
+                image_hw = (h_w, w_w)
+        else:
+            frames_bgr: list[np.ndarray] = []
             cap = cv2.VideoCapture(src_path)
             if not cap.isOpened():
                 raise RuntimeError(f"Failed to open mp4: {src_path}")
@@ -733,20 +839,15 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
                     cur_pos += 1
             finally:
                 cap.release()
-        else:
-            zr = ZarrFrontReader(src_path)
-            for fid in frame_ids:
-                frames_bgr.append(zr.read_frame(int(fid)))
 
-        if frames_bgr:
-            h_w, w_w = frames_bgr[0].shape[:2]
-            # Atomic write: encode to .tmp then rename.
-            video_tmp = video_path.with_suffix(video_path.suffix + ".tmp")
-            if video_tmp.exists():
-                video_tmp.unlink()
-            _ffmpeg_write_h264(frames_bgr, video_tmp, fps, h_w, w_w)
-            os.replace(video_tmp, video_path)
-            image_hw = (h_w, w_w)
+            if frames_bgr:
+                h_w, w_w = frames_bgr[0].shape[:2]
+                video_tmp = video_path.with_suffix(video_path.suffix + ".tmp")
+                if video_tmp.exists():
+                    video_tmp.unlink()
+                _ffmpeg_write_h264(frames_bgr, video_tmp, fps, h_w, w_w)
+                os.replace(video_tmp, video_path)
+                image_hw = (h_w, w_w)
 
     # Write parquet atomically: write to .tmp then rename.
     state = np.zeros((t, state_dim), dtype=np.float32)

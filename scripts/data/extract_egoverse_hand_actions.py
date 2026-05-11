@@ -36,15 +36,18 @@ from tqdm import tqdm
 
 HAND_ACTION_DIM = 48
 SKIP_EMBODIMENTS = {"eva_bimanual", "eva_right_arm", "eva_left_arm"}
+ARIA_EMBODIMENTS = {"aria_bimanual", "aria_left_arm", "aria_right_arm"}
 
-# EgoVerse keypoint landmark indices (standard MANO / Project Aria 21-keypoint order):
+# --- Keypoint landmark fingertip indices ---
+# MECKA / Scale / EgoDex use MediaPipe-style 21-keypoint ordering:
 #   0=wrist, 1-4=thumb(CMC/MCP/IP/tip), 5-8=index, 9-12=middle, 13-16=ring, 17-20=pinky
-KP_THUMB_TIP = 4
-KP_INDEX_TIP = 8
-KP_MIDDLE_TIP = 12
-KP_RING_TIP = 16
-KP_PINKY_TIP = 20
-FINGERTIP_INDICES = [KP_THUMB_TIP, KP_INDEX_TIP, KP_MIDDLE_TIP, KP_RING_TIP, KP_PINKY_TIP]
+FINGERTIP_INDICES_MEDIAPIPE = [4, 8, 12, 16, 20]
+
+# Project Aria hand tracking uses a DIFFERENT ordering:
+#   0=thumb_tip, 1=index_tip, 2=middle_tip, 3=ring_tip, 4=pinky_tip,
+#   5=wrist, 6-7=thumb(intermediate/distal), 8-10=index(prox/inter/distal),
+#   11-13=middle, 14-16=ring, 17-19=pinky, 20=palm_center
+FINGERTIP_INDICES_ARIA = [0, 1, 2, 3, 4]
 
 
 def quat_wxyz_to_rotmat(q: np.ndarray) -> np.ndarray:
@@ -80,8 +83,18 @@ def _extract_one_hand(
     num_frames: int,
     R_w2h: np.ndarray,
     t_w2h: np.ndarray,
+    fingertip_indices: list[int] | None = None,
 ) -> np.ndarray:
     """Extract 24-D hand action for one hand, transformed to head/device frame.
+
+    Handles zero-filled frames from upstream zarr conversion:
+    - MECKA: all-or-nothing per hand; kp+wp are all zeros when hand is missing.
+    - Scale: replaces INVALID_VALUE(1e6) with 0.0 in world frame; keypoints
+      are reliably all-zero when missing, but wrist quaternion may contain
+      garbage from euler(1e6,1e6,1e6) conversion.
+    Transforming world-frame zeros to head frame produces huge erroneous values
+    (equal to the head-to-world-origin offset).  We detect these frames via
+    all-zero keypoints and output zeros directly in head frame instead.
 
     Args:
         wrist_pose: (N, 7) xyz + quaternion(wxyz) in SLAM world frame, or None.
@@ -89,43 +102,66 @@ def _extract_one_hand(
         num_frames: valid frame count (trim padding).
         R_w2h: (N, 3, 3) world-to-head rotation matrices.
         t_w2h: (N, 3) world-to-head translation vectors.
+        fingertip_indices: 5 keypoint indices for [thumb, index, middle, ring, pinky]
+            tips.  Defaults to MediaPipe ordering [4,8,12,16,20].
     Returns:
         (num_frames, 24) float32 array in head/device frame.
     """
+    if fingertip_indices is None:
+        fingertip_indices = FINGERTIP_INDICES_MEDIAPIPE
+
     if wrist_pose is None and keypoints is None:
         return np.zeros((num_frames, 24), dtype=np.float32)
 
+    # --- Detect zero-filled (missing) frames ---
+    # Primary signal: all-zero keypoints (63D).  Reliable for both MECKA and Scale.
+    # Fallback: all-zero wrist_pose (7D).  Only needed if kp array is absent.
+    if keypoints is not None:
+        kp_raw = np.array(keypoints[:num_frames], dtype=np.float64)
+        missing = np.all(kp_raw == 0.0, axis=1)  # (N,)
+    elif wrist_pose is not None:
+        wp_raw = np.array(wrist_pose[:num_frames], dtype=np.float64)
+        missing = np.all(wp_raw == 0.0, axis=1)
+    else:
+        missing = np.ones(num_frames, dtype=bool)
+
+    result = np.zeros((num_frames, 24), dtype=np.float32)
+    valid_idx = np.where(~missing)[0]
+    if len(valid_idx) == 0:
+        return result
+
+    R_v = R_w2h[valid_idx]
+    t_v = t_w2h[valid_idx]
+    nv = len(valid_idx)
     parts: list[np.ndarray] = []
 
     if wrist_pose is not None:
-        wp = np.array(wrist_pose[:num_frames], dtype=np.float64)
-        wrist_pos_world = wp[:, :3]  # (N, 3)
-        wrist_quat_wxyz = wp[:, 3:7]  # (N, 4) as (qw, qx, qy, qz)
+        wp = np.array(wrist_pose[:num_frames], dtype=np.float64)[valid_idx]
+        wrist_pos_world = wp[:, :3]
+        wrist_quat_wxyz = wp[:, 3:7]
 
-        # Transform position: p_head = R_w2h @ p_world + t_w2h
-        wrist_pos = np.einsum("nij,nj->ni", R_w2h, wrist_pos_world) + t_w2h
-
-        # Transform rotation: R_head = R_w2h @ R_world
-        R_wrist_world = quat_wxyz_to_rotmat(wrist_quat_wxyz)  # (N, 3, 3)
-        R_wrist_head = np.einsum("nij,njk->nik", R_w2h, R_wrist_world)
-        wrist_rot6d = rotmat_to_rot6d(R_wrist_head).astype(np.float32)  # (N, 6)
+        wrist_pos = np.einsum("nij,nj->ni", R_v, wrist_pos_world) + t_v
+        R_wrist_world = quat_wxyz_to_rotmat(wrist_quat_wxyz)
+        R_wrist_head = np.einsum("nij,njk->nik", R_v, R_wrist_world)
+        wrist_rot6d = rotmat_to_rot6d(R_wrist_head).astype(np.float32)
 
         parts.append(wrist_pos.astype(np.float32))
         parts.append(wrist_rot6d)
     else:
-        parts.append(np.zeros((num_frames, 9), dtype=np.float32))
+        parts.append(np.zeros((nv, 9), dtype=np.float32))
 
     if keypoints is not None:
-        kp = np.array(keypoints[:num_frames], dtype=np.float64)  # (N, 63)
-        kp_3d = kp.reshape(num_frames, 21, 3)  # (N, 21, 3)
-        for idx in FINGERTIP_INDICES:
-            fp_world = kp_3d[:, idx, :]  # (N, 3)
-            fp_head = np.einsum("nij,nj->ni", R_w2h, fp_world) + t_w2h
-            parts.append(fp_head.astype(np.float32))  # (N, 3)
+        kp = kp_raw[valid_idx]
+        kp_3d = kp.reshape(nv, 21, 3)
+        for idx in fingertip_indices:
+            fp_world = kp_3d[:, idx, :]
+            fp_head = np.einsum("nij,nj->ni", R_v, fp_world) + t_v
+            parts.append(fp_head.astype(np.float32))
     else:
-        parts.append(np.zeros((num_frames, 15), dtype=np.float32))
+        parts.append(np.zeros((nv, 15), dtype=np.float32))
 
-    return np.concatenate(parts, axis=-1)  # (N, 24)
+    result[valid_idx] = np.concatenate(parts, axis=-1)
+    return result
 
 
 def extract_hand_action_from_zarr(episode_dir: str) -> tuple[np.ndarray | None, str]:
@@ -154,6 +190,9 @@ def extract_hand_action_from_zarr(episode_dir: str) -> tuple[np.ndarray | None, 
 
     if embodiment in SKIP_EMBODIMENTS:
         return None, f"skipped embodiment: {embodiment}"
+
+    fingertip_indices = (FINGERTIP_INDICES_ARIA if embodiment in ARIA_EMBODIMENTS
+                         else FINGERTIP_INDICES_MEDIAPIPE)
 
     # Detect available arrays
     has_left_kp = "left.obs_keypoints" in group
@@ -192,8 +231,10 @@ def extract_hand_action_from_zarr(episode_dir: str) -> tuple[np.ndarray | None, 
     right_kp = np.array(group["right.obs_keypoints"][:]) if has_right_kp else None
     right_wrist = np.array(group["right.obs_wrist_pose"][:]) if has_right_wrist else None
 
-    left_action = _extract_one_hand(left_wrist, left_kp, num_frames, R_w2h, t_w2h)
-    right_action = _extract_one_hand(right_wrist, right_kp, num_frames, R_w2h, t_w2h)
+    left_action = _extract_one_hand(left_wrist, left_kp, num_frames, R_w2h, t_w2h,
+                                    fingertip_indices)
+    right_action = _extract_one_hand(right_wrist, right_kp, num_frames, R_w2h, t_w2h,
+                                     fingertip_indices)
 
     action = np.concatenate([left_action, right_action], axis=-1)  # (N, 48)
     assert action.shape == (num_frames, HAND_ACTION_DIM), f"unexpected shape {action.shape}"
