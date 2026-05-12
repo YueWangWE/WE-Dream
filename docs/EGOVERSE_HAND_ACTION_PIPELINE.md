@@ -144,6 +144,19 @@ EgoVerse 的三种 embodiment 以及 EgoDex 各自有不同的缺失帧处理机
 | **Aria** | `clean_data` 删除整帧 | 有效范围内无零帧 | 无需检测（`total_frames` 截断） | N/A |
 | **Scale** | `1e9` → `0.0` 替换 | kp 全零，wp 四元数垃圾 | `obs_keypoints` 63D 全零 | head frame |
 
+#### 缺失帧输出的 24D 内容详解
+
+检测到缺失帧后，**输出的 24D 向量具体哪些维度为零？** 取决于各数据源的代码路径：
+
+| 数据源 | 缺失帧时 24D 输出 | 代码原理 |
+|---|---|---|
+| **Scale** | **全部 24D 为零**（pos=0, rot6d=0, fingertips=0） | `_extract_one_hand` 中 `result` 初始化为 `np.zeros((N, 24))`，仅对 `valid_idx`（keypoints 非全零的帧）赋值，缺失帧保持全零。即使 zarr 中 `wrist_pose` 的四元数为垃圾值（euler `1e9` 转换产物），也不会被读取——因为缺失帧整体跳过，不单独处理 wrist_pose 或 keypoints。 |
+| **MECKA** | **全部 24D 为零**（与 Scale 走同一代码路径） | 且 MECKA 的 zarr 中 keypoints 全零时 wrist_pose 也一定全零（`[0,0,0,0,0,0,0]`），两者完全同步，所以即使 fallback 到 wrist_pose 检测也是安全的。 |
+| **Aria** | **不存在缺失帧**，无零填充输出 | `clean_data` 在写 zarr 前已删除缺失帧（连图像、时间戳一起同步删除），提取时 `[:total_frames]` 截断后每帧都有真实数据。 |
+| **EgoDex** | 视 key 缺失粒度而定：**整手 key 缺失 → 24D 全零**；**个别指尖 key 缺失 → 仅该指尖 3D 为零**，手腕 pos(3D)+rot6d(6D) 仍有真实值 | `extract_hand_action_from_hdf5` 按 HDF5 key 逐关节处理：`leftHand` key 不存在则整手 24D 补零；存在时逐指尖检查 key（如 `leftThumbTip`），缺失的指尖单独补零。**注意**：ARKit 实际上不存在帧级或 key 级缺失（每帧每关节都输出有效变换矩阵），此检查纯属防御性代码。 |
+
+> **关键区别**：Scale/MECKA 的零检测在**帧级别**（逐帧判断该手是否缺失），而 EgoDex 的零检测在**关节 key 级别**（整个录制是否缺少某个关节）。Aria 完全不需要零检测。
+
 ### 2.4 四元数到 6-D 旋转的转换
 
 EgoVerse 的 `obs_wrist_pose` 格式为 `(x, y, z, qw, qx, qy, qz)`，其中四元数按 `(qw, qx, qy, qz)` 顺序（wxyz，EgoVerse/Aria 标准约定）。
@@ -674,7 +687,46 @@ print(f'parquet-video match: {len(t) == vid_frames}')
 
 经 `extract_egoverse_hand_actions.py` 提取后，48-D 手部动作已在各 embodiment 的 **RGB 相机坐标系** 下（`obs_head_pose` 对三种 embodiment 均编码了 RGB 相机位姿），只需使用各自的相机内参即可投影到视频帧上。
 
-脚本 `scripts/data/visualize_egoverse_hand_actions_on_video.py` 内置了各 embodiment 的相机内参（来源：`EgoVerse/egomimic/utils/egomimicUtils.py`），通过 `--embodiment` 参数选择：
+#### 5.4.1 各 embodiment 相机内参说明
+
+| Embodiment | 内参类型 | zarr 元数据 | 可视化脚本使用值 |
+|---|---|---|---|
+| **Aria** | **全局固定** | 不写入 `camera_intrinsics` | `egomimicUtils.py` 固定值 |
+| **MECKA** | **全局固定** | 有 per-episode `intrinsics.json`，但各 episode 基本一致 | `egomimicUtils.py` 固定值 |
+| **Scale** | **per-episode 变化** | 每条 episode 写入 `camera_intrinsics`（来自 SFS 标定） | zarr 统计均值 |
+
+**Aria 内参来源**：图像 pipeline 使用 `projectaria_tools` 将原始鱼眼图像 undistort 到线性针孔模型（`get_linear_camera_calibration`），输出固定分辨率 640×480。线性化使用硬编码焦距常数 `133.25430222 × (height/240)`，最终得到 **所有 Aria episode 共享的固定内参**：
+
+```
+fx = fy = 266.509,  cx = 320.0,  cy = 240.0  (640×480)
+```
+
+来源文件：`EgoVerse/egomimic/scripts/aria_process/aria_utils.py` → `undistort_to_linear()`；
+训练矩阵：`EgoVerse/egomimic/utils/egomimicUtils.py` → `ARIA_INTRINSICS`。
+
+**MECKA 内参来源**：MECKA 机器人的 RGB 相机有固定标定参数（原始 1920×1080），缩放到 640×360 后得到训练内参：
+
+```
+原始:  fx₀=752.471, fy₀=753.002, cx₀=961.825, cy₀=553.246  (1920×1080)
+缩放:  fx =250.824, fy =251.001, cx =320.608, cy =184.415  (640×360)
+```
+
+来源文件：`EgoVerse/egomimic/utils/egomimicUtils.py` → `MECKA_INTRINSICS`。
+zarr 转换脚本会写入 per-episode `intrinsics.json`，但实测各 episode 值基本相同（同一台机器人），训练/可视化均使用上述固定值。
+
+**Scale 内参来源**：Scale 数据来自不同的采集设备（camera rig），每个 task 的 SFS 文件包含各自的相机标定。`sfs_to_egoverse_zarr.py` 从 SFS 读取 `fx, fy, cx, cy`，按原始分辨率→640×480 缩放后写入 zarr `camera_intrinsics`。
+
+⚠ `egomimicUtils.py` 中硬编码的 `SCALE_INTRINSICS`（`fx=214.134, fy=256.968`）仅对应某一组 rig，与很多 episode 实际内参**不匹配**（差 ~23%）。我们从 50 个 Scale episode 的 zarr 元数据统计得到均值，用于可视化：
+
+```
+fx = 174.427,  fy = 209.313,  cx = 326.449,  cy = 260.790  (640×480)
+```
+
+注意：Scale 各 episode 内参有一定波动（不同 rig），统计均值用于可视化是合理近似，但投影精度不如 Aria/MECKA。
+
+#### 5.4.2 使用方法
+
+脚本 `scripts/data/visualize_egoverse_hand_actions_on_video.py` 内置了上述各 embodiment 的相机内参，通过 `--embodiment` 参数选择：
 
 | `--embodiment` | 适用数据集 | 分辨率 |
 |---|---|---|
