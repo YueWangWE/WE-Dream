@@ -381,7 +381,7 @@ export CUDA_VISIBLE_DEVICES=0
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
     --enable-dit-cache \
-    --model-path ./checkpoints/dreamzero_g1_sonic_0422_giga_wan/kept/checkpoint-5000 \
+    --model-path ./checkpoints/dreamzero_g1_sonic_throw_trash_wan/checkpoint-8500 \
     --warmup-mode both
 ```
 
@@ -394,7 +394,7 @@ export CUDA_VISIBLE_DEVICES=0
     --port 5000 \
     --enable-dit-cache \
     --include-neck \
-    --model-path ./checkpoints/dreamzero_g1_sonic_throw_trash_wan/checkpoint-5000 \
+    --model-path ./checkpoints/dreamzero_g1_sonic_throw_trash_wan/checkpoint-8500 \
     --warmup-mode both
 ```
 
