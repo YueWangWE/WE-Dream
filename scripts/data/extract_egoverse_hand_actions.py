@@ -84,17 +84,24 @@ def _extract_one_hand(
     R_w2h: np.ndarray,
     t_w2h: np.ndarray,
     fingertip_indices: list[int] | None = None,
+    outlier_threshold: float = 2.0,
 ) -> np.ndarray:
     """Extract 24-D hand action for one hand, transformed to head/device frame.
 
-    Handles zero-filled frames from upstream zarr conversion:
-    - MECKA: all-or-nothing per hand; kp+wp are all zeros when hand is missing.
-    - Scale: replaces INVALID_VALUE(1e6) with 0.0 in world frame; keypoints
-      are reliably all-zero when missing, but wrist quaternion may contain
-      garbage from euler(1e6,1e6,1e6) conversion.
-    Transforming world-frame zeros to head frame produces huge erroneous values
-    (equal to the head-to-world-origin offset).  We detect these frames via
-    all-zero keypoints and output zeros directly in head frame instead.
+    Handles two categories of bad frames:
+
+    1. **Missing frames** (zero-filled by upstream zarr conversion):
+       - MECKA: all-or-nothing per hand; kp+wp are all zeros when hand is missing.
+       - Scale: replaces INVALID_VALUE(1e6) with 0.0 in world frame; keypoints
+         are reliably all-zero when missing, but wrist quaternion may contain
+         garbage from euler(1e6,1e6,1e6) conversion.
+       Detected via all-zero keypoints; output 24D zeros in head frame.
+
+    2. **Anomalous frames** (non-zero but physically impossible positions):
+       Some Scale episodes contain tracking errors where world-frame positions
+       are extreme (e.g., hundreds of metres from head).  After world→head
+       transform, any frame whose position dims exceed ``outlier_threshold``
+       (abs) is zeroed out entirely (treated as invalid).
 
     Args:
         wrist_pose: (N, 7) xyz + quaternion(wxyz) in SLAM world frame, or None.
@@ -104,6 +111,8 @@ def _extract_one_hand(
         t_w2h: (N, 3) world-to-head translation vectors.
         fingertip_indices: 5 keypoint indices for [thumb, index, middle, ring, pinky]
             tips.  Defaults to MediaPipe ordering [4,8,12,16,20].
+        outlier_threshold: max abs value (metres) for any position dimension in
+            head frame.  Frames exceeding this are zeroed.  Set <=0 to disable.
     Returns:
         (num_frames, 24) float32 array in head/device frame.
     """
@@ -161,6 +170,18 @@ def _extract_one_hand(
         parts.append(np.zeros((nv, 15), dtype=np.float32))
 
     result[valid_idx] = np.concatenate(parts, axis=-1)
+
+    # --- Outlier detection: zero out frames with physically impossible positions ---
+    if outlier_threshold > 0:
+        pos_dims = list(range(0, 3)) + list(range(9, 24))  # wrist_pos + 5 fingertips
+        pos_vals = result[:, pos_dims]
+        is_nonzero = np.any(pos_vals != 0, axis=1)
+        max_abs = np.max(np.abs(pos_vals), axis=1)
+        outlier_mask = is_nonzero & (max_abs > outlier_threshold)
+        n_outlier = int(np.sum(outlier_mask))
+        if n_outlier > 0:
+            result[outlier_mask] = 0.0
+
     return result
 
 

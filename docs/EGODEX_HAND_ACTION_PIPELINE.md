@@ -473,24 +473,27 @@ huggingface-cli upload \
 
 数据集位于 `Boqian-Li/WAM_Psi_Egodex_dataset`，目标文件夹为 `Egodex_hand_pretrain_lerobot/`。
 
-### 方式一：hf download（简单通用）
+### 方式一：下载脚本（推荐）
+
+使用 `scripts/data/download_hf_dataset.sh`，内置自动重试和 429 降级检测（`huggingface_hub` 遇到 429 但 `local_dir` 已存在时会静默返回 exit code 0，脚本会检测此情况并继续重试）。
 
 ```bash
-# 登录（避免被限流）
+# 前置：登录 + 安装依赖
 huggingface-cli login
+pip install huggingface_hub[hf_xet]
 
-# 下载（hf_xet 已集成，自动走 Xet 协议批量传输）
-hf download Boqian-Li/WAM_Psi_Egodex_dataset \
-  --repo-type dataset \
-  --include "Egodex_hand_pretrain_lerobot/**" \
-  --local-dir /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/
+# 下载（建议在 tmux 中运行）
+bash scripts/data/download_hf_dataset.sh \
+    Boqian-Li/WAM_Psi_Egodex_dataset \
+    "Egodex_hand_pretrain_lerobot/**" \
+    /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/
 
 # 重命名（如果本地目录名需要大写 D）
 mv /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/Egodex_hand_pretrain_lerobot \
    /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data/EgoDex_hand_pretrain_lerobot
 ```
 
-> 依赖：`pip install huggingface_hub[hf_xet]`
+脚本参数：`<REPO> <INCLUDE_PATTERN> <LOCAL_DIR> [MAX_RETRIES=100] [WAIT_SECONDS=180]`
 
 ### 方式二：git sparse clone + git-xet（大量小文件最快）
 

@@ -157,6 +157,59 @@ EgoVerse 的三种 embodiment 以及 EgoDex 各自有不同的缺失帧处理机
 
 > **关键区别**：Scale/MECKA 的零检测在**帧级别**（逐帧判断该手是否缺失），而 EgoDex 的零检测在**关节 key 级别**（整个录制是否缺少某个关节）。Aria 完全不需要零检测。
 
+---
+
+#### 异常帧的处理（position outlier filtering）
+
+除了上述**缺失帧**（world frame 下 keypoints 全零），Scale 数据中还存在第二类坏帧——**异常帧**：keypoints **非零**但值物理上不可能（世界坐标距头部数百米），属于手部追踪器的跟踪错误。这类帧不会被全零检测捕获。
+
+##### 各数据源异常帧情况
+
+| 数据源 | 是否存在异常帧 | 验证方式 |
+|---|---|---|
+| **MECKA** | **无** | 全量扫描 360p stats.json，position 全局 max=1.19m，远低于阈值 |
+| **Aria** | **无** | 全量扫描 480p 全部 2420 个 episode / 1124 万帧，零异常帧 |
+| **Scale** | **有** | 全量扫描 480p 全部 17090 个 episode / 2339 万帧，发现 210 个 episode 共 6110 帧异常（左手 1784 帧 + 右手 4326 帧，占比 0.026%） |
+| **EgoDex** | **无** | ARKit 输出稳定，不存在此类追踪错误 |
+
+##### 检测与处理逻辑
+
+在 head frame 下，对**每只手**独立检查 position 维度（wrist_pos 3D + fingertips 15D = 18D）：
+
+```
+left_pos_dims  = [0:3] + [9:24]    # 18D
+right_pos_dims = [24:27] + [33:48] # 18D
+```
+
+如果某帧某手满足以下两个条件，则判定为异常帧：
+1. position 维度**不全为零**（排除已被缺失帧检测处理的帧）
+2. `max(abs(position_dims)) > threshold`（默认 threshold = **2.0m**）
+
+异常帧该手的**整个 24D 设为零**（pos + rot6d + fingertips 全部清零）。两只手独立判断，互不影响。
+
+> **为什么只检测 position 不检测 rot6d？**
+> rot6d 经过 Gram-Schmidt 正交化（`rot6d_to_matrix`）后会被强制归一化到 [-1, 1]，即使原始四元数是垃圾值，
+> 正交化后的 rot6d 也"看起来正常"。因此无法通过 rot6d 本身检测异常。但这不影响正确性——
+> position 异常的帧整手 24D 全部清零，包括 rot6d。
+
+> **阈值 2.0m 的安全性**：MECKA 全局 max position = 1.19m，Aria 全量扫描无超过 2.0m 的帧。
+> 该阈值仅影响 Scale 中真正的追踪错误帧，不会误伤正常数据。
+
+##### 代码位置
+
+- **提取时检测**（新版 extract 脚本）：`_extract_one_hand()` 末尾，参数 `outlier_threshold=2.0`
+- **后处理修复**（旧版提取数据）：`fix_egoverse_position_outliers.py`，与 extract 逻辑等价
+
+##### 与 fix 步骤的关系
+
+| fix 脚本 | 修改维度 | 是否影响异常帧检测 |
+|---|---|---|
+| `fix_rot6d` | `[3:9]`, `[27:33]`（rot6d） | **不影响**——position 维度不变 |
+| `fix_aria_fingertip` | `[9:24]`, `[33:48]`（fingertips） | **不影响**——重提取的是 zarr 合法数据，不会引入新异常 |
+
+因此 `fix_egoverse_position_outliers.py` 可在 fix_rot6d / fix_fingertip 的**前后任意时刻**运行，
+等价关系成立：**旧 extract + fix_position_outliers ≡ 新 extract（带 threshold）**。
+
 ### 2.4 四元数到 6-D 旋转的转换
 
 EgoVerse 的 `obs_wrist_pose` 格式为 `(x, y, z, qw, qx, qy, qz)`，其中四元数按 `(qw, qx, qy, qz)` 顺序（wxyz，EgoVerse/Aria 标准约定）。
@@ -243,9 +296,10 @@ R_FIX_LEFT_SCALE  = [[0, 0, -1], [0,  1,  0], [ 1,  0,  0]]  # det = +1, 与 MEC
 - `scripts/data/fix_mecka_rot6d_convention.py` — 修正 MECKA 手腕 rot6d 约定（**仅 360p MECKA**）
 - `scripts/data/fix_egoverse_480_rot6d_convention.py` — 修正 Aria/Scale 手腕 rot6d 约定（**仅 480p**，自动区分 embodiment）
 - `scripts/data/fix_aria_fingertip_indices.py` — 修正 Aria fingertip 关键点索引（**仅 480p Aria**，需访问原始 zarr）
+- `scripts/data/fix_egoverse_position_outliers.py` — 清除 Scale 异常帧（**仅 480p**，position outlier → 24D 清零）
 - `scripts/train/pretrain_hand.sh` — 预训练入口
 
-> **最短路径**：Step 1 → Step 2 → Step 2.5 → Step 3 (×2) → Step 3.5 (fix fingertip + fix rot6d) → Step 4 (GEAR) → Step 5
+> **最短路径**：Step 1 → Step 2 → Step 2.5 → Step 3 (×2) → Step 3.5 (fix fingertip + fix rot6d + fix outliers) → Step 4 (GEAR) → Step 5
 
 ---
 
@@ -560,9 +614,40 @@ python scripts/data/fix_egoverse_480_rot6d_convention.py \
 
 > 脚本自动处理单手 episode（如 `aria_left_arm`）：全零的 rot6d 不做修正，避免 NaN。
 
+### Step 3.5c: 清除 Scale 异常帧（position outlier filtering）
+
+Scale 数据中存在少量追踪错误帧——keypoints 非零但 position 值物理上不可能（距头部数百米）。
+此步骤检测并清零这些异常帧。**仅影响 Scale 数据**（Aria 和 MECKA 无异常帧）。
+
+新版 `extract_egoverse_hand_actions.py` 已内置阈值检测（`outlier_threshold=2.0`），
+用当前版本从头提取则**无需此步**。仅对旧版提取的数据需要运行后处理：
+
+```bash
+python scripts/data/fix_egoverse_position_outliers.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_480 \
+  --index_jsonl data/egoverse/index/egoverse_index_480.jsonl \
+  --manifest_dir data/egoverse/manifests/hand_action_shards \
+  --threshold 2.0
+```
+
+预览模式（只统计不修改）：
+
+```bash
+python scripts/data/fix_egoverse_position_outliers.py \
+  --data_root data/egoverse_hand_pretrain_lerobot_480 \
+  --index_jsonl data/egoverse/index/egoverse_index_480.jsonl \
+  --manifest_dir data/egoverse/manifests/hand_action_shards \
+  --threshold 2.0 \
+  --dry_run
+```
+
+> 此脚本自动构建 episode→embodiment 反向索引，输出中按 chunk 和 aria/scale 分别统计异常帧数。
+> 可在 fix_fingertip / fix_rot6d 的**前后任意时刻**运行（position 维度与 rot6d/fingertip fix 互不干扰）。
+> 等价关系：**旧 extract + fix_position_outliers ≡ 新 extract（带 threshold）**。
+
 ### Step 4: 生成 GEAR 元数据
 
-> **⚠ 必须在所有 fix 步骤（Step 3.5a/3.5b）完成后再运行**，否则 `stats.json` 中的统计量会基于未修正的数据。
+> **⚠ 必须在所有 fix 步骤（Step 3.5a/3.5b/3.5c）完成后再运行**，否则 `stats.json` 中的统计量会基于未修正的数据。
 
 **360p 子集**：
 
