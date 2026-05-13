@@ -273,6 +273,19 @@ R_FIX_LEFT_SCALE  = [[0, 0, -1], [0,  1,  0], [ 1,  0,  0]]  # det = +1, 与 MEC
 
 > Scale 的修正矩阵恰好与 MECKA 完全一致。
 
+#### 缺失整只手时 rot6d 全零与 fix 脚本行为
+
+Step 2 若判定某手 **missing**（如 MECKA/Scale：`obs_keypoints` 63D 全零），该手输出的 **整条 24D 均为零**，其中包括手腕 rot6d（左手 `[3:9]`，右手 `[27:33]`）。Aria 的 `aria_left_arm` / `aria_right_arm` 在数据中不存在的一侧同样在 parquet 里保持 **整侧 24D 为零**。
+
+后续的 rot6d→矩阵→Gram-Schmidt→再编码 rot6d 若直接作用于 **全零 6D**，会对零向量归一化产生 **0/0 → NaN**，污染 parquet 与 GEAR `stats.json`。因此 **MECKA 与 Aria/Scale 两条 rot6d fix 脚本采用同一策略**：
+
+| 脚本 | 适用数据 | 全零 rot6d（‖rot6d‖₂ ≤ 1e⁻⁶） |
+|---|---|---|
+| `fix_mecka_rot6d_convention.py` | 360p **MECKA_BIMANUAL** | **不修正**：该行 rot6d **保持全零** |
+| `fix_egoverse_480_rot6d_convention.py` | 480p **Aria（三种）/ Scale** | **同上**（脚本内 `fix_rot6d`：`norms > 1e-6` 才应用 `R @ R_fix`） |
+
+**实务**：MECKA 双眼数据中「单手 whole-hand missing」帧在入选 episode 里很少见；480p 上 **单手 episode** 中未使用的一侧整条为零，依赖上述跳过逻辑才安全。**两类脚本现已对齐**，行为一致。
+
 ### 2.6 Keypoint 排列顺序
 
 `obs_keypoints` 为 (63,) = 21 个 3D keypoint，遵循标准 MANO / Project Aria 顺序：
@@ -293,8 +306,8 @@ R_FIX_LEFT_SCALE  = [[0, 0, -1], [0,  1,  0], [ 1,  0,  0]]  # det = +1, 与 MEC
 - `scripts/data/extract_egoverse_hand_actions.py` — 提取 48-D 手部动作（仅做 world→camera 变换，**不**做 rot6d 约定修正）
 - `scripts/data/convert_30hz_manifest_to_lerobot.py` — 转 LeRobot 训练集（**共用**）
 - `scripts/data/convert_lerobot_to_gear.py` — 生成 GEAR 元数据（**共用**）
-- `scripts/data/fix_mecka_rot6d_convention.py` — 修正 MECKA 手腕 rot6d 约定（**仅 360p MECKA**）
-- `scripts/data/fix_egoverse_480_rot6d_convention.py` — 修正 Aria/Scale 手腕 rot6d 约定（**仅 480p**，自动区分 embodiment）
+- `scripts/data/fix_mecka_rot6d_convention.py` — 修正 MECKA 手腕 rot6d 约定（**仅 360p MECKA**；对 ‖rot6d‖≤1e⁻⁶ 的行跳过修正，与 480 脚本一致）
+- `scripts/data/fix_egoverse_480_rot6d_convention.py` — 修正 Aria/Scale 手腕 rot6d 约定（**仅 480p**，自动区分 embodiment；全零 rot6d 行跳过修正）
 - `scripts/data/fix_aria_fingertip_indices.py` — 修正 Aria fingertip 关键点索引（**仅 480p Aria**，需访问原始 zarr）
 - `scripts/data/fix_egoverse_position_outliers.py` — 清除 Scale 异常帧（**仅 480p**，position outlier → 24D 清零）
 - `scripts/train/pretrain_hand.sh` — 预训练入口
@@ -569,6 +582,8 @@ python scripts/data/fix_aria_fingertip_indices.py \
 Step 2 提取的 48-D 动作仅完成了 world→camera 坐标系变换，手腕 rot6d 的局部帧约定保留了各 embodiment 原始定义。此步骤按 embodiment 分别应用修正矩阵，将 rot6d 约定对齐到 EgoDex。
 
 > **⚠ 执行时机**：必须在 Step 4（GEAR 转换）**之前**运行，因为 GEAR 会计算 `stats.json`（action 的 mean/std/min/max 等），fix 后数据才能产出正确的统计量。
+>
+> **全零 rot6d（缺失整只手 / 单手 episode 未用侧）**：MECKA 与 Aria/Scale 两个脚本均 **跳过** ‖rot6d‖≤1e⁻⁶ 的行，保持全零、避免 NaN。详见 **§2.5「缺失整只手时 rot6d 全零与 fix 脚本行为」**。
 
 **MECKA（360p）**：
 
@@ -588,6 +603,7 @@ python scripts/data/fix_mecka_rot6d_convention.py \
 ```
 
 > **⚠ 仅限 MECKA 数据**：`fix_mecka_rot6d_convention.py` 使用的 `R_FIX_RIGHT`/`R_FIX_LEFT` 是专门为 MECKA 推导的，**不适用于** Aria 和 Scale。
+> **全零 rot6d**：与 480 脚本一致，缺失手的 rot6d **不作 Gram-Schmidt 修正**，保持为零。
 
 **Aria / Scale（480p）**：
 
@@ -612,7 +628,11 @@ python scripts/data/fix_egoverse_480_rot6d_convention.py \
   --dry_run
 ```
 
-> 脚本自动处理单手 episode（如 `aria_left_arm`）：全零的 rot6d 不做修正，避免 NaN。
+> **Aria**：单手 embodiment（`aria_left_arm` / `aria_right_arm`）未参与追踪的一侧，`action` 中对应半侧 24D（含 rot6d）全为零，`fix_rot6d` **跳过**这些行。
+>
+> **Scale**：条目多为双手双关键点，`missing` 帧仍为整手 24D 全零；若存在同类帧，同样被跳过。
+>
+> MECKA、Aria、Scale **三条 embodiment 路径在后处理上的约定一致**：只对「非零 norm」的 rot6d 施加 `R_fix`，详见 §2.5 表格。
 
 ### Step 3.5c: 清除 Scale 异常帧（position outlier filtering）
 
