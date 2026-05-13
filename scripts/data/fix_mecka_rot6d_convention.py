@@ -13,6 +13,8 @@ while EgoDex (ARKit) uses:
 This script applies fixed rotation matrices (R_FIX_RIGHT, R_FIX_LEFT) to the
 6D wrist rotation columns in each parquet file's 'action' column so that the
 convention matches EgoDex.
+Rows where rot6d is all-zero (missing hand; extract outputs 24D zeros for that
+hand) are skipped — unchanged — avoiding NaNs from degenerate Gram-Schmidt.
 
 Intended pipeline position: run BEFORE converting to GEAR format (Step 3.5),
 so that GEAR stats (mean/std/min/max) are computed on the corrected data.
@@ -61,10 +63,21 @@ def rotmat_to_rot6d(R: np.ndarray) -> np.ndarray:
 
 
 def fix_rot6d(rot6d: np.ndarray, R_fix: np.ndarray) -> np.ndarray:
-    """Apply convention rotation to (N, 6) rot6d block."""
-    R = rot6d_to_matrix(rot6d)        # (N, 3, 3)
-    R_fixed = R @ R_fix               # (N, 3, 3)
-    return rotmat_to_rot6d(R_fixed).astype(np.float32)  # (N, 6)
+    """Apply convention rotation to (N, 6) rot6d block.
+
+    Rows where rot6d is all-zero (missing hand from extract) are left untouched.
+    Without this guard, ``rot6d_to_matrix`` divides by zero and produces NaNs.
+    Matches ``fix_egoverse_480_rot6d_convention.fix_rot6d`` behaviour.
+    """
+    norms = np.linalg.norm(rot6d, axis=-1)
+    valid = norms > 1e-6
+    if not np.any(valid):
+        return rot6d.copy()
+    result = rot6d.copy()
+    R = rot6d_to_matrix(rot6d[valid])
+    R_fixed = R @ R_fix
+    result[valid] = rotmat_to_rot6d(R_fixed).astype(np.float32)
+    return result
 
 
 def fix_parquet(parquet_path: Path, dry_run: bool = False) -> int:
