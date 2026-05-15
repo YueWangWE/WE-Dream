@@ -6,6 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import struct
+import subprocess
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -117,11 +120,95 @@ def _read_episode_meta(zarr_json_path: Path) -> tuple[dict[str, Any], str]:
     return meta, ""
 
 
-def _pick_task_text(task_description: str, task_name: str, task: str) -> str:
+def _zstd_decompress(data: bytes) -> bytes:
+    """Decompress zstd data, trying python zstandard first, then CLI fallback."""
+    try:
+        import zstandard  # noqa: PLC0415
+
+        return zstandard.ZstdDecompressor().decompress(data)
+    except ImportError:
+        pass
+
+    with tempfile.NamedTemporaryFile(suffix=".zst", delete=False) as tmp:
+        tmp.write(data)
+        tmp_path = tmp.name
+    out_path = tmp_path + ".raw"
+    try:
+        subprocess.run(["zstd", "-d", tmp_path, "-o", out_path, "-f", "-q"], check=True)  # noqa: S603, S607
+        return Path(out_path).read_bytes()
+    finally:
+        for p in (tmp_path, out_path):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+def _read_annotations_zarr(episode_dir: Path) -> list[dict[str, Any]]:
+    """Read annotations from zarr v3 sharding_indexed array (vlen-bytes + zstd)."""
+    ann_zarr_json = episode_dir / "annotations" / "zarr.json"
+    if not ann_zarr_json.exists():
+        return []
+    try:
+        meta = json.loads(ann_zarr_json.read_text(encoding="utf-8"))
+        shape = meta.get("shape", [0])
+        if not shape or shape[0] == 0:
+            return []
+    except Exception:  # noqa: BLE001
+        return []
+
+    chunk_file = episode_dir / "annotations" / "c" / "0"
+    if not chunk_file.exists():
+        return []
+
+    try:
+        data = chunk_file.read_bytes()
+        # sharding_indexed: index at end = (n_subchunks * 2) uint64 + 4 bytes CRC32C
+        # single sub-chunk: 2 uint64 (offset, length) + 4 bytes CRC32C = 20 bytes
+        offset, length = struct.unpack("<QQ", data[-20 : -4])
+        raw = _zstd_decompress(data[offset : offset + length])
+        # vlen-bytes: 4-byte item count, then (4-byte length + payload) per item
+        n_items = struct.unpack("<I", raw[:4])[0]
+        pos = 4
+        items: list[dict[str, Any]] = []
+        for _ in range(n_items):
+            item_len = struct.unpack("<I", raw[pos : pos + 4])[0]
+            pos += 4
+            item_bytes = raw[pos : pos + item_len]
+            pos += item_len
+            try:
+                items.append(json.loads(item_bytes.decode("utf-8")))
+            except Exception:  # noqa: BLE001
+                pass
+        return items
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _annotations_to_summary(annotations: list[dict[str, Any]]) -> str:
+    """Join annotation text entries into a semicolon-separated summary string."""
+    texts = [a["text"] for a in annotations if isinstance(a, dict) and a.get("text")]
+    return "; ".join(texts) if texts else ""
+
+
+_ANNOTATION_ENRICH_EMBODIMENTS = frozenset({"scale"})
+
+
+def _pick_task_text(
+    task_description: str,
+    task_name: str,
+    task: str,
+    annotation_summary: str = "",
+    embodiment: str = "",
+) -> str:
+    base = ""
     for t in (task_description, task_name, task):
         if t and t.strip():
-            return t.strip()
-    return ""
+            base = t.strip()
+            break
+    if annotation_summary and embodiment in _ANNOTATION_ENRICH_EMBODIMENTS:
+        return f"{base}: {annotation_summary}" if base else annotation_summary
+    return base
 
 
 def _process_single_zarr(zarr_json_path_str: str) -> dict[str, Any]:
@@ -143,10 +230,15 @@ def _process_single_zarr(zarr_json_path_str: str) -> dict[str, Any]:
             "has_front_camera": False,
         }
 
+    annotations = _read_annotations_zarr(episode_dir)
+    annotation_summary = _annotations_to_summary(annotations)
+
     task_text = _pick_task_text(
         task_description=str(meta.get("task_description", "")),
         task_name=str(meta.get("task_name", "")),
         task=str(meta.get("task", "")),
+        annotation_summary=annotation_summary,
+        embodiment=str(meta.get("embodiment", "")),
     )
 
     return {
@@ -155,6 +247,8 @@ def _process_single_zarr(zarr_json_path_str: str) -> dict[str, Any]:
         "zarr_json_path": zarr_json_path_str,
         "error": error,
         "task_text": task_text,
+        "annotation_summary": annotation_summary,
+        "num_annotations": len(annotations),
         **meta,
     }
 

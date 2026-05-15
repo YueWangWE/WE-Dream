@@ -353,7 +353,7 @@ Step 2 若判定某手 **missing**（如 MECKA/Scale：`obs_keypoints` 63D 全�
 
 ## 3. 脚本总览
 
-- `scripts/data/index_egoverse_zarr_dataset.py` — 扫描 EgoVerse zarr 结构（**共用，无需重跑**）
+- `scripts/data/index_egoverse_zarr_dataset.py` — 扫描 EgoVerse zarr 结构，读取 `annotations` zarr 数组富化 task 描述（**共用，无需重跑**）
 - `scripts/data/extract_egoverse_hand_actions.py` — 提取 48-D 手部动作（仅做 world→camera 变换，**不**做 rot6d 约定修正）
 - `scripts/data/convert_30hz_manifest_to_lerobot.py` — 转 LeRobot 训练集（**共用**）
 - `scripts/data/convert_lerobot_to_gear.py` — 生成 GEAR 元数据（**共用**）
@@ -370,6 +370,18 @@ Step 2 若判定某手 **missing**（如 MECKA/Scale：`obs_keypoints` 63D 全�
 ## 4. 端到端步骤
 
 ### Step 1: 扫描 EgoVerse zarr 并生成索引（已有可跳过）
+
+除了读取 `zarr.json` 的 `task_description` / `task_name` / `task` 属性外，脚本还会尝试解码每个 episode 的 `annotations` zarr 数组（zarr v3 sharding_indexed 格式，vlen-bytes + zstd 压缩），读取其中的逐步动作标注文本。
+
+**`task_text` 富化逻辑**：仅对 **Scale** embodiment，当 `annotations` 数组包含有效数据时，自动将标注文本拼接到描述后（`_ANNOTATION_ENRICH_EMBODIMENTS = {"scale"}`）。其他 embodiment 无论 annotations 是否存在，均保持原始描述不变：
+
+| Embodiment | 原始 `task_description` | `annotations` | 富化后的 `task_text` |
+|---|---|---|---|
+| **Scale** | 短标签（如 "Sort utensils"） | 有逐步标注（17,086/17,090 有数据） | `"Sort utensils: Open the cutlery drawer; Retrieve the spoon..."` |
+| **MECKA** | VLM 描述（长短不一） | 有标注但不拼接 | 保持原描述不变 |
+| **Aria** | 短标签（如 "folding clothes"） | 空（shape=[0]） | 保持原短标签不变 |
+
+index 记录中新增两个字段：`annotation_summary`（拼接后的标注文本）和 `num_annotations`（标注条数）。
 
 ```bash
 # 默认自动使用所有 CPU 核并行（--num_workers 0），速度提升数倍
@@ -476,32 +488,47 @@ print(f'Done. Total rows: {total:,}')
 EOF
 ```
 
-### Step 2.5: 按 embodiment 分割 index（区分 360p / 480p）
+### Step 2.5: 按 embodiment 分割 index（区分 360p / 480p）+ 清理脏数据
 
-MECKA_BIMANUAL 的视频分辨率为 640×360，其余人手 embodiment（aria_*、scale）为 640×480。训练时需要分开处理，因此在转 LeRobot 之前先将 index 按 embodiment 拆分为两个文件：
+MECKA_BIMANUAL 的视频分辨率为 640×360，其余人手 embodiment（aria_*、scale）为 640×480。训练时需要分开处理，因此在转 LeRobot 之前先将 index 按 embodiment 拆分为两个文件。
+
+同时过滤掉不应进入训练的脏 episode：
+
+| 被过滤的 task | 涉及 embodiment | 数量 | 说明 |
+|---|---|---|---|
+| `"debug"` | MECKA_BIMANUAL | ~7,014 | 采集系统调试录制，平均仅 174 帧 |
+| `"N/A"` | aria_bimanual | 2 | 缺少任务标注 |
+| `"test"` | aria_bimanual / eva | 1+1 | 测试录制 |
+| `"nan"` | scale | 10 | 缺失值（Python NaN 转字符串） |
 
 ```bash
 python3 -c "
 import json
+
+DIRTY_TASKS = {'debug', 'test', 'n/a', 'na', 'nan', '', 'none', 'null'}
+
 f360 = open('data/egoverse/index/egoverse_index_360.jsonl', 'w')
 f480 = open('data/egoverse/index/egoverse_index_480.jsonl', 'w')
-n360 = n480 = 0
+n360 = n480 = n_dirty = 0
 for line in open('data/egoverse/index/egoverse_index.jsonl'):
     rec = json.loads(line)
     if rec.get('error'): continue
+    task = rec.get('task_text', '').strip().lower()
+    if task in DIRTY_TASKS:
+        n_dirty += 1; continue
     emb = rec.get('embodiment', '')
     if emb == 'MECKA_BIMANUAL':
         f360.write(line); n360 += 1
     elif emb in ('aria_bimanual', 'aria_left_arm', 'aria_right_arm', 'scale'):
         f480.write(line); n480 += 1
 f360.close(); f480.close()
-print(f'Done. 360p: {n360}, 480p: {n480}')
+print(f'Done. 360p: {n360}, 480p: {n480}, filtered dirty: {n_dirty}')
 "
 ```
 
 产出：
-- `data/egoverse/index/egoverse_index_360.jsonl`（MECKA_BIMANUAL，~41K episode）
-- `data/egoverse/index/egoverse_index_480.jsonl`（aria + scale，~19K episode）
+- `data/egoverse/index/egoverse_index_360.jsonl`（MECKA_BIMANUAL，~34.6K episode，已排除 debug）
+- `data/egoverse/index/egoverse_index_480.jsonl`（aria + scale，~19.5K episode，已排除 N/A、test）
 
 ### Step 3: 分别转 LeRobot（360p / 480p）
 
