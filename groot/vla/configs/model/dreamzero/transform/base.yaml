@@ -1,4 +1,13 @@
 # @package _global_
+#
+# 注意：此处的 index 虽名为 projector_index，但实际模型中 projector 只有 1 个
+# （wan_video_dit_action_casual_chunk.py 中 max_num_embodiments 被硬编码为 1）。
+# 这个 index 的真正用途是作为 embodiment_id 传入 collate 函数
+# （dreamzero_cotrain.py）用于匹配不同 embodiment 的 text prefix prompt。
+#
+# ⚠️ 如果两个 tag 使用相同的 index，collate 中 elif 链会按顺序匹配，
+# 排在前面的 embodiment 的 prompt 会"覆盖"排在后面的。
+# 因此需要不同 prompt 的 embodiment 必须分配不同的 index。
 
 embodiment_tag_to_projector_index:
   real_gr1_arms_only: 0
@@ -45,10 +54,10 @@ embodiment_tag_to_projector_index:
   g1_sonic: 34
   g1_sonic_neck: 36
   dream_pretrain: 35
-  dream_pretrain_egodex: 35
-  dream_pretrain_egoverse: 35
-  dream_pretrain_egoverse_360: 40 # for special prefix prompt! mecka doesn't need "a human" prefix
-  dream_pretrain_egoverse_480: 35
-  hand_pretrain_egodex: 37
-  hand_pretrain_egoverse_360: 38 # for special prefix prompt! mecka doesn't need "a human" prefix
-  hand_pretrain_egoverse_480: 39
+  dream_pretrain_egodex: 37
+  dream_pretrain_egoverse: 38
+  dream_pretrain_egoverse_360: 39 # for special prefix prompt! mecka doesn't need "a human" prefix
+  dream_pretrain_egoverse_480: 40
+  hand_pretrain_egodex: 41
+  hand_pretrain_egoverse_360: 42 # for special prefix prompt! mecka doesn't need "a human" prefix
+  hand_pretrain_egoverse_480: 43
