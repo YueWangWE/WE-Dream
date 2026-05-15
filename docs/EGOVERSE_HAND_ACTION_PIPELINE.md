@@ -298,6 +298,57 @@ Step 2 若判定某手 **missing**（如 MECKA/Scale：`obs_keypoints` 63D 全�
 
 提取时只取 5 个指尖 (indices 4, 8, 12, 16, 20)。
 
+### 2.7 全量诊断扫描结果（extract 阶段数据质量验证）
+
+为验证 Step 2 extract 输出在 fix_rot6d **之前**的数据质量，使用 `extract_egoverse_hand_actions.py --diag_only` 对全部 61,120 个 episode（MECKA 41,610 + Scale 17,090 + Aria 2,420）进行了帧级扫描，检查两类问题：
+
+#### 2.7.1 缺失帧与零填充 rot6d 统计
+
+| Embodiment | episodes | 左手 missing 帧 | 右手 missing 帧 | 左手 outlier 清零帧 | 右手 outlier 清零帧 |
+|---|---|---|---|---|---|
+| **MECKA_BIMANUAL** | 41,610 | 0 | 0 | 0 | 0 |
+| **scale** | 17,090 | 1,106,571 | 12,028 | 1,784 | 4,326 |
+| **aria** | 2,420 | 0 | 0 | 0 | 0 |
+
+说明：
+
+- **missing**：上游 zarr 中 `obs_keypoints` 63D 全零的帧，extract 输出该手 24D 保持全零。
+- **outlier 清零**：非 missing 但 head frame 下 position 维度 `max(|pos|) > 2.0m` 的帧，整手 24D 被清零。
+- **intersect（missing ∩ rot6d 全零）**：对所有 embodiment，此值与 missing 完全一致——即每个 missing 帧的 rot6d 确实为全零，extract 逻辑正确。
+
+**关键结论**：
+
+1. **MECKA 没有任何缺失帧**。之前担心的「MECKA 缺失手帧 → rot6d 全零 → fix_rot6d 做 Gram-Schmidt 产生 NaN」在逻辑上成立，但**实际数据中不会触发**。fix 脚本中 `‖rot6d‖≤1e⁻⁶` 的跳过保护是纯粹的防御性编程。
+2. **Aria 也完全干净**——`clean_data` 阶段已在写 zarr 前删除了所有缺失帧。
+3. **Scale 有大量缺失帧**（左手约 110 万帧，右手约 1.2 万帧）。左手缺失远多于右手，符合「单手操作时另一只手不在视野」的场景。另有约 6,000 帧被 outlier 阈值保护性清零。这些帧在后续 fix_rot6d 中会被 `‖rot6d‖≤1e⁻⁶` 跳过逻辑安全处理。
+
+#### 2.7.2 rot6d 维度越界检查（|dim| > 1 + 1e⁻⁵）
+
+**背景与动机**：rot6d 是旋转矩阵的前两列，每个分量的绝对值理论上不应超过 1。如果 extract 阶段就存在 `|rot6d_dim| > 1` 的异常值，后续 fix_rot6d 的 Gram-Schmidt 正交化会将其归一化回 `[-1, 1]`，从而**掩盖**问题——最终 GEAR stats 的 min/max 看起来正常，但源头数据实际有误。因此需要在 fix **之前**检查 extract 原始输出。
+
+**扫描结果**：
+
+| Embodiment | 左手 rot6d oob 帧数 | 右手 rot6d oob 帧数 |
+|---|---|---|
+| **MECKA_BIMANUAL** | 0 | 0 |
+| **scale** | 0 | 0 |
+| **aria** | 0 | 0 |
+
+**所有 embodiment 的 rot6d 维度绝对值均未超过 1 + 1e⁻⁵**。
+
+**结论**：extract 输出的 rot6d 本身就是合法的旋转矩阵分量，不存在「fix_rot6d 掩盖了源头异常」的情况。这与预期一致：rot6d 来自 `rotmat_to_rot6d(R)`，只要上游四元数是单位四元数（`quat_wxyz_to_rotmat` 保证），旋转矩阵每个元素天然满足 `|val| ≤ 1`。
+
+#### 2.7.3 综合质量总结
+
+| 检查项 | MECKA | Scale | Aria |
+|---|---|---|---|
+| 缺失帧（missing） | 无 | 左手 ~110 万帧、右手 ~1.2 万帧 | 无 |
+| 位置 outlier 清零 | 无 | 左 1,784 帧、右 4,326 帧 | 无 |
+| rot6d 越界（fix 前） | 无 | 无 | 无 |
+| NaN 风险（fix 后） | 无 | 无（缺失帧 rot6d 被跳过） | 无 |
+
+> **诊断脚本用法**：`extract_egoverse_hand_actions.py` 支持 `--diag_only`（只扫 zarr 做诊断、不写 parquet），并行时各 shard 自动写入 `shard_*.extract_diag.json`，跑完后用 `--merge_diag_json_only` 合并全部 shard 的统计。详见脚本 `--help`。
+
 ---
 
 ## 3. 脚本总览
