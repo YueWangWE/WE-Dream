@@ -47,8 +47,8 @@ embodiment_tag_to_projector_index:
   dream_pretrain: 35
   dream_pretrain_egodex: 35
   dream_pretrain_egoverse: 35
-  dream_pretrain_egoverse_360: 35
+  dream_pretrain_egoverse_360: 40 # for special prefix prompt! mecka doesn't need "a human" prefix
   dream_pretrain_egoverse_480: 35
-  hand_pretrain_egodex: 36
-  hand_pretrain_egoverse_360: 36
-  hand_pretrain_egoverse_480: 36
+  hand_pretrain_egodex: 37
+  hand_pretrain_egoverse_360: 38 # for special prefix prompt! mecka doesn't need "a human" prefix
+  hand_pretrain_egoverse_480: 39

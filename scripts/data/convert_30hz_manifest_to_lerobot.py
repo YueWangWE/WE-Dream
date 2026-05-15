@@ -83,9 +83,9 @@ def parse_args() -> argparse.Namespace:
         default=1,
         help="Multi-node sharding: total number of shards. Each node processes episodes where global episode_idx %% num_shards == shard_idx.",
     )
-    parser.add_argument("--train_ratio", type=float, default=0.98, help="Train split ratio.")
-    parser.add_argument("--val_ratio", type=float, default=0.01, help="Val split ratio.")
-    parser.add_argument("--test_ratio", type=float, default=0.01, help="Test split ratio.")
+    parser.add_argument("--train_ratio", type=float, default=1.0, help="Train split ratio.")
+    parser.add_argument("--val_ratio", type=float, default=0.0, help="Val split ratio.")
+    parser.add_argument("--test_ratio", type=float, default=0.0, help="Test split ratio.")
     parser.add_argument(
         "--task_text_fallback",
         default="pretrain with latent actions",
@@ -956,7 +956,7 @@ def _iter_index_as_manifest_batches(
             ep_uid = str(rec["episode_uid"])
             src_val = rec.get("mp4_path", "") if frame_source_is_mp4 else rec.get("episode_dir", "")
             # Pick task text (EgoDex uses task/active_prompt, EgoVerse uses task_text).
-            task = rec.get("task_text", "") or rec.get("task", "") or rec.get("active_prompt", "")
+            task = rec.get("task_text", "") or rec.get("active_prompt", "") or rec.get("task", "")
 
             # Yield batch before starting a new episode if batch is full.
             if ep_uid not in batch_eps and len(batch_eps) >= episode_batch_size and rows:
