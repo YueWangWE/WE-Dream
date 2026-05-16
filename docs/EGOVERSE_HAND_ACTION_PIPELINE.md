@@ -1034,3 +1034,75 @@ bash scripts/data/upload_egodex_chunked.sh \
 - 建议在 tmux 中运行，上传 42 个 chunk（360p）预计需要数小时。
 - 每个 chunk 上传失败会自动重试最多 5 次（指数退避），无需手动干预。
 - `--start-chunk` 可用于断点续传，已上传的 chunk 重复上传不会出错（HuggingFace 会覆盖相同路径的文件）。
+
+---
+
+## 9. 上传/下载数据集到 ModelScope
+
+### 上传
+
+使用 `modelscope upload` CLI，将本地 LeRobot 数据集目录上传为仓库中的一个子文件夹。
+
+**360p MECKA_BIMANUAL 上传**：
+
+```bash
+modelscope upload Boqian_Li/Psi_Brain_Egoverse_dataset \
+  /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data_v2/EgoVerse_hand_pretrain_lerobot_mecka_bimanual_360 \
+  EgoVerse_hand_pretrain_lerobot_mecka_bimanual_360 \
+  --repo-type dataset \
+  --token <YOUR_MODELSCOPE_TOKEN> \
+  --max-workers 32 \
+  --endpoint modelscope.ai
+```
+
+**480p Aria Scale 上传**：
+
+```bash
+modelscope upload Boqian_Li/Psi_Brain_Egoverse_dataset \
+  /mnt/beegfs/datasets/boqianli/liboqian_data/WAM_processed_data_v2/EgoVerse_hand_pretrain_lerobot_aria_scale_480 \
+  EgoVerse_hand_pretrain_lerobot_aria_scale_480 \
+  --repo-type dataset \
+  --token <YOUR_MODELSCOPE_TOKEN> \
+  --max-workers 32 \
+  --endpoint modelscope.ai
+```
+
+参数说明：
+- 第一个位置参数：ModelScope 仓库 ID
+- 第二个位置参数：本地目录路径
+- 第三个位置参数：上传到仓库中的目标子文件夹名
+- `--max-workers 32`：32 路并行上传，加快速度
+
+### 下载
+
+使用 `modelscope download` CLI，从仓库中只下载指定子文件夹（不下载仓库根目录的其他内容）。
+
+**下载 360p MECKA_BIMANUAL**：
+
+```bash
+modelscope download \
+  --dataset Boqian_Li/Psi_Brain_Egoverse_dataset \
+  --include 'EgoVerse_hand_pretrain_lerobot_mecka_bimanual_360/**' \
+  --local_dir /mnt/beegfs/datasets/gt_wam_data/EgoVerse_hand_pretrain_lerobot_mecka_bimanual_360 \
+  --token <YOUR_MODELSCOPE_TOKEN> \
+  --endpoint modelscope.ai \
+  --max-workers 128
+```
+
+**下载 480p Aria Scale**：
+
+```bash
+modelscope download \
+  --dataset Boqian_Li/Psi_Brain_Egoverse_dataset \
+  --include 'EgoVerse_hand_pretrain_lerobot_aria_scale_480/**' \
+  --local_dir /mnt/beegfs/datasets/gt_wam_data/EgoVerse_hand_pretrain_lerobot_aria_scale_480 \
+  --token <YOUR_MODELSCOPE_TOKEN> \
+  --endpoint modelscope.ai \
+  --max-workers 128
+```
+
+参数说明：
+- `--dataset`：ModelScope 数据集仓库 ID
+- `--include 'folder/**'`：glob 模式，只匹配指定子文件夹下的所有文件
+- `--local_dir`：下载到本地的目标路径（按需修改）
+- `--max-workers 128`：128 路并行下载，大幅加快速度（默认 8，下载方向可以开很大）
