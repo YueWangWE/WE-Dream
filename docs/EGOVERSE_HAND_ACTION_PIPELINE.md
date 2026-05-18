@@ -1043,6 +1043,15 @@ bash scripts/data/upload_egodex_chunked.sh \
 
 使用 `modelscope upload` CLI，将本地 LeRobot 数据集目录上传为仓库中的一个子文件夹。
 
+> **文件数量限制**：`modelscope upload` 默认限制单次上传最多 100,000 个文件（`UPLOAD_MAX_FILE_COUNT`）和单个目录最多 50,000 个文件（`UPLOAD_MAX_FILE_COUNT_IN_DIR`）。LeRobot 数据集的文件数量通常远超此限（如 EgoDex 约 32 万文件），需要通过环境变量提高上限：
+>
+> ```bash
+> export UPLOAD_MAX_FILE_COUNT=1000000
+> export UPLOAD_MAX_FILE_COUNT_IN_DIR=1000000
+> ```
+>
+> 这两个变量在 `modelscope/hub/constants.py` 中通过 `os.environ.get()` 读取，设置后对当前 shell 的所有 `modelscope upload` 命令生效。
+
 **360p MECKA_BIMANUAL 上传**：
 
 ```bash
