@@ -292,22 +292,27 @@ def _load_latent_table(path: Path, episode_uids: set[str] | None = None) -> pd.D
             if miss:
                 raise KeyError(f"latent table missing columns: {sorted(miss)}")
 
+            import pyarrow.compute as pc  # type: ignore
+
             ep_buf: list[str] = []
             src_buf: list[int] = []
             lat_buf: list[Any] = []
             keep = set(str(x) for x in episode_uids)
+            keep_arr = pa.array(sorted(keep), type=pa.string())
             for rb in pf.iter_batches(
                 batch_size=200000, columns=["episode_uid", "src_frame_idx", latent_col]
             ):
                 tb = pa.Table.from_batches([rb])
-                eps = [str(x) for x in tb.column("episode_uid").to_pylist()]
-                srcs = tb.column("src_frame_idx").to_pylist()
-                lats = tb.column(latent_col).to_pylist()
-                for ep, src, lat in zip(eps, srcs, lats):
-                    if ep in keep:
-                        ep_buf.append(ep)
-                        src_buf.append(int(src))
-                        lat_buf.append(lat)
+                # Filter at the Arrow level BEFORE materializing. Previously every
+                # batch did .to_pylist() on the whole shard's latent column (42M
+                # rows x 32 floats) just to keep ~5% -> minutes per batch. Now we
+                # only materialize the kept rows.
+                tb = tb.filter(pc.is_in(tb.column("episode_uid"), value_set=keep_arr))
+                if tb.num_rows == 0:
+                    continue
+                ep_buf.extend(str(x) for x in tb.column("episode_uid").to_pylist())
+                src_buf.extend(int(x) for x in tb.column("src_frame_idx").to_pylist())
+                lat_buf.extend(tb.column(latent_col).to_pylist())
             df = pd.DataFrame(
                 {
                     "episode_uid": ep_buf,
@@ -861,7 +866,7 @@ def _convert_one_episode(task: dict[str, Any]) -> dict[str, Any]:
             "episode_index": np.full(t, episode_idx, dtype=np.int64),
             "frame_index": np.arange(t, dtype=np.int64),
             "index": np.arange(global_index_start, global_index_start + t, dtype=np.int64),
-            "task_index": np.zeros(t, dtype=np.int64),
+            "task_index": np.full(t, int(task.get("task_index", 0)), dtype=np.int64),
             "source_episode_uid": [str(ep_uid)] * t,
         }
     )
@@ -924,6 +929,39 @@ def _build_uid_to_idx_map(index_path: Path, source_col: str) -> dict[str, int]:
             if ep_uid not in uid_to_idx:
                 uid_to_idx[ep_uid] = len(uid_to_idx)
     return uid_to_idx
+
+
+def _build_task_to_idx_map(index_path: Path, source_col: str, fallback: str) -> dict[str, int]:
+    """Deterministic task_text -> task_index, identical on every node/shard.
+
+    Mirrors _build_uid_to_idx_map's filter+order exactly, and derives each
+    episode's task string the same way the manifest builder + _pick_task_text
+    do (task_text|active_prompt|task, else fallback). First-encounter order, so
+    multi-node runs assign consistent task_index and tasks.jsonl/total_tasks
+    are complete regardless of which shard writes them.
+    """
+    frame_source_is_mp4 = source_col == "mp4_path"
+    task_to_idx: dict[str, int] = {}
+    with index_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if rec.get("error"):
+                continue
+            n = int(rec.get("num_frames", -1))
+            if n <= 0 or n < 50:
+                continue
+            if frame_source_is_mp4 and not rec.get("mp4_exists", False):
+                continue
+            if not frame_source_is_mp4 and not rec.get("has_front_camera", False):
+                continue
+            task = rec.get("task_text", "") or rec.get("active_prompt", "") or rec.get("task", "")
+            key = str(task) if str(task).strip() != "" else fallback
+            if key not in task_to_idx:
+                task_to_idx[key] = len(task_to_idx)
+    return task_to_idx
 
 
 def _iter_index_as_manifest_batches(
@@ -1066,10 +1104,13 @@ def main() -> None:
     # All paths (normal + fast-skip + multi-shard) use this map so episode_idx
     # is fully reproducible across runs and never drifts.
     uid_to_idx: dict[str, int] = {}
+    task_to_idx: dict[str, int] = {}
     if args.index_jsonl is not None:
         print("[stage] building deterministic episode_idx map from index JSONL...")
         uid_to_idx = _build_uid_to_idx_map(index_path, source_col)
         print(f"[stage] uid_to_idx map: {len(uid_to_idx)} episodes")
+        task_to_idx = _build_task_to_idx_map(index_path, source_col, args.task_text_fallback)
+        print(f"[stage] task_to_idx map: {len(task_to_idx)} unique tasks")
     print("[stage] loading manifest...")
     if args.index_jsonl is not None:
         # Fast path: expand index JSONL directly (skip Step 2).
@@ -1102,6 +1143,25 @@ def main() -> None:
     total_joined_rows = 0
     batch_idx = 0
     processed_idxs: list[int] = []  # idxs actually re-encoded (not resume-skipped)
+    # Deterministic global task map (index mode): all nodes/shards share the
+    # same task_text -> task_index, so multi-node runs stay consistent and
+    # tasks.jsonl/total_tasks are complete no matter which shard writes them.
+    # Legacy per-process registry (rebuilt from parquets on resume) is used
+    # only in manifest mode where there is no index to derive the map from.
+    task_registry: dict[str, int] = dict(task_to_idx)
+    if not task_registry and args.resume and (out_root / "data").exists():
+        import pyarrow.parquet as _pq  # noqa: PLC0415
+        print("[stage] resume: scanning existing parquets to rebuild task_registry...")
+        for _pp in sorted((out_root / "data").rglob("episode_*.parquet")):
+            try:
+                _col = _pq.read_table(_pp, columns=["annotation.task"]).column("annotation.task").to_pylist()
+                if _col:
+                    _txt = str(_col[0]).strip()
+                    if _txt not in task_registry:
+                        task_registry[_txt] = len(task_registry)
+            except Exception:  # noqa: BLE001
+                pass
+        print(f"[stage] resume: rebuilt task_registry with {len(task_registry)} unique tasks")
 
     for mf in manifest_batches:
         if args.max_episodes is not None and total_episodes >= int(args.max_episodes):
@@ -1119,6 +1179,22 @@ def main() -> None:
         mf["episode_uid"] = mf["episode_uid"].astype(str)
         mf["src_frame_idx"] = mf["src_frame_idx"].astype(int)
         mf[source_col] = mf[source_col].astype(str)
+
+        # Multi-node: drop other shards' episodes up front so latent load, join,
+        # and conversion all operate on this node's 1/num_shards slice only.
+        # episode_idx comes from the deterministic uid_to_idx map, so this is
+        # exactly the set this node would convert anyway (no output change).
+        if uid_to_idx and int(args.num_shards) > 1:
+            _ns, _si = int(args.num_shards), int(args.shard_idx)
+            _shard_mask = mf["episode_uid"].map(
+                lambda u: (u in uid_to_idx) and (uid_to_idx[u] % _ns == _si)
+            )
+            mf = mf[_shard_mask].reset_index(drop=True)
+            if mf.empty:
+                print(f"[stage] batch {batch_idx}: no shard-{_si} episodes, skip")
+                batch_idx += 1
+                continue
+
         total_manifest_rows += int(len(mf))
 
         keep_episode_uids = set(mf["episode_uid"].astype(str).drop_duplicates().tolist())
@@ -1219,7 +1295,8 @@ def main() -> None:
                         "video_key": args.video_key,
                         "state_dim": int(args.state_dim),
                         "chunk_size": int(args.chunk_size),
-                        "task_text": _pick_task_text(ep_df, args.task_text_fallback),
+                        "task_text": (_ep_task_text := _pick_task_text(ep_df, args.task_text_fallback)),
+                        "task_index": task_registry.setdefault(_ep_task_text, len(task_registry)),
                         "resume": bool(args.resume),
                     }
                 )
@@ -1311,7 +1388,7 @@ def main() -> None:
         "robot_type": "dream",
         "total_episodes": int(total_episodes),
         "total_frames": int(total_frames),
-        "total_tasks": 1,
+        "total_tasks": max(1, len(task_registry)),
         "fps": float(args.fps),
         "splits": _build_splits(total_episodes, args.train_ratio, args.val_ratio, args.test_ratio),
         "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
@@ -1342,6 +1419,12 @@ def main() -> None:
     }
     with (out_root / "meta" / "info.json").open("w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
+
+    tasks_jsonl = out_root / "meta" / "tasks.jsonl"
+    with tasks_jsonl.open("w", encoding="utf-8") as f:
+        for task_text, task_idx in sorted(task_registry.items(), key=lambda x: x[1]):
+            f.write(json.dumps({"task_index": task_idx, "task": task_text}, ensure_ascii=False) + "\n")
+    print(f"  tasks.jsonl: {len(task_registry)} unique tasks -> {tasks_jsonl}")
 
     print("[convert_30hz_manifest_to_lerobot] done")
     print(f"  manifest_rows: {total_manifest_rows}")

@@ -55,6 +55,19 @@ def parse_args() -> argparse.Namespace:
         help="Number of parallel workers for reading zarr metadata. "
         "0 = auto (use all CPU cores), 1 = serial (no multiprocessing).",
     )
+    parser.add_argument(
+        "--filter_bad_tasks",
+        action="store_true",
+        default=True,
+        help="Exclude episodes whose task_text is empty or matches bad patterns "
+        "(n/a, test, debug, unknown). Enabled by default.",
+    )
+    parser.add_argument(
+        "--no_filter_bad_tasks",
+        dest="filter_bad_tasks",
+        action="store_false",
+        help="Disable bad-task filtering (include all episodes regardless of task_text).",
+    )
     return parser.parse_args()
 
 
@@ -324,14 +337,32 @@ def main() -> None:
             embodiment = str(rec.get("embodiment", ""))
             embodiment_counts[embodiment] = embodiment_counts.get(embodiment, 0) + 1
 
+    _BAD_TASK_PATTERNS: frozenset[str] = frozenset({"", "n/a", "test", "debug", "unknown", "null", "none"})
+
+    filtered_count = 0
+    if args.filter_bad_tasks:
+        kept: list[dict[str, Any]] = []
+        for rec in records:
+            task_text = str(rec.get("task_text", "")).strip().lower()
+            if task_text in _BAD_TASK_PATTERNS:
+                filtered_count += 1
+            else:
+                kept.append(rec)
+        records = kept
+        _pat_display = ", ".join(sorted(p if p else "<empty>" for p in _BAD_TASK_PATTERNS))
+        print(f"[index_egoverse_zarr_dataset] filtered {filtered_count} bad-task episodes "
+              f"({_pat_display}); keeping {len(records)}")
+
     summary = {
         "egoverse_root": str(root),
         "num_episodes": total,
         "num_records": len(records),
+        "num_filtered_bad_task": filtered_count,
         "num_error_records": bad_count,
         "num_has_front_camera": has_front_count,
         "embodiment_counts": dict(sorted(embodiment_counts.items())),
         "recursive": bool(args.recursive),
+        "filter_bad_tasks": bool(args.filter_bad_tasks),
     }
 
     out_json = Path(args.output_json)

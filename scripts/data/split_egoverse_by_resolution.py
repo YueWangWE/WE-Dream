@@ -27,6 +27,13 @@ def main():
     ap.add_argument("--video_key", default="front")
     ap.add_argument("--chunk_size", type=int, default=1000)
     ap.add_argument("--apply", action="store_true", help="Actually move files (default: dry-run)")
+    ap.add_argument(
+        "--dst_name_template",
+        default=None,
+        help="Template for output dir names. Use {h} for height, {w} for width, {base} for "
+        "src.name. E.g. 'dreamzero-egoverse-{h}-pretrain'. "
+        "Default: '{base}_{h}' (legacy behaviour).",
+    )
     args = ap.parse_args()
 
     src = Path(args.src)
@@ -61,9 +68,11 @@ def main():
     # 2. Plan destination dirs
     base_name = src.name  # e.g. egoverse_latent_pretrain_lerobot
     parent = src.parent
+    name_template = args.dst_name_template or "{base}_{h}"
     dst_by_group: dict[tuple[int, int], Path] = {}
     for (w, h), _ in groups.items():
-        dst = parent / f"{base_name}_{h}"
+        dst_name = name_template.format(base=base_name, h=h, w=w)
+        dst = parent / dst_name
         dst_by_group[(w, h)] = dst
         print(f"  -> {dst}")
 
@@ -104,7 +113,25 @@ def main():
             src_f = meta_src / f
             if src_f.exists():
                 shutil.copy2(src_f, meta_dst / f)
-        print(f"[split] copied meta shell to {meta_dst} (stats.json / episodes.jsonl need to be recomputed)")
+        # info.json.features.*.shape is resolution-specific but src had ONE
+        # resolution baked in. Rewrite every video feature's shape to THIS
+        # group's actual (h, w); compact/GEAR never touch features.shape, and
+        # GEAR reads shape from here without probing the mp4, so an unfixed
+        # value would silently mislabel the lower-res split.
+        info_p = meta_dst / "info.json"
+        if info_p.exists():
+            info = json.loads(info_p.read_text())
+            for feat in info.get("features", {}).values():
+                if feat.get("dtype") == "video":
+                    old = feat.get("shape", [h, w, 3])
+                    ch = old[2] if isinstance(old, list) and len(old) >= 3 else 3
+                    feat["shape"] = [h, w, ch]
+            info_p.write_text(json.dumps(info, indent=2))
+        print(
+            f"[split] copied meta shell to {meta_dst}, set video shape -> "
+            f"[{h}, {w}, 3] (stats.json / episodes.jsonl need recomputing; "
+            f"run reconcile_lerobot_info.py after GEAR for total_tasks)"
+        )
 
     print("[split] done. Source untouched.")
     print("[split] Next steps per output dir:")

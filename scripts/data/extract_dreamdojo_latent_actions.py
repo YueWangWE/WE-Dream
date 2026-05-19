@@ -99,6 +99,13 @@ def parse_args() -> argparse.Namespace:
         help="Total number of shards for parallel extraction.",
     )
     parser.add_argument(
+        "--episode_list",
+        default=None,
+        help="Path to a text file with episode_uids (one per line). If set, only "
+        "these episodes are processed; --shard_idx/--num_shards are ignored for "
+        "filtering. Used by redistribute_lam_remaining.py to rebalance stragglers.",
+    )
+    parser.add_argument(
         "--parquet_chunk_rows",
         type=int,
         default=50000,
@@ -287,9 +294,10 @@ class ZarrFrontReader:
         if "images.front_1" not in self._group:
             raise KeyError(f"{episode_dir} missing images.front_1")
         self._images = self._group["images.front_1"]
+        self._cache: list = list(self._images[:])
 
     def read_frame(self, frame_idx: int) -> np.ndarray:
-        frame_item = self._images[int(frame_idx)]
+        frame_item = self._cache[int(frame_idx)]
         return _jpeg_item_to_bgr(frame_item, frame_idx)
 
 
@@ -548,6 +556,19 @@ def main() -> None:
     parts_dir = out_pq.parent / (out_pq.stem + "_parts")
     effective_stride = args.stride if args.stride is not None else 1
 
+    # Optional explicit episode allow-list (overrides shard-hash filtering).
+    episode_filter: set[str] | None = None
+    if args.episode_list is not None:
+        _elp = Path(args.episode_list)
+        if not _elp.exists():
+            raise FileNotFoundError(f"episode_list not found: {_elp}")
+        episode_filter = {
+            ln.strip()
+            for ln in _elp.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        }
+        print(f"[episode_list] loaded {len(episode_filter)} episode_uids from {_elp}")
+
     # Collect already-done episodes for resume.
     done_eps: set[str] = set()
     if args.resume:
@@ -604,7 +625,10 @@ def main() -> None:
                     if args.frame_source == "egoverse_zarr" and not rec.get("has_front_camera", False):
                         continue
                     ep_uid = str(rec["episode_uid"])
-                    if not _in_shard(ep_uid):
+                    if episode_filter is not None:
+                        if ep_uid not in episode_filter:
+                            continue
+                    elif not _in_shard(ep_uid):
                         continue
                     if ep_uid in done_eps:
                         continue
@@ -622,6 +646,8 @@ def main() -> None:
             src_col = "mp4_path" if args.frame_source == "mp4" else "episode_dir"
             for ep_uid, ep_df in manifest_df.groupby("episode_uid", sort=True):
                 ep_uid = str(ep_uid)
+                if episode_filter is not None and ep_uid not in episode_filter:
+                    continue
                 if ep_uid in done_eps:
                     continue
                 ep_df = ep_df.sort_values("src_frame_idx")
