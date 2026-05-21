@@ -27,6 +27,16 @@ from gear_sonic.utils.teleop.zmq.zmq_planner_sender import (
     build_command_message,
     pack_pose_message,
 )
+from encoder_client import EncoderClient
+
+# Joint order conversion: WBC publishes in Mujoco order, encoder expects IsaacLab order
+_MUJOCO_TO_ISAACLAB_DOF = np.array(
+    [0, 6, 12, 1, 7, 13, 2, 8, 14, 3, 9, 15, 22, 4, 10, 16, 23, 5, 11, 17, 24, 18, 25, 19, 26, 20, 27, 21, 28],
+    dtype=np.int32,
+)
+
+def _mujoco29_to_isaaclab29(qpos: np.ndarray) -> np.ndarray:
+    return np.asarray(qpos, dtype=np.float32).reshape(29)[_MUJOCO_TO_ISAACLAB_DOF].copy()
 
 # Policy client imports
 try:
@@ -40,6 +50,9 @@ except ImportError:
 # ──────────────────────────────────────────────────────────────────────────────
 # Configuration
 # ──────────────────────────────────────────────────────────────────────────────
+
+# Encoder model path
+ENCODER_MODEL = os.path.join(_GROOT_ROOT, "gear_sonic_deploy/policy/release/model_encoder.onnx")
 
 # RealSense camera configuration
 REALSENSE_HOST = "192.168.123.164"
@@ -55,9 +68,17 @@ DEFAULT_ZMQ_HOST = "*"
 DEFAULT_ZMQ_PORT = 5556
 DEFAULT_ZMQ_TOPIC = "pose"
 
+# Neck publisher configuration (to G1 NeckMotor, matches pose_publisher.py wire format)
+DEFAULT_NECK_PUB_HOST = "*"
+DEFAULT_NECK_PUB_PORT = 5570
+
+# Neck state subscriber (ZMQ SUB ← realsense_server.py on the robot, port 5560)
+# JSON `[yaw_rad, pitch_rad]` of the Dynamixel present-position read each tick.
+DEFAULT_NECK_STATE_ZMQ = "tcp://192.168.123.164:5560"
+
 # Policy server configuration
 DEFAULT_POLICY_HOST = "localhost"
-DEFAULT_POLICY_PORT = 8014
+DEFAULT_POLICY_PORT = 5000
 
 # Control frequencies
 FREQ_POLICY = 30  # Hz - frequency to query policy server
@@ -73,17 +94,22 @@ FSQ_STEP = 0.0625  # = 1/16
 FSQ_LEVELS = 21 
 
 # Action configuration
-RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
-                                                     # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
+RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1]
 ACTION_HORIZON = 24
 
-    # g1_sonic action layout: hand_joints(14) + token(64) = 78
-    # g1_sonic_neck action layout: hand_joints(14) + neck(2) + token(64) = 80
+# g1_sonic action layout (default):     hand_joints(14) + token(64)         = 78
+# g1_sonic action layout (--include-neck): hand_joints(14) + neck(2) + token(64) = 80
 ACTION_DIM_DEFAULT = 78
 ACTION_DIM_NECK = 80
+HAND_DIM = 14
+NECK_DIM = 2
+TOKEN_DIM = 64
 
 # Image buffer
 IMAGE_BUFFER_SIZE = 100
+
+TASK_PROMPT = "grasp the white paper cup and pour water into the kettle"
+# TASK_PROMPT = "grasp the red box and place it into the orange box"
 
 def fsq_quantize(continuous_value, fsq_min=FSQ_MIN, fsq_max=FSQ_MAX, fsq_step=FSQ_STEP):
     clipped = np.clip(continuous_value, fsq_min, fsq_max)
@@ -112,6 +138,42 @@ class RSCamera:
         rgb_array = np.frombuffer(rgb_bytes, np.uint8)
         rgb_image = cv2.imdecode(rgb_array, cv2.IMREAD_COLOR)
         return rgb_image
+
+    def close(self):
+        if self.socket:
+            self.socket.close()
+        if self.context:
+            self.context.term()
+
+
+class ZedNeckCamera:
+    """ZED ego camera client for the neck-mounted ZED (--include-neck mode).
+
+    Connects to realsense_server.py running with `--zed-only --enable-neck-motor`
+    (the neck-mounted ZED on the robot, bound at tcp://192.168.123.164:5558).
+    The server reply is a 4-part multipart message:
+      [ego_rgb_jpeg, ego_stereo_jpeg, left_wrist_jpeg, right_wrist_jpeg]
+    Only ego_rgb (slot 0) is consumed here — the receive pattern mirrors
+    g1_data_server.py's RealSenseClient.
+    """
+
+    def __init__(self, host=REALSENSE_HOST, port=REALSENSE_PORT):
+        self.context = zmq.Context()
+        self.socket = self.context.socket(zmq.REQ)
+        self.socket.connect(f"tcp://{host}:{port}")
+        print(f"[ZedNeckCamera] Connected to {host}:{port}")
+
+    def get_frame(self):
+        """Get BGR ego frame from the neck-mounted ZED."""
+        self.socket.send(b"get_frame")
+        parts = self.socket.recv_multipart()
+        while len(parts) < 4:
+            parts.append(b"")
+        ego_rgb_jpeg = parts[0]
+        if not ego_rgb_jpeg:
+            return None
+        arr = np.frombuffer(ego_rgb_jpeg, dtype=np.uint8)
+        return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
     def close(self):
         if self.socket:
@@ -163,10 +225,7 @@ class WBCStateReader:
                         "qpos": np.array(data["body_q_measured"], dtype=np.float32),
                         "left_hand_q": np.array(data.get("left_hand_q_measured", [0]*7), dtype=np.float32),
                         "right_hand_q": np.array(data.get("right_hand_q_measured", [0]*7), dtype=np.float32),
-                        # TODO(neck): replace "neck_q_measured" with the real field name on the
-                        #             WBC publisher. Falls back to zeros so --include-neck does
-                        #             not crash when the publisher hasn't been updated yet.
-                        "neck": np.array(data.get("neck_q_measured", [0]*2), dtype=np.float32),
+                        "base_quat": np.array(data["base_quat_measured"], dtype=np.float32),
                     }
             except zmq.Again:
                 pass
@@ -181,7 +240,7 @@ class WBCStateReader:
     def get_state(self):
         """
         Returns state dict or None if no data yet.
-        State includes: qpos(29), left_hand_q(7), right_hand_q(7)
+        State includes: qpos(29), left_hand_q(7), right_hand_q(7), base_quat(4, wxyz)
         """
         with self._lock:
             if self._latest is None:
@@ -190,14 +249,21 @@ class WBCStateReader:
             qpos = self._latest["qpos"].copy()
             left_hand_q = self._latest["left_hand_q"].copy()
             right_hand_q = self._latest["right_hand_q"].copy()
-            neck = self._latest.get("neck", np.zeros(2, dtype=np.float32)).copy()
+            base_quat = self._latest["base_quat"].copy()
 
             return {
                 "qpos": qpos,
                 "left_hand_q": left_hand_q,
                 "right_hand_q": right_hand_q,
-                "neck": neck,
+                "base_quat": base_quat,
             }
+
+    def get_base_quat(self):
+        """Returns current robot base quaternion (w,x,y,z) or None if no data yet."""
+        with self._lock:
+            if self._latest is None:
+                return None
+            return self._latest["base_quat"].copy()
 
     def close(self):
         self._stop.set()
@@ -217,38 +283,38 @@ class TokenPublisher:
         self._topic = topic
         self._frame_index = 0
         self._include_neck = include_neck
+        # In neck mode the action layout is hand(14) + neck(2) + token(64),
+        # so the token slice starts at index 16 rather than 14. The neck
+        # 2-dim slot itself is forwarded on a separate channel (NeckPublisher),
+        # not in this Protocol v4 message.
+        self._token_start = HAND_DIM + (NECK_DIM if include_neck else 0)
 
     def send_command(self, start=False, stop=False, planner=False):
         msg = build_command_message(start=start, stop=stop, planner=planner)
         self._socket.send(msg)
         print(f"[TokenPublisher] Command: start={start} stop={stop} planner={planner}")
 
-    def publish_token(self, action):
+    def publish_token(self, action, body_quat_w=None):
         """
         Publish action-only message (Protocol v4).
 
         Args:
-            action: np.ndarray of shape
-                - (78,) when include_neck=False  (hand_joints[14] + token[64])
-                - (80,) when include_neck=True   (hand_joints[14] + neck[2] + token[64])
+            action: np.ndarray of shape (78,) (default) or (80,) (--include-neck).
+                    Default layout: hand_joints(14) + token(64).
+                    Neck layout:    hand_joints(14) + neck(2) + token(64).
+                    Hand slice is always [:14]; token slice starts at self._token_start.
+            body_quat_w: optional np.ndarray of shape (4,) or (1,4), (w,x,y,z).
+                         If provided, included in message so WBC holds current heading.
         """
         action = action.reshape(1, -1)
-        if self._include_neck:
-            # Layout: hand[0:14] + neck[14:16] + token[16:80]
-            token = action[:, 16:]
-            # TODO(neck): the current Protocol v4 message has no neck slot. Decide whether to
-            #             extend pack_pose_message with a "neck_joints" field, route the neck
-            #             through a separate channel, or drop it before publishing. For now
-            #             we forward only hand_joints + token so the downstream WBC stays
-            #             unchanged; the neck values are kept in `_last_neck` for inspection.
-            self._last_neck = action[:, 14:16]
-        else:
-            token = action[:, 14:]
+        token_start = self._token_start
         pose_data = {
-            "token_state": token, # (1, 64)
-            "left_hand_joints": action[:, :7], # (1, 7)
+            "token_state": action[:, token_start:token_start + TOKEN_DIM],  # (1, 64)
+            "left_hand_joints": action[:, :7],    # (1, 7)
             "right_hand_joints": action[:, 7:14], # (1, 7)
         }
+        if body_quat_w is not None:
+            pose_data["body_quat_w"] = np.asarray(body_quat_w, dtype=np.float32).reshape(1, 4)
 
         msg = pack_pose_message(pose_data, topic=self._topic, version=4)
         self._socket.send(msg)
@@ -259,6 +325,88 @@ class TokenPublisher:
             self._socket.close()
         if self._context:
             self._context.term()
+
+
+class NeckStateReader:
+    """Subscribes to realsense_server.py's neck present-position stream.
+
+    realsense_server.py reads ADDR_PRESENT_POSITION from both Dynamixels each
+    control tick and publishes JSON `[yaw_rad, pitch_rad]` on a PUB socket
+    (default `tcp://*:5560`). CONFLATE keeps only the newest sample so we
+    always read the freshest reading without backlog.
+    """
+
+    def __init__(self, addr: str):
+        self._ctx = zmq.Context.instance()
+        self._sock = self._ctx.socket(zmq.SUB)
+        self._sock.setsockopt(zmq.CONFLATE, 1)
+        self._sock.setsockopt(zmq.SUBSCRIBE, b"")
+        self._sock.setsockopt(zmq.LINGER, 0)
+        self._sock.connect(addr)
+        self._latest = None
+        print(f"[NeckState] SUB connected to {addr}")
+
+    def get_latest(self):
+        try:
+            raw = self._sock.recv(flags=zmq.NOBLOCK)
+        except zmq.Again:
+            return self._latest
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return self._latest
+        if isinstance(msg, (list, tuple)) and len(msg) >= 2:
+            self._latest = [float(msg[0]), float(msg[1])]
+        return self._latest
+
+    def close(self):
+        try:
+            self._sock.close(linger=0)
+        except Exception:
+            pass
+
+
+class NeckPublisher:
+    """ZMQ PUB of `[neck_yaw, neck_pitch]` JSON for the G1 NeckMotor.
+
+    Wire format matches pose_publisher.py exactly (SNDHWM=1, LINGER=0,
+    payload = json.dumps([float(yaw), float(pitch)]).encode()), so the
+    NeckMotor subscriber consumes this stream without any change.
+    NOTE: stop pose_publisher.py / pico_manus_thread_server.py before
+    running this client or the bind on port 5570 will collide.
+    """
+
+    def __init__(self, host=DEFAULT_NECK_PUB_HOST, port=DEFAULT_NECK_PUB_PORT):
+        self._ctx = zmq.Context()
+        self._sock = self._ctx.socket(zmq.PUB)
+        self._sock.setsockopt(zmq.SNDHWM, 1)
+        self._sock.setsockopt(zmq.LINGER, 0)
+        bind_addr = f"tcp://{host}:{port}"
+        try:
+            self._sock.bind(bind_addr)
+        except zmq.ZMQError as e:
+            self._sock.close(linger=0)
+            self._ctx.term()
+            raise RuntimeError(
+                f"NeckPublisher bind failed on {bind_addr}: {e}. "
+                f"Is pose_publisher.py still running? `pkill -f pose_publisher.py`"
+            ) from e
+        print(f"[NeckPublisher] PUB bound to {bind_addr}")
+        self._last = None
+
+    def publish(self, yaw, pitch):
+        msg = json.dumps([float(yaw), float(pitch)]).encode("utf-8")
+        self._sock.send(msg)
+        self._last = (float(yaw), float(pitch))
+
+    def publish_last(self):
+        """Re-publish the last sent value (used while holding the final token)."""
+        if self._last is not None:
+            self.publish(*self._last)
+
+    def stop(self):
+        self._sock.close(linger=0)
+        self._ctx.term()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -303,20 +451,25 @@ class PolicyClientManager:
             print(f"[PolicyClient] Action-only mode: ON")
         print(f"[PolicyClient] Connected successfully!")
 
-    def get_action(self, images, state):
+    def get_action(self, images, state, neck_state=None):
         """
         Send observation to policy server and get action.
 
         Args:
             images: RGB images (T, H, W, 3) or (H, W, 3)
             state: dict with robot state
+            neck_state: optional list/array of length 2, [yaw_rad, pitch_rad]
+                        from realsense_server.py's neck PUB. Only used when
+                        include_neck=True. None falls back to zeros so the
+                        obs key shape stays stable.
 
         Returns:
-            action dict with 'token' and 'hand_states'
+            action np.ndarray of shape (N, 78) default, or (N, 80) with neck.
         """
         if self._client is None:
             raise RuntimeError("Not connected to policy server")
 
+        # Build observation dict (similar to client_AR.py)
         obs = {
             CAMERA_KEY: images,
             "observation/hand_joints": np.concatenate([state["left_hand_q"], state["right_hand_q"]], axis=-1),
@@ -325,34 +478,48 @@ class PolicyClientManager:
             "session_id": self._session_id,
         }
         if self._include_neck:
-            obs["observation/neck"] = state["neck"]
+            neck_obs = (
+                np.asarray(neck_state, dtype=np.float32).reshape(NECK_DIM)
+                if neck_state is not None
+                else np.zeros(NECK_DIM, dtype=np.float32)
+            )
+            obs["observation/neck"] = neck_obs
         if self._action_only:
             obs["action_only_inference"] = True
             obs["action_attend_to_noisy_video"] = False
 
         # Get action from policy server
         try:
+            start = time.time()
             action_from_policy = self._client.infer(obs)
-
-            hand_joints = action_from_policy[:, :14] # (N, 14)
-            if self._include_neck:
-                neck_action = action_from_policy[:, 14:16] # (N, 2)
-                token_ori = action_from_policy[:, 16:]      # (N, 64)
-            else:
-                neck_action = None
-                token_ori = action_from_policy[:, 14:]      # (N, 64)
-
-
-            # 量化token到FSQ级别
-            token_qtz = fsq_quantize(token_ori) # (N, 64)
-            print(f"[PolicyClient] Token quantized: shape={token_ori.shape}, "
-                    f"original_range=[{token_ori.min():.4f},{token_ori.max():.4f}], "
-                    f"quantized_range=[{token_qtz.min():.4f},{token_qtz.max():.4f}]")
+            end = time.time()
+            print(f"[PolicyClient] Inference time: {end - start:.4f} seconds")
 
             if self._include_neck:
-                action = np.concatenate([hand_joints, neck_action, token_qtz], axis=-1) # (N, 14+2+64)
+                # Neck layout: hand_joints(14) + neck(2) + token(64) → 80
+                hand_joints = action_from_policy[:, :HAND_DIM]                                          # (N, 14)
+                neck        = action_from_policy[:, HAND_DIM:HAND_DIM + NECK_DIM]                       # (N, 2)
+                token_ori   = action_from_policy[:, HAND_DIM + NECK_DIM:HAND_DIM + NECK_DIM + TOKEN_DIM]  # (N, 64)
+
+                token_qtz = fsq_quantize(token_ori)  # (N, 64)
+                print(f"[PolicyClient] Token quantized: shape={token_ori.shape}, "
+                        f"original_range=[{token_ori.min():.4f},{token_ori.max():.4f}], "
+                        f"quantized_range=[{token_qtz.min():.4f},{token_qtz.max():.4f}]")
+                print(f"[PolicyClient] Neck: shape={neck.shape}, "
+                        f"range=[{neck.min():.4f},{neck.max():.4f}]")
+
+                action = np.concatenate([hand_joints, neck, token_qtz], axis=-1)  # (N, 80)
             else:
-                action = np.concatenate([hand_joints, token_qtz], axis=-1) # (N, 14+64)
+                # Default layout: hand_joints(14) + token(64) → 78
+                hand_joints = action_from_policy[:, :HAND_DIM]                                 # (N, 14)
+                token_ori   = action_from_policy[:, HAND_DIM:HAND_DIM + TOKEN_DIM]              # (N, 64)
+
+                token_qtz = fsq_quantize(token_ori)  # (N, 64)
+                print(f"[PolicyClient] Token quantized: shape={token_ori.shape}, "
+                        f"original_range=[{token_ori.min():.4f},{token_ori.max():.4f}], "
+                        f"quantized_range=[{token_qtz.min():.4f},{token_qtz.max():.4f}]")
+
+                action = np.concatenate([hand_joints, token_qtz], axis=-1)  # (N, 78)
 
             return action
         except Exception as e:
@@ -386,14 +553,35 @@ class TokenPolicyClient:
                  zmq_host, zmq_port, zmq_topic,
                  camera_host, camera_port,
                  wbc_host, wbc_port, wbc_topic,
-                 action_only=False, include_neck=False):
-        # Initialize components
+                 neck_pub_host, neck_pub_port,
+                 neck_state_zmq,
+                 action_only=False,
+                 include_neck=False):
         self._include_neck = include_neck
-        self._camera = RSCamera(host=camera_host, port=camera_port)
+
+        # Initialize components. In neck mode the camera is the neck-mounted ZED
+        # served by realsense_server.py --zed-only --enable-neck-motor (4-part
+        # multipart, ego_rgb slot only). In default mode keep the original
+        # client_AR-style 3-part RSCamera.
+        if include_neck:
+            self._camera = ZedNeckCamera(host=camera_host, port=camera_port)
+        else:
+            self._camera = RSCamera(host=camera_host, port=camera_port)
         self._state_reader = WBCStateReader(host=wbc_host, port=wbc_port, topic=wbc_topic)
-        self._token_publisher = TokenPublisher(host=zmq_host, port=zmq_port, topic=zmq_topic, include_neck=include_neck)
+        self._token_publisher = TokenPublisher(host=zmq_host, port=zmq_port, topic=zmq_topic,
+                                               include_neck=include_neck)
+        # Neck I/O only spun up in neck mode so the default 78-dim path is
+        # byte-for-byte identical to the pre-neck client (no extra binds, no
+        # extra subs).
+        if include_neck:
+            self._neck_publisher = NeckPublisher(host=neck_pub_host, port=neck_pub_port)
+            self._neck_state_reader = NeckStateReader(neck_state_zmq)
+        else:
+            self._neck_publisher = None
+            self._neck_state_reader = None
         self._policy_client = PolicyClientManager(host=policy_host, port=policy_port, prompt=prompt,
                                                   action_only=action_only, include_neck=include_neck)
+        self._encoder = EncoderClient(ENCODER_MODEL, mode=0)
 
         # Threading components
         self._running = threading.Event()
@@ -431,6 +619,8 @@ class TokenPolicyClient:
 
     def _get_image(self,):
         frame = self._camera.get_frame()
+        if frame is None:
+            return
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
         with self.image_buffer_lock:
@@ -452,7 +642,13 @@ class TokenPolicyClient:
         state = self._state_reader.get_state()
         assert state is not None
 
-        action = self._policy_client.get_action(selected, state)
+        neck_state = None
+        if self._include_neck:
+            neck_state = self._neck_state_reader.get_latest()
+            if neck_state is None:
+                print("[VLA] neck state not received yet — sending zeros for observation/neck")
+
+        action = self._policy_client.get_action(selected, state, neck_state=neck_state)
         return action
 
     def _log_action(self, actions: np.ndarray, dt: float) -> None:
@@ -461,9 +657,7 @@ class TokenPolicyClient:
         assert isinstance(actions, np.ndarray), f"Expected numpy array, got {type(actions)}"
         assert actions.ndim == 2, f"Expected 2D array, got shape {actions.shape}"
         assert actions.shape[0] == ACTION_HORIZON, f"Expected {ACTION_HORIZON} actions, got {actions.shape[0]}"
-        # assert actions.shape[-1] == 32, (
-        #     f"Expected 8 action dims (7 joints + 1 gripper), got {actions.shape[-1]}"
-        # )
+
         print(
             f"  Action shape: {actions.shape}, "
             f"range: [{actions.min():.4f}, {actions.max():.4f}], "
@@ -475,7 +669,16 @@ class TokenPolicyClient:
         Background thread: waits for an inference request, runs policy, posts result.
         Retries automatically on failure.
         """
- 
+
+        # wait for state ready
+        while True:
+            time.sleep(1)
+            state = self._state_reader.get_state()
+            if state is not None:
+                break
+            print("[VLA] robot state is empty, waiting for robot state to be updated...")
+
+        
         step = 0 # step counter
         while self._running.is_set():
             self._sequence_done_event.wait()
@@ -519,33 +722,22 @@ class TokenPolicyClient:
         """
         dt = 1.0 / FREQ_POLICY  # 1/30 s
 
-        # Warm-up: send start command
-        time.sleep(1.0)
+        # Send start command first, then request first chunk, then publish
+        # immediately once it arrives (matches psi_sonic_client pattern).
         self._token_publisher.send_command(start=True, stop=False, planner=True)
-        time.sleep(0.2)
-
-        # wait for state ready
-        while True:
-            time.sleep(1)
-            state = self._state_reader.get_state()
-            if state is not None:
-                break
-            print("[VLA] robot state is empty, waiting for robot state to be updated...")
-
-        # Request and block until first chunk arrives
         print("[PublishLoop] Requesting first policy inference...")
         self._sequence_done_event.set()
-        while True:
-            if not self._sequence_done_event.is_set(): # means inference done
-                with self._chunk_lock:
-                    chunk = self._pending_chunk
-                break
-            else:
-                time.sleep(0.1) # ??? check here
+        while self._sequence_done_event.is_set() and self._running.is_set():
+            time.sleep(0.05)
+        if not self._running.is_set():
+            return
+        with self._chunk_lock:
+            chunk = self._pending_chunk
 
 
         idx = 0
         using_last_action = False
+        frozen_action = None   # encoder-derived freeze token, set once when chunk exhausts
         print(f"[PublishLoop] First chunk: shape={chunk.shape}. Starting execution.")
 
         while self._running.is_set():
@@ -559,33 +751,66 @@ class TokenPolicyClient:
                 using_last_action = False
             else:
                 # ── WAITING for next chunk ─────────────────────────────────
-                action = last_action
 
-                # First tick after chunk exhausted (1/30s after last token was sent):
-                # now capture observation and trigger policy inference
+                # First tick after chunk exhausted: read robot state → run encoder → freeze token
                 if idx == len(chunk):
-                    print(f"[PublishLoop] Chunk done ({len(chunk)} tokens), "
-                            f"triggering policy inference...")
+                    state = self._state_reader.get_state()
+                    if state is not None:
+                        qpos      = _mujoco29_to_isaaclab29(state["qpos"])  # (29,) reordered to IsaacLab
+                        base_quat = state["base_quat"]                      # (4,) wxyz
+
+                        joint_pos = np.tile(qpos,      (10, 1)).astype(np.float32)  # (10, 29)
+                        joint_vel = np.zeros((10, 29), dtype=np.float32)
+                        body_quat = np.tile(base_quat, (10, 1)).astype(np.float32)  # (10, 4)
+
+                        enc_token = self._encoder.encode(joint_pos, joint_vel, body_quat)  # (64,)
+                        if self._include_neck:
+                            # Layout: hand(14) + neck(2) + token(64). Keep hand
+                            # and neck from last action; replace body token.
+                            frozen_action = np.concatenate([
+                                last_action[:HAND_DIM],
+                                last_action[HAND_DIM:HAND_DIM + NECK_DIM],
+                                enc_token,
+                            ])
+                        else:
+                            # Layout: hand(14) + token(64). Original behavior.
+                            frozen_action = np.concatenate([last_action[:HAND_DIM], enc_token])
+                        print(f"[PublishLoop] Chunk done ({len(chunk)} tokens), "
+                              f"encoder freeze token computed.")
+                    else:
+                        frozen_action = last_action.copy()
+                        print(f"[PublishLoop] Chunk done, no robot state — repeating last action.")
                     self._sequence_done_event.set()
                     idx += 1
 
-                if not self._sequence_done_event.is_set(): # means inference done
+                if not self._sequence_done_event.is_set():  # means inference done
                     with self._chunk_lock:
                         chunk = self._pending_chunk
+                    frozen_action = None
                     idx = 0
                     print(f"[PublishLoop] New chunk received: shape={chunk.shape}. "
                           f"Resuming execution.")
-                    
+
                     # don't wait, directly execute the first action
                     action = chunk[idx]
                     last_action = action.copy()
                     idx += 1
                     using_last_action = False
                 else:
+                    action = frozen_action
                     using_last_action = True
 
             self._token_publisher.publish_token(action)
-            
+
+            if self._include_neck:
+                # Publish neck on its own channel (port 5570, JSON [yaw,pitch],
+                # same wire format as pose_publisher.py / replay_token.py).
+                # During the latency/freeze phase `action` is `frozen_action`
+                # whose neck slice is copied from the last fresh action, so we
+                # naturally hold the last neck value (mirrors hand_joints).
+                neck_slice = action[HAND_DIM:HAND_DIM + NECK_DIM]
+                self._neck_publisher.publish(neck_slice[0], neck_slice[1])
+
             # Maintain 30 Hz with relative delay
             elapsed = time.perf_counter() - t_start
             sleep_time = dt - elapsed
@@ -610,6 +835,10 @@ class TokenPolicyClient:
         self._camera.close()
         self._state_reader.close()
         self._token_publisher.stop()
+        if self._neck_publisher is not None:
+            self._neck_publisher.stop()
+        if self._neck_state_reader is not None:
+            self._neck_state_reader.close()
         self._policy_client.close()
 
         print("[TokenPolicyClient] Stopped!")
@@ -626,8 +855,8 @@ def main():
     parser.add_argument("--policy-host", type=str, default=DEFAULT_POLICY_HOST,
                        help="Policy server host (default: localhost)")
     parser.add_argument("--policy-port", type=int, default=DEFAULT_POLICY_PORT,
-                       help="Policy server port (default: 8014)")
-    parser.add_argument("--prompt", type=str, required=True,
+                       help="Policy server port (default: 5000)")
+    parser.add_argument("--prompt", type=str, default=TASK_PROMPT,
                        help="Task prompt for policy server")
 
     parser.add_argument("--zmq-host", type=str, default=DEFAULT_ZMQ_HOST,
@@ -648,19 +877,28 @@ def main():
                        help="WBC state publisher port (default: 5557)")
     parser.add_argument("--wbc-topic", type=str, default=WBC_TOPIC,
                        help="WBC state topic (default: g1_debug)")
+    parser.add_argument("--neck-pub-host", type=str, default=DEFAULT_NECK_PUB_HOST,
+                       help=f"Neck PUB bind host (default: {DEFAULT_NECK_PUB_HOST})")
+    parser.add_argument("--neck-pub-port", type=int, default=DEFAULT_NECK_PUB_PORT,
+                       help=f"Neck PUB port (default: {DEFAULT_NECK_PUB_PORT})")
+    parser.add_argument("--neck-state-zmq", type=str, default=DEFAULT_NECK_STATE_ZMQ,
+                       help=f"Neck-state SUB address (realsense_server.py's neck "
+                            f"present-position PUB, default: {DEFAULT_NECK_STATE_ZMQ})")
     parser.add_argument("--action-only", action="store_true",
                        help="Enable action-only inference (skip video denoising for faster speed)")
     parser.add_argument("--include-neck", action="store_true",
-                       help="Use g1_sonic_neck variant (action 80 dims, with neck channel). "
-                            "Server must be launched with --include-neck and a matching checkpoint.")
+                       help="g1_sonic_neck variant: action 80-dim (hand14 + neck2 + token64), "
+                            "state +observation/neck(2). Server must be launched with the same "
+                            "--include-neck flag and a neck ckpt. Default (off) keeps the legacy "
+                            "78-dim hand+token path with no neck I/O.")
 
     args = parser.parse_args()
 
     if args.action_only:
         print("[Main] Action-only mode enabled: video denoising will be skipped")
-    if args.include_neck:
-        print("[Main] include_neck=True: action_dim=80, expects observation/neck. "
-              "See TODOs in WBCStateReader._recv_loop and TokenPublisher.publish_token.")
+
+    action_dim = ACTION_DIM_NECK if args.include_neck else ACTION_DIM_DEFAULT
+    print(f"[Main] include_neck={args.include_neck}, action_dim={action_dim}")
 
     # Create and start client
     client = TokenPolicyClient(
@@ -675,6 +913,9 @@ def main():
         wbc_host=args.wbc_host,
         wbc_port=args.wbc_port,
         wbc_topic=args.wbc_topic,
+        neck_pub_host=args.neck_pub_host,
+        neck_pub_port=args.neck_pub_port,
+        neck_state_zmq=args.neck_state_zmq,
         action_only=args.action_only,
         include_neck=args.include_neck,
     )
