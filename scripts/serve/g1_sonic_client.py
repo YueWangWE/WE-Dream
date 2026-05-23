@@ -94,7 +94,8 @@ FSQ_STEP = 0.0625  # = 1/16
 FSQ_LEVELS = 21 
 
 # Action configuration
-RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1]
+RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
+                                                     # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
 # g1_sonic action layout (default):     hand_joints(14) + token(64)         = 78
