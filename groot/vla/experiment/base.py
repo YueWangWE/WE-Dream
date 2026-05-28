@@ -672,6 +672,13 @@ class BaseExperiment(ABC):
 
         val_dataset = self.create_val_dataset(cfg, model)
         data_collator = self.create_data_collator(cfg, model)
+
+        training_backend = cfg.get("training_backend", "deepspeed")
+        fsdp2_strategy = None
+
+        if training_backend == "fsdp2":
+            fsdp2_strategy = self._prepare_fsdp2(cfg, model, training_args)
+
         trainer = self.create_trainer(
             cfg=cfg,
             exp_cfg_dir=exp_cfg_dir,
@@ -681,6 +688,7 @@ class BaseExperiment(ABC):
             val_dataset=val_dataset,
             data_collator=data_collator,
             compute_dtype=compute_dtype,
+            fsdp2_strategy=fsdp2_strategy,
         )
         self.cfg = cfg
         self.exp_cfg_dir = exp_cfg_dir
@@ -688,6 +696,43 @@ class BaseExperiment(ABC):
         self.resume_from_checkpoint = resume_from_checkpoint
         self.train_dataset = train_dataset
         self.trainer = trainer
+
+    def _prepare_fsdp2(self, cfg, model, training_args):
+        """Pre-process model for FSDP2 and return the FSDP2Strategy."""
+        import torch.distributed as dist
+        from groot.vla.model.dreamzero.patch.apply_patches import promote_scalar_params_to_1d
+        from groot.vla.training.fsdp2_strategy import FSDP2Strategy
+
+        fsdp2_cfg = cfg.get("fsdp2", {})
+
+        promote_scalar_params_to_1d(model)
+
+        if fsdp2_cfg.get("gradient_checkpointing", True):
+            use_reentrant = fsdp2_cfg.get("gradient_checkpointing_use_reentrant", True)
+            model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": use_reentrant}
+            )
+            mprint(f"[FSDP2] gradient_checkpointing_enable(use_reentrant={use_reentrant})")
+
+        strategy = FSDP2Strategy(
+            param_dtype=fsdp2_cfg.get("param_dtype", "bf16"),
+            reduce_dtype=fsdp2_cfg.get("reduce_dtype", "bf16"),
+            cpu_offload=fsdp2_cfg.get("cpu_offload", False),
+            reshard_after_forward=fsdp2_cfg.get("reshard_after_forward", True),
+            grad_clip_norm=fsdp2_cfg.get("grad_clip_norm", 1.0),
+            enable_gradient_accumulation=fsdp2_cfg.get("enable_gradient_accumulation", True),
+        )
+
+        world_size = dist.get_world_size() if dist.is_initialized() else 1
+        device_mesh = strategy.setup(world_size)
+
+        mprint(f"[FSDP2] Wrapping model with fully_shard (world_size={world_size})…")
+        model = strategy.wrap_model(model, device_mesh)
+
+        training_args.deepspeed = ""
+        training_args.gradient_checkpointing = False
+
+        return strategy
 
     def create_model(self, cfg, training_args):
         model = instantiate(cfg.model) # groot.vla.model.dreamzero.base_vla.VLA
@@ -838,6 +883,7 @@ class BaseExperiment(ABC):
         val_dataset,
         data_collator,
         compute_dtype,
+        fsdp2_strategy=None,
     ):
         # Set the gradient accumulation steps.
         if cfg.global_batch_size is not None:
@@ -857,18 +903,43 @@ class BaseExperiment(ABC):
                 "global_batch_size is not set. This is fine for debugging, but please set this for real experiments."
             )
 
-        # Instantiate the partial trainer.
-        trainer_partial = instantiate( # groot.vla.experiment.VLATrainer
-            cfg.trainer,
-            model=model,
-            output_dir=training_args.output_dir,
-            train_dataset=train_dataset,
-            eval_dataset=val_dataset,
-            compute_dtype=compute_dtype,
-        )
+        training_backend = cfg.get("training_backend", "deepspeed")
 
-        # Fully instantiate the trainer with dataclasses instances.
-        trainer = trainer_partial(data_collator=data_collator, args=training_args)
+        if training_backend == "fsdp2" and fsdp2_strategy is not None:
+            from groot.vla.training.fsdp2_vla_trainer import FSDP2VLATrainer
+
+            trainer_kwargs = dict(
+                fsdp2_strategy=fsdp2_strategy,
+                model=model,
+                output_dir=training_args.output_dir,
+                train_dataset=train_dataset,
+                eval_dataset=val_dataset,
+                compute_dtype=compute_dtype,
+                benchmark_time=cfg.trainer.get("benchmark_time", False),
+                enable_profiling=cfg.trainer.get("enable_profiling", False),
+                profiling_steps=cfg.trainer.get("profiling_steps", 5),
+                enable_prof_callback=cfg.trainer.get("enable_prof_callback", False),
+                profile_start_step=cfg.trainer.get("profile_start_step", 50),
+                profile_warmup_steps=cfg.trainer.get("profile_warmup_steps", 1),
+                profile_active_steps=cfg.trainer.get("profile_active_steps", 3),
+                profile_record_shapes=cfg.trainer.get("profile_record_shapes", False),
+                profile_with_stack=cfg.trainer.get("profile_with_stack", False),
+                profile_memory=cfg.trainer.get("profile_memory", False),
+                data_collator=data_collator,
+                args=training_args,
+            )
+            trainer = FSDP2VLATrainer(**trainer_kwargs)
+        else:
+            trainer_partial = instantiate(
+                cfg.trainer,
+                model=model,
+                output_dir=training_args.output_dir,
+                train_dataset=train_dataset,
+                eval_dataset=val_dataset,
+                compute_dtype=compute_dtype,
+            )
+            # Fully instantiate the trainer with dataclasses instances.
+            trainer = trainer_partial(data_collator=data_collator, args=training_args)
         trainer.base_cfg = cfg
         train_dl_len = len(trainer.get_train_dataloader())
         eval_dl_len = (

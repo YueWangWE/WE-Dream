@@ -1,0 +1,17 @@
+# FSDP2 configuration for DreamZero training
+# Usage: training_backend=fsdp2 in conf.yaml or CLI
+
+sharding_strategy: FULL_SHARD
+gradient_checkpointing: true
+gradient_checkpointing_use_reentrant: true
+
+cpu_offload: false
+
+mixed_precision:
+  param_dtype: bf16
+  reduce_dtype: bf16
+  buffer_dtype: bf16
+
+grad_clip_norm: 1.0
+
+enable_gradient_accumulation: true

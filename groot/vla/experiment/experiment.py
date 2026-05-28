@@ -124,8 +124,30 @@ class VLAExperiment(BaseExperiment):
 
 @hydra.main(config_path="../configs", config_name="conf", version_base=None)
 def main(cfg):
-    # Automatically update action dim and action horizon keys if specified in the config
     cfg = apply_action_overrides(cfg)
+
+    training_backend = cfg.get("training_backend", "deepspeed")
+
+    # --- Apply RLinf runtime patches ---
+    enable_rlinf_patches = cfg.get("enable_rlinf_patches", True)
+    if enable_rlinf_patches:
+        from groot.vla.model.dreamzero.patch.apply_patches import apply_training_patches
+
+        patch_cfg = cfg.get("rlinf_patches", {})
+
+        compile_attention = patch_cfg.get("compile_attention", False)
+        compile_mode = patch_cfg.get("compile_mode", "default")
+        if training_backend == "fsdp2":
+            compile_attention = patch_cfg.get("compile_attention", True)
+            compile_mode = patch_cfg.get("compile_mode", "reduce-overhead")
+
+        apply_training_patches(
+            enable_vae_batch=patch_cfg.get("vae_batch", True),
+            enable_compile_attention=compile_attention,
+            compile_mode=compile_mode,
+            enable_reentrant_ckpt=patch_cfg.get("reentrant_ckpt", True),
+            enable_dynamo_config=patch_cfg.get("dynamo_config", True),
+        )
 
     experiment = VLAExperiment(cfg)
     experiment.train()

@@ -82,6 +82,30 @@ torch_compile_mode: null
 pretrained_model_path: null
 only_tune_projectors: false
 
+# === Training Backend ===
+# "deepspeed" (default, ZeRO-3) or "fsdp2" (FSDP2 via RLinf-adapted code)
+training_backend: deepspeed
+
+# === FSDP2 config (only used when training_backend=fsdp2) ===
+fsdp2:
+  param_dtype: bf16
+  reduce_dtype: bf16
+  cpu_offload: false
+  reshard_after_forward: true
+  grad_clip_norm: 1.0
+  enable_gradient_accumulation: true
+  gradient_checkpointing: true
+  gradient_checkpointing_use_reentrant: true
+
+# === RLinf Acceleration Patches ===
+enable_rlinf_patches: true
+rlinf_patches:
+  vae_batch: true
+  compile_attention: false       # disabled under ZeRO-3 (compile cost > gain); enable with FSDP2
+  compile_mode: default          # "default" for ZeRO-3, "reduce-overhead" for FSDP2
+  reentrant_ckpt: true
+  dynamo_config: true
+
 save_llm: false
 save_lora_only: false
 save_value_model: false

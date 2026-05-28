@@ -43,13 +43,13 @@ class VLAConfig(PretrainedConfig):
 class VLA(PreTrainedModel):
     supports_gradient_checkpointing = True
     config_class = VLAConfig
-    """
-    we expect the backbone output to have a key 'backbone_features' with shape (batch_size, n, hidden_size)
-    here n is variable and can be e.g. time, 1 or user specified
-    we expect the action head output to have a key 'action_pred' with shape (batch_size, time, action_dim) during inference time
-    we expect these to have type BatchFeature, and they can of course have many other user specified keys too
-    see discussion at [internal discussion link omitted]
-    """
+
+    _no_split_modules = [
+        "T5SelfAttention",
+        "AttentionBlock",
+        "CausalWanModel",
+        "CausalWanAttentionBlock",
+    ]
 
     def __init__(
         self,
@@ -65,6 +65,28 @@ class VLA(PreTrainedModel):
         self.compute_dtype = config.compute_dtype
 
         self.rank = dist.get_rank() if dist.is_initialized() else 0
+
+    def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs=None):
+        """Enable gradient checkpointing on the DiT (CausalWanModel).
+
+        FSDP2 needs this to target the diffusion model specifically rather than
+        using the generic HuggingFace PreTrainedModel path.
+        """
+        if gradient_checkpointing_kwargs is None:
+            gradient_checkpointing_kwargs = {}
+
+        diffusion_model = getattr(getattr(self, "action_head", None), "model", None)
+        if diffusion_model is None:
+            return
+
+        use_reentrant = gradient_checkpointing_kwargs.get("use_reentrant", True)
+
+        if hasattr(diffusion_model, "_set_gradient_checkpointing"):
+            diffusion_model._set_gradient_checkpointing(diffusion_model, True)
+        elif hasattr(diffusion_model, "gradient_checkpointing"):
+            diffusion_model.gradient_checkpointing = True
+
+        diffusion_model.gradient_checkpointing_use_reentrant = use_reentrant
 
     def validate_inputs(self, inputs):
         detected_error = False
