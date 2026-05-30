@@ -179,8 +179,7 @@ class FSDP2VLATrainer(VLATrainer):
         # allocator holds large temporary blocks from compilation. Release them
         # so that clip_grad_norm_ (called right after by HF Trainer) can
         # allocate NCCL communication buffers without OOM.
-        if self.current_step <= 20:
-            torch.cuda.empty_cache()
+        torch.cuda.empty_cache()
 
         from groot.vla.experiment.experiment import ForceRestart
         if self.state.global_step % self.state.save_steps == 1:
