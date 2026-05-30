@@ -458,5 +458,6 @@ def promote_scalar_params_to_1d(model: torch.nn.Module) -> None:
         )
         setattr(module, param_name, new_p)
 
+    model._promoted_scalar_params = set(scalar_param_names)
     if scalar_param_names:
-        logger.info("[patch] Promoted %d scalar params to 1-d for FSDP", len(scalar_param_names))
+        logger.info("[patch] Promoted %d scalar params to 1-d for FSDP: %s", len(scalar_param_names), scalar_param_names)

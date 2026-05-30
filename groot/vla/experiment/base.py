@@ -729,6 +729,12 @@ class BaseExperiment(ABC):
         mprint(f"[FSDP2] Wrapping model with fully_shard (world_size={world_size})…")
         model = strategy.wrap_model(model, device_mesh)
 
+        import gc
+        gc.collect()
+        torch.cuda.empty_cache()
+        mem_gb = torch.cuda.memory_allocated() / 1e9
+        mprint(f"[FSDP2] Post-wrap empty_cache done | GPU mem: {mem_gb:.2f} GB")
+
         training_args.deepspeed = ""
         training_args.gradient_checkpointing = False
 

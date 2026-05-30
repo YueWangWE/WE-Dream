@@ -8,6 +8,7 @@ Trainer's loop without re-wrapping or DeepSpeed-specific code.
 import contextlib
 import logging
 import os
+import warnings
 from typing import Any, Optional
 
 import torch
@@ -19,6 +20,9 @@ from groot.vla.training.fsdp2_strategy import FSDP2Strategy
 from groot.vla.training.fsdp_utils import FSDPModule, get_fsdp2_full_state_dict
 
 logger = logging.getLogger(__name__)
+
+OPTIMIZER_NAME = "optimizer.pt"
+SCHEDULER_NAME = "scheduler.pt"
 
 
 class _FSDP2GradSyncCallback(TrainerCallback):
@@ -171,6 +175,13 @@ class FSDP2VLATrainer(VLATrainer):
             if self.curr_trial >= self.num_trials:
                 exit(0)
 
+        # After torch.compile CUDA Graph capture (first few steps), the CUDA
+        # allocator holds large temporary blocks from compilation. Release them
+        # so that clip_grad_norm_ (called right after by HF Trainer) can
+        # allocate NCCL communication buffers without OOM.
+        if self.current_step <= 20:
+            torch.cuda.empty_cache()
+
         from groot.vla.experiment.experiment import ForceRestart
         if self.state.global_step % self.state.save_steps == 1:
             if self.restart_max_seconds > 0:
@@ -182,7 +193,178 @@ class FSDP2VLATrainer(VLATrainer):
         return loss.detach()
 
     # ------------------------------------------------------------------
-    # 3. Save model: FSDP2-compatible checkpoint
+    # 3. Load model weights from checkpoint (FSDP2-compatible)
+    # ------------------------------------------------------------------
+    def _load_from_checkpoint(self, resume_from_checkpoint, model=None):
+        """Load model weights into an FSDP2-wrapped model.
+
+        HF Trainer's default _load_from_checkpoint doesn't handle
+        sharded safetensors + FSDP2. We use DCP set_model_state_dict
+        which correctly distributes the full state dict to DTensor shards.
+        """
+        if model is None:
+            model = self.model
+
+        if not isinstance(model, FSDPModule):
+            return super()._load_from_checkpoint(resume_from_checkpoint, model)
+
+        import json
+        import gc
+        from safetensors.torch import load_file
+
+        idx_path = os.path.join(resume_from_checkpoint, "model.safetensors.index.json")
+        single_path = os.path.join(resume_from_checkpoint, "model.safetensors")
+
+        if os.path.isfile(idx_path):
+            with open(idx_path) as f:
+                index = json.load(f)
+            state_dict = {}
+            for shard_file in sorted(set(index["weight_map"].values())):
+                shard_path = os.path.join(resume_from_checkpoint, shard_file)
+                logger.info("[FSDP2] Loading shard: %s", shard_file)
+                state_dict.update(load_file(shard_path))
+        elif os.path.isfile(single_path):
+            state_dict = load_file(single_path)
+        else:
+            logger.warning(
+                "[FSDP2] No safetensors found in %s — skipping model weight loading",
+                resume_from_checkpoint,
+            )
+            return
+
+        from torch.distributed.checkpoint.state_dict import (
+            StateDictOptions,
+            set_model_state_dict,
+        )
+
+        # Fix shape mismatches from promote_scalar_params_to_1d:
+        # FSDP2 requires 0-d params to be 1-d, but checkpoint may have 0-d.
+        model_sd = {n: p for n, p in model.named_parameters()}
+        for key in list(state_dict.keys()):
+            if key in model_sd:
+                ckpt_shape = state_dict[key].shape
+                model_shape = model_sd[key].shape
+                if ckpt_shape != model_shape:
+                    if ckpt_shape == torch.Size([]) and model_shape == torch.Size([1]):
+                        state_dict[key] = state_dict[key].unsqueeze(0)
+                        logger.info("[FSDP2] Reshaped %s: %s → %s", key, ckpt_shape, model_shape)
+                    else:
+                        logger.warning(
+                            "[FSDP2] Shape mismatch for %s: ckpt=%s model=%s — skipping",
+                            key, ckpt_shape, model_shape,
+                        )
+                        del state_dict[key]
+
+        logger.info("[FSDP2] Loading %d keys into FSDP2 model via DCP", len(state_dict))
+        set_model_state_dict(
+            model=model,
+            model_state_dict=state_dict,
+            options=StateDictOptions(full_state_dict=True, strict=False),
+        )
+        del state_dict
+        gc.collect()
+        torch.cuda.empty_cache()
+        mem_gb = torch.cuda.memory_allocated() / 1e9
+        print(f"[FSDP2] Model weights loaded from {resume_from_checkpoint} | GPU mem after empty_cache: {mem_gb:.2f} GB")
+
+    # ------------------------------------------------------------------
+    # 4. Load optimizer & scheduler from checkpoint (FSDP2-compatible)
+    # ------------------------------------------------------------------
+    def _load_optimizer_and_scheduler(self, checkpoint):
+        """Load optimizer and scheduler for FSDP2 models.
+
+        Standard Trainer.load_state_dict doesn't work with FSDP2 because
+        parameters are DTensors. We use DCP's set_optimizer_state_dict to
+        scatter the full optimizer state across FSDP2 shards.
+        """
+        if checkpoint is None:
+            return
+
+        optim_path = os.path.join(checkpoint, OPTIMIZER_NAME)
+        sched_path = os.path.join(checkpoint, SCHEDULER_NAME)
+
+        if not isinstance(self.model, FSDPModule):
+            return super()._load_optimizer_and_scheduler(checkpoint)
+
+        if os.path.isfile(optim_path):
+            logger.info("[FSDP2] Loading optimizer state from %s", optim_path)
+            full_osd = torch.load(optim_path, map_location="cpu", weights_only=False)
+
+            from torch.distributed.checkpoint.state_dict import (
+                StateDictOptions,
+                set_optimizer_state_dict,
+            )
+
+            # Fix shape mismatches from promote_scalar_params_to_1d:
+            # Optimizer buffers (exp_avg, exp_avg_sq) mirror param shapes,
+            # so 0-d checkpoint tensors must be promoted to 1-d to match.
+            model_sd = {n: p for n, p in self.model.named_parameters()}
+            osd_state = full_osd.get("state", {})
+            for fqn, param_state in osd_state.items():
+                if fqn in model_sd and model_sd[fqn].shape == torch.Size([1]):
+                    for buf_key in ("exp_avg", "exp_avg_sq"):
+                        if buf_key in param_state and param_state[buf_key].shape == torch.Size([]):
+                            param_state[buf_key] = param_state[buf_key].unsqueeze(0)
+
+            set_optimizer_state_dict(
+                model=self.model,
+                optimizers=self.optimizer,
+                optim_state_dict=full_osd,
+                options=StateDictOptions(full_state_dict=True),
+            )
+            del full_osd
+            import gc as _gc
+            _gc.collect()
+            torch.cuda.empty_cache()
+            mem_gb = torch.cuda.memory_allocated() / 1e9
+            print(f"[FSDP2] Optimizer state loaded | GPU mem after empty_cache: {mem_gb:.2f} GB")
+        else:
+            logger.warning("[FSDP2] No optimizer.pt found at %s — optimizer starts fresh", checkpoint)
+
+        if os.path.isfile(sched_path):
+            with warnings.catch_warnings(record=True):
+                self.lr_scheduler.load_state_dict(
+                    torch.load(sched_path, weights_only=True)
+                )
+            logger.info("[FSDP2] LR scheduler state loaded from %s", sched_path)
+
+    # ------------------------------------------------------------------
+    # 5. Save optimizer & scheduler (FSDP2-compatible)
+    # ------------------------------------------------------------------
+    def _save_optimizer_and_scheduler(self, output_dir):
+        """Save optimizer and scheduler for FSDP2 models.
+
+        Uses DCP get_optimizer_state_dict to gather the full optimizer
+        state from all FSDP2 shards, then rank 0 writes optimizer.pt.
+        """
+        if not isinstance(self.model, FSDPModule):
+            return super()._save_optimizer_and_scheduler(output_dir)
+
+        import torch.distributed as dist
+        from torch.distributed.checkpoint.state_dict import (
+            StateDictOptions,
+            get_optimizer_state_dict,
+        )
+
+        # Collective: all ranks must call this.
+        logger.info("[FSDP2] Gathering optimizer state for checkpoint…")
+        full_osd = get_optimizer_state_dict(
+            model=self.model,
+            optimizers=self.optimizer,
+            options=StateDictOptions(full_state_dict=True, cpu_offload=True),
+        )
+
+        is_rank_zero = int(os.environ.get("RANK", "0")) == 0
+        if is_rank_zero:
+            torch.save(full_osd, os.path.join(output_dir, OPTIMIZER_NAME))
+            torch.save(self.lr_scheduler.state_dict(), os.path.join(output_dir, SCHEDULER_NAME))
+            logger.info("[FSDP2] Optimizer + scheduler saved to %s", output_dir)
+
+        if dist.is_initialized():
+            dist.barrier()
+
+    # ------------------------------------------------------------------
+    # 6. Save model: FSDP2-compatible checkpoint
     # ------------------------------------------------------------------
     def save_model(self, output_dir: Optional[str] = None, _internal_call: bool = False):
         if output_dir is None:
@@ -203,6 +385,13 @@ class FSDP2VLATrainer(VLATrainer):
                 if getattr(self, "base_cfg", None) and self.base_cfg.save_lora_only:
                     train_keys = {k for k, v in self.model.named_parameters() if v.requires_grad}
                     state_dict = {k: v for k, v in state_dict.items() if k in train_keys}
+
+                # Undo promote_scalar_params_to_1d: squeeze [1] → [] so
+                # saved checkpoints are compatible with inference (no FSDP2).
+                promoted = getattr(self.model, "_promoted_scalar_params", set())
+                for key in promoted:
+                    if key in state_dict and state_dict[key].shape == torch.Size([1]):
+                        state_dict[key] = state_dict[key].squeeze(0)
 
                 unwrapped = self.accelerator.unwrap_model(self.model)
                 unwrapped.save_pretrained(output_dir, state_dict=state_dict)
