@@ -261,6 +261,10 @@ class DreamTransform(InvertibleModalityTransform):
     state_horizon: int
     action_horizon: int
     num_views: int = 3
+    action_free: bool = Field(
+        default=False,
+        description="Zero out action, action_mask and has_real_action so training is video-prediction only.",
+    )
 
     # Add tokenizer attribute
     tokenizer_path: str = Field(
@@ -642,6 +646,15 @@ class DreamTransform(InvertibleModalityTransform):
             ), "LAPA action values should be between -1 and 1"
             transformed_data["action"] = reshaped_lapa_actions
             transformed_data["action_mask"] = np.ones(actions_shape, dtype=bool)
+
+        # Action-free: zero the action both as supervision (mask + has_real_action
+        # gate the loss) and as conditioning (DiT video blocks attend to action
+        # tokens, which now carry no information). Placed last so it overrides the
+        # dream/lapa action branches above.
+        if self.training and self.action_free:
+            transformed_data["action"] = np.zeros_like(transformed_data["action"])
+            transformed_data["action_mask"] = np.zeros_like(transformed_data["action_mask"])
+            transformed_data["has_real_action"] = np.zeros((), dtype=bool)
 
         if self.training:
             action_and_mask_keys = ["action", "action_mask", "lapa_action", "lapa_action_mask"]
