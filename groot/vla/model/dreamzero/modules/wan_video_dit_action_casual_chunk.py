@@ -27,6 +27,32 @@ import os
 
 ENABLE_TENSORRT = os.getenv("ENABLE_TENSORRT", "False").lower() == "true"
 
+# Opt-in: use FlashDreams' fused inference-only Triton RoPE kernel for the
+# per-step autoregressive denoising path instead of the default float64
+# `torch.view_as_complex` (polar) path. See
+# docs/FLASHDREAMS_INFERENCE_OPTIMIZATION.md. Default OFF so behaviour is
+# unchanged unless explicitly enabled.
+ENABLE_TRITON_ROPE = os.getenv("DREAMZERO_TRITON_ROPE", "False").lower() == "true"
+
+_FLASHDREAMS_ROPE_FN = None
+
+
+def _get_flashdreams_rope_fn():
+    """Lazily import the vendored FlashDreams Triton RoPE kernel.
+
+    Imported lazily so environments without ``triton`` (or without the
+    optimisation enabled) never pay the import cost and never crash at
+    module load time.
+    """
+    global _FLASHDREAMS_ROPE_FN
+    if _FLASHDREAMS_ROPE_FN is None:
+        from groot.vla.model.dreamzero.modules.flashdreams_rope_kernel import (
+            apply_rotary_pos_emb,
+        )
+
+        _FLASHDREAMS_ROPE_FN = apply_rotary_pos_emb
+    return _FLASHDREAMS_ROPE_FN
+
 
 class CategorySpecificLinear(nn.Module):
     def __init__(self, num_categories, input_dim, hidden_dim):
@@ -91,10 +117,83 @@ class MultiEmbodimentActionEncoder(nn.Module):
 
 
 def causal_rope_action_apply(x, freqs, freqs_action, freqs_state, action_register_length, num_action_per_block, num_state_per_block, action_state_index):
+    if ENABLE_TRITON_ROPE and not ENABLE_TENSORRT and x.is_cuda:
+        return causal_rope_action_apply_triton(x, freqs, freqs_action, freqs_state, action_register_length, num_action_per_block, num_state_per_block, action_state_index)
     if ENABLE_TENSORRT:
         return causal_rope_action_apply_no_polar(x, freqs, freqs_action, freqs_state, action_register_length, num_action_per_block, num_state_per_block, action_state_index)
     else:
         return causal_rope_action_apply_polar(x, freqs, freqs_action, freqs_state, action_register_length, num_action_per_block, num_state_per_block, action_state_index)
+
+
+def _assemble_action_state_freqs(freqs, freqs_action, freqs_state, action_register_length, num_action_per_block, num_state_per_block, action_state_index):
+    """Assemble the per-token complex RoPE frequency table for one AR step.
+
+    Mirrors exactly the frequency stitching done in
+    :func:`causal_rope_action_apply_polar`: the video frequencies are
+    followed by this chunk's action frequencies then state frequencies.
+
+    Returns a complex tensor of shape ``(S_total, 1, head_dim // 2)``.
+    """
+    if action_register_length is not None:
+        assert action_register_length == (num_action_per_block + num_state_per_block)
+        freqs_action_slice = freqs_action[
+            action_state_index * num_action_per_block:(action_state_index + 1) * num_action_per_block
+        ]
+        freqs_state_slice = freqs_state[
+            action_state_index * num_state_per_block:(action_state_index + 1) * num_state_per_block
+        ]
+        freqs_1d = torch.cat([freqs_action_slice, freqs_state_slice], dim=0).view(
+            action_register_length, 1, -1
+        )
+        freqs = torch.cat([freqs, freqs_1d], dim=0)
+    return freqs
+
+
+def causal_rope_action_apply_triton(
+    x: torch.Tensor,
+    freqs: torch.Tensor,
+    freqs_action: torch.Tensor,
+    freqs_state: torch.Tensor,
+    action_register_length: int | None,
+    num_action_per_block: int,
+    num_state_per_block: int,
+    action_state_index: int,
+):
+    """RoPE via the vendored FlashDreams fused Triton kernel.
+
+    Numerically equivalent to :func:`causal_rope_action_apply_polar` but
+    avoids the float64 ``torch.view_as_complex`` round-trip. The kernel
+    rotates the interleaved pair ``(2k, 2k+1)`` with
+    ``out_a = a*cos(theta) - b*sin(theta)`` / ``out_b = b*cos(theta) + a*sin(theta)``,
+    which matches multiplying ``(x[2k] + i*x[2k+1])`` by ``e^{i*theta}`` — exactly
+    the polar path's complex multiply.
+
+    Args:
+        x: ``(B, S_total, num_heads, head_dim)`` query or key activations.
+        freqs: complex video frequencies ``(S_video, 1, head_dim // 2)``.
+        freqs_action / freqs_state: complex frequency tables for the
+            action / state registers.
+
+    Returns:
+        Rotated tensor (new storage; ``x`` is not modified in place).
+    """
+    apply_rotary_pos_emb = _get_flashdreams_rope_fn()
+
+    combined = _assemble_action_state_freqs(
+        freqs, freqs_action, freqs_state, action_register_length,
+        num_action_per_block, num_state_per_block, action_state_index,
+    )
+    # combined: (S_total, 1, head_dim // 2) complex (theta encoded as e^{i*theta}).
+    # The kernel re-derives cos/sin from the angle, so recover theta directly.
+    theta = torch.angle(combined).squeeze(1).to(torch.float32)  # (S_total, head_dim // 2)
+    # Full-width interleaved layout [theta_0, theta_0, theta_1, theta_1, ...]
+    # so the kernel's interleaved stride-2 read picks theta_k for pair (2k, 2k+1).
+    freqs_full = theta.repeat_interleave(2, dim=-1).view(theta.shape[0], 1, 1, -1).contiguous()
+
+    x_rot = x.contiguous()
+    # inplace=False: keep functional semantics (callers treat the result as a
+    # fresh tensor and `.type_as(v)` it afterwards).
+    return apply_rotary_pos_emb(x_rot, freqs_full, interleaved=True, inplace=False)
 
 
 def causal_rope_action_apply_no_polar(
@@ -1781,7 +1880,10 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         F = timestep.shape[1]
 
         if action is not None:
-            embodiment_id = torch.tensor([0], device=x.device).repeat(x.shape[0])
+            # NOTE: was torch.tensor([0], device=...).repeat(B); that literal triggers a
+            # host->device copy which is illegal under CUDA-graph capture. zeros() is the
+            # same value (embodiment 0) but capturable.
+            embodiment_id = torch.zeros(x.shape[0], dtype=torch.long, device=x.device)
             action_features = self.action_encoder(action, timestep_action, embodiment_id)
             state_features = self.state_encoder(state, embodiment_id)
             action_register = torch.cat([action_features, state_features], dim=1)
@@ -1865,7 +1967,9 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         """
         B = action.shape[0]
 
-        embodiment_id = torch.tensor([0], device=action.device).repeat(B)
+        # zeros() instead of torch.tensor([0]).repeat(B): same value (embodiment 0)
+        # but no host->device copy, so it's CUDA-graph-capturable (see _forward_blocks).
+        embodiment_id = torch.zeros(B, dtype=torch.long, device=action.device)
         action_features = self.action_encoder(action, timestep_action, embodiment_id)
         state_features = self.state_encoder(state, embodiment_id)
         action_register = torch.cat([action_features, state_features], dim=1)

@@ -25,12 +25,21 @@ try:
 except ModuleNotFoundError:
     FLASH_ATTN_2_AVAILABLE = False
 
+TE_IMPORT_ERROR = None
 try:
     import transformer_engine
     from groot.vla.model.dreamzero.modules.cudnn_attention import DotProductAttention
     TRANSFORMER_ENGINE_AVAILABLE = True
-except ModuleNotFoundError:
+except (ImportError, OSError) as _te_err:
+    # ImportError: TE not installed or an API/path moved between TE versions.
+    # OSError: TE installed but its CUDA libs (e.g. libcudnn_graph.so.9) are not on
+    # LD_LIBRARY_PATH. Fall back to FA2 instead of crashing the whole import, but
+    # surface the real reason once so the silent FA2 fallback can be diagnosed.
     TRANSFORMER_ENGINE_AVAILABLE = False
+    TE_IMPORT_ERROR = _te_err
+    import sys as _sys
+    print(f"[TE] transformer_engine unavailable, using FA2. reason: {_te_err!r}",
+          file=_sys.stderr)
 
 import warnings
 
