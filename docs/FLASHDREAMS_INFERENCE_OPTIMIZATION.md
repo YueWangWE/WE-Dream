@@ -1,5 +1,12 @@
 # FlashDreams 推理优化迁移记录（DreamZero）
 
+> **⚠️ 历史记录说明（2026-06）**：本文第 3 节描述的 **FlashDreams 融合 Triton RoPE kernel 迁移已实测确认无收益**
+> （compute-bound 的 16.48B 模型 GEMM 主导，RoPE 占比太小，实测 ~3%，基本可忽略），相关代码已全部从仓库移除：
+> 删除了 `flashdreams_rope_kernel.py`，回退了 `wan_video_dit_action_casual_chunk.py` 里的 opt-in 分发与
+> `causal_rope_action_apply_triton` / `_assemble_action_state_freqs`，并清掉了 benchmark 脚本里的 `--triton-rope` 开关。
+> 本文保留 RoPE 相关内容仅作迁移与分析的历史记录，**不代表当前代码状态**；其余对代码库结构 / attention 后端 /
+> 量化等的分析与结论仍然有效。
+
 本文记录：
 1. 对 `external/flashdreams`（NVIDIA FlashDreams）推理优化技术的完整理解；
 2. 与 DreamZero 现有推理代码的差距分析（哪些已有、哪些可借鉴）；

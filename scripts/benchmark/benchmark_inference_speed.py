@@ -32,14 +32,6 @@ Exact match to a deployed checkpoint (recommended), both modes:
 
 Only the action-only (video-skipped) mode:
     python scripts/benchmark/benchmark_inference_speed.py --mode action_only --compile
-
-Baseline vs Triton RoPE:
-    python scripts/benchmark/benchmark_inference_speed.py --compile
-    python scripts/benchmark/benchmark_inference_speed.py --compile --triton-rope
-
-The script also runs a numerical self-check comparing the Triton RoPE output
-against the reference polar RoPE before timing, so a wrong wiring fails loudly
-instead of silently producing garbage.
 """
 
 from __future__ import annotations
@@ -224,7 +216,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--num-ar-steps", type=int, default=8,
                    help="Autoregressive BLOCKS to roll out (each block = num_frame_per_block frames).")
     # Optimisation toggles.
-    p.add_argument("--triton-rope", action="store_true", help="Enable FlashDreams Triton RoPE kernel.")
     p.add_argument("--fp8", action="store_true",
                    help="FP8 quantization: swap the DiT nn.Linear layers for te.Linear and "
                         "run the denoise forward under transformer_engine fp8_autocast. Needs "
@@ -275,7 +266,6 @@ def parse_args() -> argparse.Namespace:
     # Bench control.
     p.add_argument("--warmup", type=int, default=2, help="Warmup rollouts before timing.")
     p.add_argument("--repeat", type=int, default=3, help="Timed rollouts.")
-    p.add_argument("--no-rope-check", action="store_true", help="Skip the RoPE numerical self-check.")
     p.add_argument("--seed", type=int, default=0)
     return p.parse_args()
 
@@ -307,42 +297,6 @@ def _apply_config_json(args) -> None:
     print(f"[config] frame_seqlen(in ckpt)={dm.get('frame_seqlen')} -> "
           f"set --height/--width so (H//16)*(W//16) matches it "
           f"(current {args.width}x{args.height} -> {(args.width // 16) * (args.height // 16)}).")
-
-
-def _maybe_check_rope(device, dtype, args) -> None:
-    """Assert the Triton RoPE matches the reference polar RoPE numerically."""
-    import torch
-    from groot.vla.model.dreamzero.modules.wan_video_dit_action_casual_chunk import (
-        causal_rope_action_apply_polar,
-        causal_rope_action_apply_triton,
-    )
-    from groot.vla.model.dreamzero.modules.wan2_1_submodule import rope_params
-
-    torch.manual_seed(args.seed)
-    head_dim = args.dim // args.num_heads
-    n_video = (args.height // 16) * (args.width // 16) * args.num_frame_per_block
-    nap, nsp = args.num_action_per_block, args.num_state_per_block
-    arl = nap + nsp
-    s_total = n_video + arl
-
-    x = torch.randn(args.batch_size, s_total, args.num_heads, head_dim, device=device, dtype=dtype)
-    # Video freqs: (S_video, 1, head_dim//2) complex, like CausalWanModel._create_freqs output.
-    freqs = rope_params(4096, head_dim)[:n_video].view(n_video, 1, -1).to(device)
-    freqs_action = rope_params(1024 * 10, head_dim).to(device)
-    freqs_state = rope_params(1024, head_dim).to(device)
-
-    ref = causal_rope_action_apply_polar(
-        x.clone(), freqs, freqs_action, freqs_state, arl, nap, nsp, action_state_index=2,
-    ).to(dtype)
-    got = causal_rope_action_apply_triton(
-        x.clone(), freqs, freqs_action, freqs_state, arl, nap, nsp, action_state_index=2,
-    ).to(dtype)
-
-    max_abs = (ref.float() - got.float()).abs().max().item()
-    ok = torch.allclose(ref.float(), got.float(), atol=2e-2, rtol=2e-2)
-    print(f"[rope-check] max_abs_diff={max_abs:.4e}  allclose={ok}")
-    if not ok:
-        raise SystemExit("[rope-check] FAILED: Triton RoPE does not match reference. Aborting.")
 
 
 def _quantize_fp8_torchao(root, mode: str = "dynamic"):
@@ -477,13 +431,11 @@ def main() -> None:
     cache_root = _setup_writable_caches()
     # torch.compile / Triton link against the CUDA driver; ensure -lcuda resolves
     # inside containers that only ship libcuda.so.1.
-    if args.compile or args.triton_rope:
+    if args.compile:
         _ensure_libcuda_linkable(cache_root)
 
     # Optimisation env flags must be set BEFORE importing the model module,
     # because they are read at import time.
-    if args.triton_rope:
-        os.environ["DREAMZERO_TRITON_ROPE"] = "True"
     os.environ["ATTENTION_BACKEND"] = args.attention_backend
 
     import torch
@@ -500,7 +452,7 @@ def main() -> None:
     print("=" * 78)
     print("DreamZero DiT inference-speed benchmark")
     print(f"  device={torch.cuda.get_device_name(0)}  dtype={args.dtype}")
-    print(f"  triton_rope={args.triton_rope}  attention_backend={args.attention_backend}  "
+    print(f"  attention_backend={args.attention_backend}  "
           f"fp8={args.fp8}" + (f" ({args.fp8_backend}/{args.fp8_mode})" if args.fp8 else ""))
     if args.cudagraph:
         print("  exec=manual CUDA graph (steady-state capture, no torch.compile)")
@@ -512,9 +464,6 @@ def main() -> None:
     print(f"  mode={args.mode}  dit_calls/block={args.num_inference_steps} (=NUM_DIT_STEPS)  "
           f"cfg_passes/call={args.num_cfg_passes}  num_ar_steps={args.num_ar_steps}")
     print("=" * 78)
-
-    if args.triton_rope and not args.no_rope_check:
-        _maybe_check_rope(device, dtype, args)
 
     # ----- Build the model (random init, no checkpoint, no HF download) -----
     # frame_seqlen drives the KV-cache cap (local_attn_size * frame_seqlen), so

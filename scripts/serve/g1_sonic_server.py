@@ -81,6 +81,11 @@ class Args:
     include_neck: bool = False
     """Switch to the g1_sonic_neck embodiment (state 45 / action 80, with a 2-dim neck channel).
     The model checkpoint must have been trained with INCLUDE_NECK=1."""
+    save_dumps: bool = False
+    """Save per-chunk debug artifacts (input frames, VAE-decoded predicted videos, state/action
+    npy, side-by-side videos). This runs an extra VAE decode per chunk and writes many files, which
+    significantly slows down inference. Off by default to restore the original server speed; pass
+    --save-dumps to enable debug logging."""
 
 
 # ---------- g1_sonic embodiment constants ----------
@@ -124,11 +129,13 @@ class G1SonicRoboarenaPolicy:
         signal_group: dist.ProcessGroup,
         output_dir: str | None = None,
         include_neck: bool = False,
+        save_dumps: bool = False,
     ) -> None:
         self._policy = groot_policy
         self._signal_group = signal_group
         self._output_dir = output_dir
         self._include_neck = include_neck
+        self._save_dumps = save_dumps
         _, self._action_ordered_keys, self._dump_state_keys = _resolve_embodiment(include_neck)
         
         # Frame buffers for accumulation (per camera view)
@@ -450,7 +457,7 @@ class G1SonicRoboarenaPolicy:
                 logger.info(f"New session started: '{session_id}'")
             self._current_session_id = session_id
 
-        if self._session_dir is None:
+        if self._save_dumps and self._session_dir is None:
             self._start_session_dir(session_id)
 
         self._msg_index += 1
@@ -486,8 +493,10 @@ class G1SonicRoboarenaPolicy:
             result_batch, video_pred = self._policy.lazy_joint_forward_causal(batch)
         dist.barrier()
         
-        # Store video predictions for potential saving (skip when action-only returns None)
-        if video_pred is not None:
+        # Store video predictions for potential saving (skip when action-only returns None).
+        # Only retain when dumping is enabled, otherwise these GPU tensors accumulate and add a
+        # final VAE decode on reset.
+        if self._save_dumps and video_pred is not None:
             self.video_across_time.append(video_pred)
         
         # Extract and convert action
@@ -501,10 +510,11 @@ class G1SonicRoboarenaPolicy:
         
         action = self._convert_action(action_dict)
 
-        try:
-            self._dump_chunk(converted_obs, video_pred, action)
-        except Exception as e:
-            logger.warning(f"Chunk dump failed: {e}")
+        if self._save_dumps:
+            try:
+                self._dump_chunk(converted_obs, video_pred, action)
+            except Exception as e:
+                logger.warning(f"Chunk dump failed: {e}")
 
         # Update first call flag
         if self._is_first_call:
@@ -515,6 +525,7 @@ class G1SonicRoboarenaPolicy:
     # ---- reset ----
 
     def _reset_state(self, save_video: bool = True) -> None:
+        save_video = save_video and self._save_dumps
         if save_video:
             try:
                 self._save_session_videos()

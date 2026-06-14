@@ -400,6 +400,8 @@ export CUDA_VISIBLE_DEVICES=0
 
 服务器在 `ws://0.0.0.0:5000` 监听。返回的 action 维度：默认 `(N, 78)`，加 `--include-neck` 时 `(N, 80)`。
 
+> **`--save-dumps`（默认关闭）**：是否保存每个 chunk 的调试产物（输入帧、VAE 解码出的预测视频、state/action 的 npy、side-by-side 对比视频等）。开启后每个 chunk 会**额外跑一次 VAE decode** 并写入大量文件，会明显拖慢推理；同时预测张量会一直累积、reset 时再整段解码一次。默认关闭以保持原始推理速度，只有确实需要这些可视化/落盘产物时才加 `--save-dumps`。
+
 **E2. 真机 Client（连接机器人）**
 
 ```bash

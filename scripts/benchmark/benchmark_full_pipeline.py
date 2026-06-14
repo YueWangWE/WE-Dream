@@ -65,7 +65,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--attention-backend", type=str, default="TE", choices=["FA2", "FA3", "TE", "torch"])
     p.add_argument("--steps", type=int, default=8,
                    help="Number of timed inference steps per mode (after a fill step).")
-    p.add_argument("--triton-rope", action="store_true", help="Enable FlashDreams Triton RoPE kernel.")
     p.add_argument("--no-compile", action="store_true",
                    help="Skip torch.compile (post_initialize). Faster startup, slower/inaccurate timing.")
     p.add_argument("--seed", type=int, default=0)
@@ -246,8 +245,6 @@ def main() -> None:
         bis._ensure_libcuda_linkable(cache_root)
     os.environ["ATTENTION_BACKEND"] = args.attention_backend
     os.environ["NUM_DIT_STEPS"] = str(args.num_dit_steps)
-    if args.triton_rope:
-        os.environ["DREAMZERO_TRITON_ROPE"] = "True"
 
     import torch
     from transformers.feature_extraction_utils import BatchFeature
@@ -263,7 +260,7 @@ def main() -> None:
     print("=" * 78)
     print("DreamZero FULL-pipeline inference-timing benchmark")
     print(f"  device={torch.cuda.get_device_name(0)}  dtype=bfloat16")
-    print(f"  attention_backend={args.attention_backend}  triton_rope={args.triton_rope}")
+    print(f"  attention_backend={args.attention_backend}")
     print(f"  compile={not args.no_compile} (mode=reduce-overhead)")
     print(f"  resolution={args.width}x{args.height} (px)  modes={args.modes}")
     print(f"  NUM_DIT_STEPS={args.num_dit_steps}  timed_steps/mode={args.steps}")
