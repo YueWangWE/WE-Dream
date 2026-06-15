@@ -213,6 +213,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         skip_img_transform: bool = False,
         lazy_load: bool = False,
         device_mesh: DeviceMesh | None = None,
+        quantize: str | None = None,
     ):
         """
         Initialize the GrootSimPolicy.
@@ -223,6 +224,11 @@ class GrootSimPolicy(BaseGrootSimPolicy):
             device (int | str): Device to run the model on.
             lazy_load (bool): If True, don't load model to GPU immediately.
             device_mesh (DeviceMesh | None): Device mesh to parallelize the model across.
+            quantize (str | None): FP8 quantization mode for the DiT GEMMs. One of
+                "dynamic" (fp8 weight + dynamic fp8 activation) or "weight_only"
+                (fp8 weight, bf16 activation). None disables quantization. The DiT
+                is quantized block-by-block on the GPU so the full bf16 model is
+                never materialized at once (fits 32GB). Attention/KV-cache stay bf16.
         """
         super().__init__(embodiment_tag=embodiment_tag, model_path=model_path, device=device)
         model_dir = Path(model_path)
@@ -308,6 +314,20 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         self.eval_bf16 = self.train_cfg.get("eval_bf16", False)
         if self.eval_bf16 and not lazy_load:
             model = model.to(dtype=torch.bfloat16)
+
+        # FP8 quantization (before the blanket .to(device)): stream the DiT blocks
+        # to the GPU and quantize them one at a time, so the full bf16 DiT (~33GB)
+        # never lands on the GPU at once. Required to fit 32GB. Must happen before
+        # post_initialize() (which torch.compiles the forward).
+        self.quantize = quantize
+        if quantize and not lazy_load:
+            from groot.vla.model.dreamzero.modules.fp8_quantization import (
+                quantize_dit_fp8_streaming,
+            )
+            print(f"[fp8] quantizing DiT blocks (mode={quantize}) onto {device} ...")
+            quantize_dit_fp8_streaming(
+                model.action_head.model, device=device, mode=quantize,
+            )
 
         # Store model initially on CPU if lazy loading
         if lazy_load:

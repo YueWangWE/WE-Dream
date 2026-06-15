@@ -100,6 +100,12 @@ def main():
                              "Server must be launched with --include-neck and a matching checkpoint.")
     args = parser.parse_args()
 
+    # Configure logging BEFORE any logging.* call. Calling logging.info() while the
+    # root logger has no handlers implicitly runs basicConfig() at WARNING level,
+    # which then makes a later basicConfig() a silent no-op and drops every INFO log
+    # (the L1/MSE per-chunk + Overall summary). force=True guarantees an INFO handler.
+    logging.basicConfig(level=logging.INFO, force=True)
+
     if args.include_neck:
         state_dim, action_dim = STATE_DIM_NECK, ACTION_DIM_NECK
         hand_slice, neck_slice, token_slice = slice(0, 14), slice(14, 16), slice(16, 80)
@@ -107,8 +113,6 @@ def main():
         state_dim, action_dim = STATE_DIM_DEFAULT, ACTION_DIM_DEFAULT
         hand_slice, neck_slice, token_slice = slice(0, 14), None, slice(14, 78)
     logging.info(f"[MODE] include_neck={args.include_neck}, state_dim={state_dim}, action_dim={action_dim}")
-
-    logging.basicConfig(level=logging.INFO)
 
     logging.info(f"Connecting to G1 Sonic server at {args.host}:{args.port}...")
     client = WebsocketClientPolicy(host=args.host, port=args.port)

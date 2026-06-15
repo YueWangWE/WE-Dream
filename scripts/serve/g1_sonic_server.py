@@ -69,6 +69,20 @@ from eval_utils.policy_server import PolicyServerConfig
 
 logger = logging.getLogger(__name__)
 
+
+def _gpu_mem_str() -> str:
+    """Real total GPU memory for THIS process/rank (weights + activations + KV cache + all).
+
+    Unlike the DiT-only benchmark, the server holds the whole pipeline (DiT, T5 text
+    encoder, VAE, CLIP image encoder), so this reflects the true deployment footprint.
+    """
+    if not torch.cuda.is_available():
+        return "cuda n/a"
+    alloc = torch.cuda.memory_allocated() / 1e9
+    peak = torch.cuda.max_memory_allocated() / 1e9
+    reserved = torch.cuda.memory_reserved() / 1e9
+    return f"alloc={alloc:.2f}GB peak={peak:.2f}GB reserved={reserved:.2f}GB"
+
 @dataclasses.dataclass
 class Args:
     port: int = 5000
@@ -86,6 +100,15 @@ class Args:
     npy, side-by-side videos). This runs an extra VAE decode per chunk and writes many files, which
     significantly slows down inference. Off by default to restore the original server speed; pass
     --save-dumps to enable debug logging."""
+    fp8: bool = False
+    """Quantize the DiT GEMMs (q/k/v/o + cross-attn + ffn) to FP8 via torchao at load time.
+    The DiT is quantized block-by-block on the GPU so the full bf16 model (~33GB) never lands
+    on the GPU at once -- required to fit a 32GB RTX 5090. Attention + KV cache stay bf16. Uses
+    the TE attention backend (ATTENTION_BACKEND=TE), same scheme as the benchmark (TE + fp8).
+    Covers BOTH normal and action_only inference (they share the same quantized weights)."""
+    fp8_mode: str = "dynamic"
+    """FP8 mode (only used with --fp8): 'dynamic' (fp8 weight + dynamic fp8 activation, real fp8
+    GEMM) or 'weight_only' (fp8 weight, bf16 activation; pure memory/bandwidth win)."""
 
 
 # ---------- g1_sonic embodiment constants ----------
@@ -510,6 +533,12 @@ class G1SonicRoboarenaPolicy:
         
         action = self._convert_action(action_dict)
 
+        # Real total GPU memory for this serving step (weights + activations + KV cache).
+        # action_only flag tells which inference path was exercised this call.
+        logger.info("[mem][rank%d][call %d][%s] %s",
+                    dist.get_rank(), self._call_count,
+                    "action_only" if action_only else "normal", _gpu_mem_str())
+
         if self._save_dumps:
             try:
                 self._dump_chunk(converted_obs, video_pred, action)
@@ -694,17 +723,28 @@ def main(args: Args) -> None:
     logger.info(
         "[MODE] include_neck=%s -> embodiment_tag=%s", args.include_neck, embodiment_tag_str
     )
+    quantize = args.fp8_mode if args.fp8 else None
+    if args.fp8:
+        logger.info("[fp8][rank%d] FP8 quantization ENABLED (mode=%s, backend=torchao, TE attention)",
+                    rank, args.fp8_mode)
     policy = GrootSimPolicy(
         embodiment_tag=EmbodimentTag(embodiment_tag_str),
         model_path=args.model_path,
         device="cuda" if torch.cuda.is_available() else "cpu",
         device_mesh=device_mesh,
+        quantize=quantize,
     )
+    logger.info("[mem][rank%d] after model load%s: %s",
+                rank, " + fp8 quant" if args.fp8 else "", _gpu_mem_str())
 
     # Warmup torch.compile on all ranks before accepting connections.
     if hasattr(policy.trained_model, "action_head") and hasattr(policy.trained_model.action_head, "warmup_compile"):
         policy.trained_model.action_head.warmup_compile(warmup_modes=args.warmup_mode)
     dist.barrier()
+    # Peak here = weights + compile/warmup activations + KV cache (both modes warmed).
+    logger.info("[mem][rank%d] after warmup (real total peak): %s", rank, _gpu_mem_str())
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
 
     # Create server for all ranks - rank 0 handles websocket, others run worker loop
     hostname = socket.gethostname()
