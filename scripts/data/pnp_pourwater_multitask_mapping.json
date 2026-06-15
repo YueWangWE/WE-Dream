@@ -1,0 +1,22 @@
+{
+    "pp_grapes_greenbowl": "pick up the green grapes and place it into the green bowl",
+    "pp_tomato_greenbowl": "pick up the red tomato and place it into the green bowl",
+    "pp_corn_orangebowl": "pick up the yellow corn toy and place it into the orange bowl",
+    "pp_hippo_orangebowl": "pick up the gray hippo toy and place it into the orange bowl",
+    "pp_banana_woodenbox": "pick up the yellow banana and place it into the wooden box",
+    "pp_tennis_woodenbox": "pick up the tennis ball and place it into the wooden box",
+    "pp_eggplant_clearbox": "pick up the purple eggplant and place it into the transparent box",
+    "pp_dino_clearbox": "pick up the green dinosaur toy with both hands and place it into the transparent box",
+
+    "pw_waterbottle_yellowkettle": "grasp the transparent water bottle and pour the water into the yellow kettle",
+    "pw_silvercan_yellowkettle": "grasp the silver can and pour the water into the yellow kettle",
+    "pw_icedtea_pinkpot": "grasp the yellow bottle and pour the water into the pink pot",
+    "pw_papercup_pinkpot": "grasp the white paper cup and pour the water into the pink pot",
+
+    "pw_spatial_frontleft_yellowkettle": "grasp the front-left object and pour the water into the yellow kettle",
+    "pw_spatial_frontright_yellowkettle": "grasp the front-right object and pour the water into the yellow kettle",
+
+    "pw_spatial_frontleft_pinkpot": "grasp the front-left object and pour the water into the pink pot",
+    "pw_spatial_frontright_pinkpot": "grasp the front-right object and pour the water into the pink pot",
+    "pw_spatial_backright_pinkpot": "grasp the back-right object and pour the water into the pink pot"
+}
