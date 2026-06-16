@@ -184,3 +184,62 @@ def quantize_dit_streaming(
 
 # Backward-compat alias (the function now covers fp8/int8/int4, not just fp8).
 quantize_dit_fp8_streaming = quantize_dit_streaming
+
+
+class Int8WeightOnlyEmbedding(nn.Module):
+    """Drop-in ``nn.Embedding`` with int8 per-row (per-token) symmetric weights.
+
+    The big T5 ``token_embedding`` (256384 x 4096 ~= 2.1GB bf16) is an
+    ``nn.Embedding`` (a lookup table, no GEMM), so the torchao Linear configs
+    skip it. Here we store the table as int8 with a per-row scale (one scale per
+    token id) and dequantize on lookup, halving its footprint (~2.1 -> ~1.05GB)
+    with minimal accuracy impact -- each token vector keeps its own scale, and
+    int8 (8-bit, per-row) preserves embeddings better than fp8 E4M3 (3 mantissa
+    bits) since embeddings need precision, not dynamic range.
+
+    Only floating buffers are cast by ``Module.to(dtype)``, so a later
+    ``.to(bfloat16)`` (e.g. in ``post_initialize``) leaves ``weight_int8`` as
+    int8 and only casts ``scale`` -- exactly what we want.
+    """
+
+    def __init__(self, weight_int8: torch.Tensor, scale: torch.Tensor, padding_idx=None):
+        super().__init__()
+        self.register_buffer("weight_int8", weight_int8)  # [V, D] int8
+        self.register_buffer("scale", scale)              # [V] float (compute dtype)
+        self.padding_idx = padding_idx
+        self.num_embeddings, self.embedding_dim = int(weight_int8.shape[0]), int(weight_int8.shape[1])
+
+    @classmethod
+    def from_float(cls, emb: nn.Embedding) -> "Int8WeightOnlyEmbedding":
+        w = emb.weight.detach()
+        compute_dtype = w.dtype if w.is_floating_point() else torch.bfloat16
+        w32 = w.float()
+        amax = w32.abs().amax(dim=1).clamp(min=1e-12)     # [V] per-row absmax
+        scale = amax / 127.0
+        q = torch.round(w32 / scale[:, None]).clamp_(-127, 127).to(torch.int8)
+        return cls(q, scale.to(compute_dtype), emb.padding_idx)
+
+    def forward(self, ids: torch.Tensor) -> torch.Tensor:
+        q = self.weight_int8[ids]                          # [..., D] int8
+        return q.to(self.scale.dtype) * self.scale[ids].unsqueeze(-1)
+
+
+def quantize_embedding_int8(module: nn.Module, attr: str = "token_embedding", label: str = "T5") -> int:
+    """Replace ``module.<attr>`` (an ``nn.Embedding``) with an int8 version.
+
+    Run this BEFORE moving the module to GPU (quantization is plain int8 rounding,
+    works on CPU, and avoids a transient fp32 copy of the 2.1GB table on the GPU).
+    Returns the number of params quantized (0 if attr is missing / not Embedding).
+    """
+    emb = getattr(module, attr, None)
+    if not isinstance(emb, nn.Embedding):
+        print(f"[quant] {label}.{attr} is not nn.Embedding (got {type(emb).__name__}); skip embedding quant")
+        return 0
+    n = emb.num_embeddings * emb.embedding_dim
+    bf16_gb = n * 2 / 1e9
+    setattr(module, attr, Int8WeightOnlyEmbedding.from_float(emb))
+    print(
+        f"[quant] int8-quantized {label}.{attr} "
+        f"({emb.num_embeddings}x{emb.embedding_dim}); {bf16_gb:.2f}GB bf16 -> ~{bf16_gb/2:.2f}GB int8"
+    )
+    return n

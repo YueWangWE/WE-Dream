@@ -215,6 +215,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         device_mesh: DeviceMesh | None = None,
         quantize: str | None = None,
         quantize_text_encoder: str | None = None,
+        quantize_token_embedding: bool = False,
     ):
         """
         Initialize the GrootSimPolicy.
@@ -324,14 +325,24 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         # int8_weight_only} / int4 {int4_weight_only}.
         self.quantize = quantize
         self.quantize_text_encoder = quantize_text_encoder
-        if (quantize or quantize_text_encoder) and not lazy_load:
+        self.quantize_token_embedding = quantize_token_embedding
+        if (quantize or quantize_text_encoder or quantize_token_embedding) and not lazy_load:
             from groot.vla.model.dreamzero.modules.fp8_quantization import (
                 quantize_dit_streaming,
+                quantize_embedding_int8,
             )
             if quantize:
                 print(f"[quant] quantizing DiT blocks (mode={quantize}) onto {device} ...")
                 quantize_dit_streaming(
                     model.action_head.model, device=device, mode=quantize, label="DiT",
+                )
+            if quantize_token_embedding:
+                # T5 token_embedding (256384x4096, ~2.1GB bf16) is an nn.Embedding
+                # (lookup, no GEMM), so the Linear-only fp8 filter skips it. Quantize
+                # it to int8 per-row on CPU BEFORE the streaming quant below moves the
+                # text encoder to GPU (avoids a transient fp32 copy of the table on GPU).
+                quantize_embedding_int8(
+                    model.action_head.text_encoder, attr="token_embedding", label="T5",
                 )
             if quantize_text_encoder:
                 # T5 (umT5-xxl, ~11GB bf16) is the biggest non-DiT block. It runs

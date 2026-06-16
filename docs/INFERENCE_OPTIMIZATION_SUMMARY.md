@@ -281,29 +281,40 @@ grep "\[mem\]" /mnt/beegfs/scratch/boqianli/server_bf16.log | tail
 不出现整模 bf16 尖峰）。
 
 **理论收益 ~4.6GB**（不是整模减半）：T5 的 24 个 block 的 Linear（~~9.3GB）→ fp8 ~4.65GB；但
-**词嵌入 `token_embedding`（256384×4096，~~2.1GB）是 `nn.Embedding`、不在 `nn.Linear` 过滤范围，保持 bf16**。
+**词嵌入 `token_embedding`（256384×4096，~~2.1GB）是 `nn.Embedding`、不在 `nn.Linear` 过滤范围，默认保持 bf16**。
 故 T5 ~~11.4→~~6.7GB，省 ~~4.6GB → normal serving peak 预计 33.15→~~28.5GB，仍进 32G（余量比想象的小）。
 
-**怎么开关**（这是叠加在 fp8 之上的“增额”开关，独立于 `--fp8-mode`）：
+**token_embedding int8 量化（额外开关 `FP8_EMB=1`）**：上面那块没量化的 `token_embedding`（~2.1GB bf16）
+也可以压——它是查找表（无 GEMM），用 **per-row int8 weight-only**（每个 token 一个 scale，查表后 dequant 回 bf16），
+省 ~1GB。选 int8 而非 fp8：embedding 需要精度、不需要大动态范围，int8（8-bit + per-row scale）比 fp8 E4M3
+（3 位尾数）保得更准。实现见 `Int8WeightOnlyEmbedding` / `quantize_embedding_int8`（在 CPU 上量化，避免 GPU 上
+出现该表的 fp32 临时拷贝）。⚠️ embedding 是最上游层，误差会向下传导，**务必看 client L1/MSE 确认无损**。
+
+**怎么开关**（都是叠加在 fp8 之上的“增额”开关，独立于 `--fp8-mode`，可单开也可叠加）：
 
 ```bash
 # 默认关闭（只量化 DiT，行为同以前的 fp8）：
 bash scripts/serve/run_g1_sonic_server_fp8.sh
 
-# 打开 T5 量化（额外省 ~5.5GB）：用环境变量 FP8_T5=1
+# 打开 T5 block 量化（fp8 weight-only，~4.6GB）：FP8_T5=1
 FP8_T5=1 bash scripts/serve/run_g1_sonic_server_fp8.sh
 
-# 直接调 server 时：加 --fp8-text-encoder（需配合 --fp8）
-python ... g1_sonic_server.py --fp8 --fp8-mode dynamic --fp8-text-encoder ...
+# 再叠加 token_embedding int8（额外 ~1GB）：FP8_EMB=1
+FP8_T5=1 FP8_EMB=1 bash scripts/serve/run_g1_sonic_server_fp8.sh
+
+# 直接调 server 时：加 --fp8-text-encoder / --fp8-token-embedding（需配合 --fp8）
+python ... g1_sonic_server.py --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding ...
 ```
 
-开启后 server 日志会出现**两行** `streaming-quantized`（`40 DiT blocks` + `24 T5 blocks`），
-`after model load` 应从 29.73GB 降到 ~25GB。**关闭 = 不传该开关**，DiT 仍照常 fp8，对已有结果零影响。
+开 `FP8_T5` 后 server 日志出现**两行** `streaming-quantized`（`40 DiT blocks` + `24 T5 blocks`）；
+再开 `FP8_EMB` 还会多一行 `int8-quantized T5.token_embedding ... 2.10GB bf16 -> ~1.05GB int8`。
+`after model load` 从 fp8-only 的 29.73GB → +T5 的 ~25GB → +emb 的 ~24GB。**关闭 = 不传对应开关**，对已有结果零影响。
 
-**完整命令（fp8 + T5 fp8 + 模拟 32GB 卡，后台 server + 前台 client，本集群）**：
+**完整命令（fp8 + T5 fp8 + token_embedding int8 + 模拟 32GB 卡，后台 server + 前台 client，本集群）**：
 
-`MAX_GPU_GB=32` 把本进程显存硬上限设成 32GB（`torch.cuda.set_per_process_memory_fraction`），
-在这台 80GB H100 上**真实模拟 5090(32GB)**：跑完不 OOM ⇔ 能在 32GB 卡上跑。
+`MAX_GPU_GB=32` 把本进程显存硬上限设成 32GB（`torch.cuda.set_per_process_memory_fraction`，按 **GiB** + 动态扣
+CUDA context，使 `pool + ctx = 32 GiB`），在这台 80GB H100 上**真实模拟 5090(32GB)**：跑完不 OOM ⇔ 能在 32GB 卡上跑。
+需在**独占卡**上测（否则别人的占用会被算进 ctx）。
 
 > 注意：**不要**用 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`——它与 inductor 的 cudagraph trees
 > 不兼容（torch 2.8 下 warmup 必崩：`Expected curr_block->next == nullptr ...`）。
@@ -311,11 +322,11 @@ python ... g1_sonic_server.py --fp8 --fp8-mode dynamic --fp8-text-encoder ...
 ```bash
 cd /mnt/beegfs/datasets/gt_wam_data/code/DreamZero-private
 
-# (1) 后台起 server：FP8_T5=1 开 T5 量化；MAX_GPU_GB=32 把进程显存卡到 32GB 模拟 5090
-FP8_T5=1 MAX_GPU_GB=32 \
+# (1) 后台起 server：FP8_T5=1 开 T5 量化；FP8_EMB=1 开 token_embedding int8；MAX_GPU_GB=32 模拟 5090
+FP8_T5=1 FP8_EMB=1 MAX_GPU_GB=32 \
   nohup bash scripts/serve/run_g1_sonic_server_fp8.sh \
-  > /mnt/beegfs/scratch/boqianli/server_fp8_t5_cap32.log 2>&1 &
-tail -f /mnt/beegfs/scratch/boqianli/server_fp8_t5_cap32.log   # 等 warmup 跑完（不 OOM 即说明能进 32G）
+  > /mnt/beegfs/scratch/boqianli/server_fp8_t5_emb_cap32.log 2>&1 &
+tail -f /mnt/beegfs/scratch/boqianli/server_fp8_t5_emb_cap32.log   # 等 warmup 跑完（不 OOM 即说明能进 32G）
 
 # (2) 前台 client：action_only 与 normal 各跑一遍（client 不吃 GPU，CUDA_VISIBLE_DEVICES="" 即可）
 CUDA_VISIBLE_DEVICES="" PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
@@ -326,14 +337,15 @@ CUDA_VISIBLE_DEVICES="" PYTHONPATH=. python scripts/serve/g1_sonic_test_client.p
     --include-neck --action-only          # normal：去掉 --action-only 再跑一遍
 
 # (3) 看显存：重点确认 [normal]/[action_only] 在 32GB 上限下没 OOM、reserved < 32GB
-grep -a "capped GPU\|streaming-quantized\|after model load\|after warmup\|\[mem\]" \
-  /mnt/beegfs/scratch/boqianli/server_fp8_t5_cap32.log | tail -20
+grep -a "simulating\|int8-quantized\|streaming-quantized\|after model load\|after warmup\|\[mem\]" \
+  /mnt/beegfs/scratch/boqianli/server_fp8_t5_emb_cap32.log | tail -20
 
 # (4) 停 server：
 pkill -f g1_sonic_server.py
 ```
 
-> `FP8_T5` 转成 `--fp8-text-encoder`，`MAX_GPU_GB` 转成 `--max-gpu-gb 32`。
+> `FP8_T5`→`--fp8-text-encoder`，`FP8_EMB`→`--fp8-token-embedding`，`MAX_GPU_GB`→`--max-gpu-gb 32`。
+> 去掉 `FP8_EMB=1` 即回到上一版（只 fp8+T5），各开关独立可叠加。
 > 目标：在 32GB 上限下两种 mode 都跑通且不 OOM → 正式坐实"可跑在 5090 (32GB)"。
 
 ## B5. 本部分 Roadmap（用户计划 1–8）
@@ -367,6 +379,8 @@ throw it into the trash can"，episode_000000。**显存为真实总占用**（D
 | **fp8 + T5 fp8**（normal）               | 0.000655    | 0.011164   | 0.006733 | 0.019779 | 0.011864 | ~26–29 GB     | **28.56 GB**        | 33.57 GB |
 | **fp8 + T5 fp8 · 模拟32G卡**（action_only） | 0.000661    | 0.011265   | 0.006533 | 0.020123 | 0.012023 | ~26–27 GB     | **27.29 GB**        | 32.49 GB |
 | **fp8 + T5 fp8 · 模拟32G卡**（normal）      | 0.000658    | 0.011195   | 0.006681 | 0.019678 | 0.011917 | ~26–29 GB     | **28.56 GB**        | 33.60 GB |
+| **fp8(dyn,TE)+T5fp8+emb int8 · 模拟32G**（action_only） | 0.000659    | 0.011239   | 0.006547 | 0.020092 | 0.011989 | ~25–26 GB     | **26.24 GB**        | 31.42 GB |
+| **fp8(dyn,TE)+T5fp8+emb int8 · 模拟32G**（normal）      | 0.000656    | 0.011161   | 0.006705 | 0.019703 | 0.011869 | ~25–27 GB     | **27.51 GB**        | 32.53 GB |
 
 
 > **fp8 加载（streaming 分块量化）**：`480 个 Linear / 40 blocks` 量化为 fp8，DiT 常驻 33→**16.82GB**，
@@ -405,6 +419,17 @@ throw it into the trash can"，episode_000000。**显存为真实总占用**（D
 > → **两种 mode 都确认能跑在 32GB 5090（含 warmup-both）；但 normal 余量极薄（~~0.2 GiB）**，真机 context/workspace
 > 若比这里量到的 0.51 GiB 大，normal 有 OOM 风险 → 建议上 **KV cache fp8** 给 normal 留安全余量（见 B6.2）。
 
+> **+ token_embedding int8 实测（action_only）**：T5 的 `token_embedding`（256384×4096）从 2.10GB bf16 →
+> **1.05GB int8（per-row weight-only），省 ~1.05GB，精度零损失**（L1 0.011265→0.011239，反而略低，纯噪声；
+> embedding 只改存储、查表后 dequant 回 bf16）。各打点整体下移 ~1GB：after load **25.14→24.09GB**、
+> warmup-both 峰值 30.99→**29.94GB**、serving peak 27.29→**26.24GB**、reserved 32.49→**31.42GB（=29.26 GiB，
+> +ctx≈29.8 GiB，余量从 ~1.2 → ~2.2 GiB，action_only 更稳）**。32GiB cap 下零 OOM。
+
+> **+ token_embedding int8 实测（normal，关键收益）**：精度零损失（L1 0.011195→0.011161）、耗时一致（~0.62s）。
+> 显存 serving peak 28.56→**27.51GB**、**reserved 33.60→32.53GB = 30.29 GiB**（+ctx≈30.8 GiB）。
+> **normal 在 32GiB 卡上的余量从 ~0.2 → ~1.2 GiB** —— 这 ~1GB 直接把 normal 从"贴上沿危险"拉回安全区，
+> 和 action_only 同级。两种 mode 现在都在 32GiB cap 下零 OOM 且留有 ~1.2GiB 余量。
+
 ### B6.1 耗时（两个口径：client 端 / server 端分步）
 
 - **client 端**（含 websocket 往返）：每次 infer 的 `time`。
@@ -420,6 +445,8 @@ Encoder / VAE / KV Cache Creation / **Diffusion** / Scheduler）。Diffusion = D
 | **fp8 dynamic**（normal）       | ~0.60–0.67 s | ~0.57–0.64 s | **0.47–0.53 s** | 0.05–0.07 s | 0–0.06 s | ~0.02 s | 0–0.02 s | ~0 s      |
 | **fp8 + T5 fp8**（action_only） | ~0.23–0.25 s | ~0.21–0.24 s | **0.14–0.16 s** | 0.02–0.03 s | 0–0.06 s | ~0.02 s | 0–0.02 s | ~0 s      |
 | **fp8 + T5 fp8**（normal）      | ~0.62–0.69 s | ~0.60–0.66 s | **0.47–0.54 s** | 0.05–0.07 s | 0–0.06 s | ~0.04 s | 0–0.02 s | ~0 s      |
+| **fp8(dyn,TE)+T5fp8+emb int8**（action_only） | ~0.22–0.25 s | ~0.21–0.24 s | **0.14–0.16 s** | 0.02–0.03 s | 0–0.06 s | ~0.02 s | 0–0.02 s | ~0 s      |
+| **fp8(dyn,TE)+T5fp8+emb int8**（normal）      | ~0.60–0.68 s | ~0.59–0.66 s | **0.46–0.54 s** | 0.05–0.07 s | 0–0.06 s | ~0.03 s | 0–0.02 s | ~0 s      |
 
 
 > 瓶颈是 **Diffusion（DiT 去噪 8 步）**：action_only 占 server Total 的 ~70%、normal 占 ~85%。
@@ -450,15 +477,21 @@ reserved 比 allocated 高 5.5GB 的原因有两个，都可消除：
 > **进展（叠加 T5 fp8 后，warmup 仍用 both）**：DiT fp8 + T5 fp8 把两种 mode 的 **peak(allocated) 都压到 < 32GB**
 > （action_only 27.29 / normal 28.56），reserved 也降到 **32.46 / 33.57GB（十进制）= 30.2 / 31.3 GiB**。
 
-> **✅ 已坐实（action_only）**：`--max-gpu-gb 32`（真实模拟 32 GiB 卡 = pool 31.49 GiB + ctx 0.51 GiB）下，
-> **warmup-both + serving 全程零 OOM**。所以 action_only **确认能进 32GB 5090**。关键认知是上面的**单位坑**：
-> server 日志的 reserved 是十进制 GB，换成 GiB（÷1.074）后 30.26 GiB 本就 < 32 GiB 卡，并不是"超了"。
+> **✅ 已坐实（两种 mode）**：`--max-gpu-gb 32`（真实模拟 32 GiB 卡 = pool 31.49 GiB + ctx 0.51 GiB）下，
+> **warmup-both + action_only + normal serving 全程零 OOM**。所以两种 mode **都确认能进 32GB 5090**。关键认知是
+> 上面的**单位坑**：reserved 是十进制 GB，换成 GiB（÷1.074）后 action_only 30.26 / normal 31.29 GiB 都 < 32 GiB 卡。
+> **但 normal 仅余 ~0.2 GiB，非常贴边。**
 
-**剩余工作 / 把 normal 也坐实**（按收益排序）：
+> **✅ 再叠 token_embedding int8（两种 mode 实测）**：各打点整体下移 ~1GB，零精度损失（action_only L1
+> 0.011239 / normal 0.011161）。serving reserved：action_only 32.49→**31.42GB=29.26 GiB**（余 ~2.2 GiB）、
+> **normal 33.60→32.53GB=30.29 GiB**（余 ~1.2 GiB）。**关键：normal 余量从 ~0.2 → ~1.2 GiB，拉回安全区，
+> 和 action_only 同级。** 这是给 normal 腾余量的最低成本一步（零损失、零提速代价）。
 
-1. **normal 模式也跑一遍 `--max-gpu-gb 32`** 验证（reserved 33.57GB=31.3 GiB，+ctx 后非常贴边，待测）。
-2. KV cache 走 fp8（B5 路线 A），进一步压 allocated/reserved，给 normal 留更多余量；
-3. CLIP 图像塔等剩余 bf16 模块量化。
+**剩余工作 / 给 normal 留更多安全余量**（按收益排序）：
+
+1. **KV cache 走 fp8（B5 路线 A，最优先）**：normal 贴边主因是 video token 的 KV cache + 大激活，转 fp8 砍 ~2–3 GiB。
+2. CLIP 图像塔等剩余 bf16 模块量化（增量小）。
+3. 真机只用 action_only 时 `--warmup-mode action_only`，避免 normal 撑大预留池。
 
 > 注：`set_per_process_memory_fraction` 只卡 PyTorch 缓存池；server 已**动态量 context 再从预算扣除**
 > （`pool = 32GiB − ctx`），使「pool + ctx = 32 GiB」与真卡物理总量一致。需在**独占卡**上测（否则别人的
@@ -469,16 +502,19 @@ reserved 比 allocated 高 5.5GB 的原因有两个，都可消除：
 每个 server 进程（一种量化配置）只有 **1 组 加载/warmup** 打点；serving 打点按本次 client 跑的模式（action_only / normal）区分。`--warmup-mode both` 会把两种模式都编译一遍，所以 warmup 峰值含 normal 的大激活；之后 `reset_peak_memory_stats()`，serving 的 peak 只反映稳态。格式 `alloc / peak / reserved`（GB）。
 
 
-| 打点                          | bf16                                | fp8 dynamic                          | **fp8 + T5 fp8**                              |
-| --------------------------- | ----------------------------------- | ------------------------------------ | --------------------------------------------- |
-| ① 加载峰值（streaming 分块量化）      | —（bf16 直接整模 `.to(cuda)`，峰值≈整模 33GB） | DiT 常驻 **16.82**，**load peak 17.22** | DiT 16.82 + T5 → 常驻 **23.56**，load peak 23.56 |
-| ② after model load（权重落地）    | 45.94 / 45.94 / 46.09               | 29.73 / 29.73 / 30.51                | **25.14** / 25.14 / 26.03                     |
-| ③ after warmup（both，真实总峰值）  | 45.95 / **51.78** / 51.56           | 29.74 / **35.58** / 36.07            | 25.15 / **30.99** / 31.09                     |
-| ④ serving · action_only（稳态） | ~47.7 / **48.09** / 52.82           | ~31.5 / **31.88** / 37.36            | ~26.5 / **27.29** / 32.46                     |
-| ④ serving · normal（稳态）      | ~48.6 / **49.35** / 53.91           | ~32.4 / **33.15** / 38.37            | ~27.8 / **28.56** / 33.57                     |
+| 打点                          | bf16                                | fp8 dynamic                          | **fp8 + T5 fp8**                              | **+ emb int8（模拟32G）**          |
+| --------------------------- | ----------------------------------- | ------------------------------------ | --------------------------------------------- | ------------------------------- |
+| ① 加载峰值（streaming 分块量化）      | —（bf16 直接整模 `.to(cuda)`，峰值≈整模 33GB） | DiT 常驻 **16.82**，**load peak 17.22** | DiT 16.82 + T5 → 常驻 **23.56**，load peak 23.56 | + emb int8 → 常驻 **22.51**       |
+| ② after model load（权重落地）    | 45.94 / 45.94 / 46.09               | 29.73 / 29.73 / 30.51                | **25.14** / 25.14 / 26.03                     | **24.09** / 24.09 / 24.98       |
+| ③ after warmup（both，真实总峰值）  | 45.95 / **51.78** / 51.56           | 29.74 / **35.58** / 36.07            | 25.15 / **30.99** / 31.09                     | 24.10 / **29.94** / 30.05       |
+| ④ serving · action_only（稳态） | ~47.7 / **48.09** / 52.82           | ~31.5 / **31.88** / 37.36            | ~26.5 / **27.29** / 32.46                     | ~25.5 / **26.24** / 31.42       |
+| ④ serving · normal（稳态）      | ~48.6 / **49.35** / 53.91           | ~32.4 / **33.15** / 38.37            | ~27.8 / **28.56** / 33.57                     | ~26.0 / **27.51** / 32.53       |
 
 
 > 读法：① fp8 的 streaming 把加载峰值压到 17.22GB（bf16 走整模 `.to` 会瞬时占满整模 33GB，是 32G 卡的第一个 OOM 点）；② 权重落地 fp8 比 bf16 省 ~~16GB（29.73 vs 45.94，正是 DiT 33→16.8 的差）；③ warmup 峰值 > 落地值，是 both 把 normal 的大激活也编译进来撑高的；④ serving 阶段 normal 比 action_only 再高 ~1.3GB（更大激活）。**真正决定能否进 32G 的是 ④ 的 reserved**（见 B6.2）。
 > **+ T5 fp8 后**：两种 mode 的 **peak(allocated) 都已 < 32GB**（action_only 27.29 / normal 28.56），reserved 32.46 / 33.57（十进制 GB）= **30.2 / 31.3 GiB**。
-> **模拟 32 GiB 卡（`--max-gpu-gb 32`）实测**：进程被卡到 `ctx 0.51 + pool 31.49 = 32 GiB`，**两种 mode 全程（warmup-both + serving）零 OOM** → 坐实能进 5090。打点（GiB 换算）：② after load 25.14GB=23.4 GiB；③ warmup-both 峰值 30.99GB=**28.86 GiB**（余 ~3 GiB）；④ serving reserved — action_only 32.49GB=**30.26 GiB**（+ctx≈30.8，余 ~1.2 GiB）/ normal 33.60GB=**31.29 GiB**（+ctx≈31.8，**仅余 ~0.2 GiB，贴上沿**）。→ normal 建议上 KV cache fp8 留安全余量。
+> **模拟 32 GiB 卡（`--max-gpu-gb 32`）实测**：进程被卡到 `ctx 0.51 + pool 31.49 = 32 GiB`，**两种 mode 全程（warmup-both + serving）零 OOM** → 坐实能进 5090。打点（GiB 换算）：② after load 25.14GB=23.4 GiB；③ warmup-both 峰值 30.99GB=**28.86 GiB**（余 ~3 GiB）；④ serving reserved — action_only 32.49GB=**30.26 GiB**（+ctx≈30.8，余 ~1.2 GiB）/ normal 33.60GB=**31.29 GiB**（+ctx≈31.8，**仅余 ~0.2 GiB，贴上沿**）。
+> **+ token_embedding int8 后（两种 mode 实测）**：整体再降 ~1GB（最右列）。零精度损失。④ serving reserved：
+> action_only 31.42GB=**29.26 GiB**（+ctx≈29.8，余 ~2.2 GiB）、normal 32.53GB=**30.29 GiB**（+ctx≈30.8，余 ~1.2 GiB）。
+> **normal 余量从 0.2 → ~1.2 GiB，拉回安全区。** 两种 mode 都在 32GiB cap 下零 OOM 且留 ~1.2GiB 余量（仍可上 KV cache fp8 再留余）。
 
