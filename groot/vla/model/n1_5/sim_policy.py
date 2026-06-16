@@ -216,6 +216,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         quantize: str | None = None,
         quantize_text_encoder: str | None = None,
         quantize_token_embedding: bool = False,
+        quantize_kv_cache: bool = False,
     ):
         """
         Initialize the GrootSimPolicy.
@@ -353,6 +354,19 @@ class GrootSimPolicy(BaseGrootSimPolicy):
                     model.action_head.text_encoder, device=device,
                     mode=quantize_text_encoder, label="T5",
                 )
+
+        # FP8 self-attention KV cache: just flip flags so the action head builds
+        # fp8 caches and the self-attn modules quantize/dequantize. This must be
+        # set before post_initialize() (torch.compile) so the compiled graph
+        # traces the fp8 branch. It is a memory optimization (cache stored fp8,
+        # dequantized to bf16 right before attention); cross-attn cache stays bf16.
+        self.quantize_kv_cache = quantize_kv_cache
+        if quantize_kv_cache:
+            model.action_head.fp8_kv_cache = True
+            for blk in model.action_head.model.blocks:
+                blk.self_attn.fp8_kv_cache = True
+            if self.rank == 0:
+                print("[quant] fp8 self-attention KV cache enabled (per-head scale)")
 
         # Store model initially on CPU if lazy loading
         if lazy_load:

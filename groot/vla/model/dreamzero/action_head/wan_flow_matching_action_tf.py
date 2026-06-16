@@ -51,7 +51,9 @@ from groot.vla.model.dreamzero.modules.wan_video_text_encoder import T5RelativeE
 from groot.vla.model.dreamzero.modules.flow_unipc_multistep_scheduler import FlowUniPCMultistepScheduler
 
 
-KVCacheType: TypeAlias = torch.Tensor
+# A per-layer KV cache entry is either a bf16 tensor [2,B,S,H,D] or, when fp8 is
+# enabled, a (fp8 data, per-head scale) tuple. Caches are held as lists of these.
+KVCacheType: TypeAlias = "list[torch.Tensor | tuple[torch.Tensor, torch.Tensor]]"
 
 @dataclass
 class WANPolicyHeadConfig(PretrainedConfig):
@@ -200,6 +202,9 @@ class WANPolicyHead(ActionHead):
         self.kv_cache_neg: KVCacheType | None = None
         self.crossattn_cache: KVCacheType | None = None
         self.crossattn_cache_neg: KVCacheType | None = None
+        # Store self-attention KV cache in fp8 (per-head scale) to save VRAM.
+        # Toggled by sim_policy before compile; when False the cache stays bf16.
+        self.fp8_kv_cache = False
 
         self.global_step = 0
         self.max_steps = 0
@@ -507,13 +512,19 @@ class WANPolicyHead(ActionHead):
         """
         kv_cache1: KVCacheType = []
         kv_cache_neg: KVCacheType = []
+
+        def _empty_entry():
+            if self.fp8_kv_cache:
+                # (data fp8 [2,B,0,H,D], scale [2,1,1,H,1]) — the self-attn module
+                # re-quantizes the window each step, this just seeds an empty cache.
+                data = torch.zeros([2, batch_size, 0, 40, 128], dtype=torch.float8_e4m3fn, device=device)
+                scale = torch.ones([2, 1, 1, 40, 1], dtype=dtype, device=device)
+                return (data, scale)
+            return torch.zeros([2, batch_size, 0, 40, 128], dtype=dtype, device=device)
+
         for _ in range(self.model.num_layers):
-            kv_cache1.append(
-               torch.zeros([2, batch_size, 0, 40, 128], dtype=dtype, device=device),
-            )
-            kv_cache_neg.append(
-                torch.zeros([2, batch_size, 0, 40, 128], dtype=dtype, device=device),
-            )
+            kv_cache1.append(_empty_entry())
+            kv_cache_neg.append(_empty_entry())
 
         return kv_cache1, kv_cache_neg
 
@@ -974,7 +985,11 @@ class WANPolicyHead(ActionHead):
                 )
                 if kv_cache_metadata["update_kv_cache"]:
                     for block_index, updated_kv_cache in enumerate(updated_kv_caches):
-                        kv_cache[block_index] = updated_kv_cache.clone()
+                        if isinstance(updated_kv_cache, tuple):
+                            # fp8 path: (data, scale) tuple — clone each leaf.
+                            kv_cache[block_index] = tuple(t.clone() for t in updated_kv_cache)
+                        else:
+                            kv_cache[block_index] = updated_kv_cache.clone()
             obs_noise_pred = obs_noise_pred.clone()
             if action_noise_pred is not None:
                 action_noise_pred = action_noise_pred.clone()

@@ -121,6 +121,11 @@ class Args:
     """Also int8-quantize the T5 token_embedding table (256384x4096, ~2.1GB bf16, an nn.Embedding
     not covered by the Linear-only fp8 filter). Per-row int8 weight-only, dequant on lookup -> saves
     ~1GB with minimal accuracy impact. Independent of --fp8-text-encoder; verify L1 on the client."""
+    fp8_kv_cache: bool = False
+    """Store the self-attention KV cache in fp8 (per-head scale) instead of bf16. The cache is
+    dequantized to bf16 right before attention, so this is a pure memory win (no speedup) that
+    mostly helps the `normal` path (longer cached window). Cross-attention cache stays bf16.
+    Independent of the other --fp8 flags; verify L1 on the client."""
     max_gpu_gb: float | None = None
     """Cap this process's GPU memory to N GB via torch.cuda.set_per_process_memory_fraction. Use
     --max-gpu-gb 32 on a bigger card (e.g. 80GB H100) to faithfully simulate a 32GB RTX 5090: if it
@@ -777,6 +782,8 @@ def main(args: Args) -> None:
                     rank, quantize_text_encoder)
     if args.fp8_token_embedding:
         logger.info("[quant][rank%d] T5 token_embedding int8 quantization ENABLED", rank)
+    if args.fp8_kv_cache:
+        logger.info("[quant][rank%d] self-attention fp8 KV cache ENABLED", rank)
     policy = GrootSimPolicy(
         embodiment_tag=EmbodimentTag(embodiment_tag_str),
         model_path=args.model_path,
@@ -785,6 +792,7 @@ def main(args: Args) -> None:
         quantize=quantize,
         quantize_text_encoder=quantize_text_encoder,
         quantize_token_embedding=args.fp8_token_embedding,
+        quantize_kv_cache=args.fp8_kv_cache,
     )
     logger.info("[mem][rank%d] after model load%s: %s",
                 rank, " + quant" if args.fp8 else "", _gpu_mem_str())
