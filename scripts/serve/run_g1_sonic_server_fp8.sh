@@ -10,6 +10,8 @@ set -euo pipefail
 PORT=${PORT:-5000}
 GPU=${GPU:-0}
 FP8_MODE=${FP8_MODE:-dynamic}   # dynamic | weight_only
+FP8_T5=${FP8_T5:-0}             # 1 = also fp8-quantize the T5 text encoder (weight-only, ~5.5GB saved -> normal fits 32GB)
+MAX_GPU_GB=${MAX_GPU_GB:-0}     # >0 = cap process GPU mem to N GB (e.g. 32) to simulate a 32GB RTX 5090 on this H100
 MODEL_PATH=${MODEL_PATH:-/mnt/beegfs/datasets/gt_wam_data/experiment_workspace_boqian/dreamzero_g1_sonic_throw_trash_wan/checkpoint-14500}
 
 # ---- cache / offline / cuda-stub env (cluster-specific) ----
@@ -27,7 +29,12 @@ export TRITON_LIBCUDA_PATH=/usr/lib/x86_64-linux-gnu
 
 export CUDA_VISIBLE_DEVICES=${GPU}
 
-echo "[run] FP8 server | port=${PORT} gpu=${GPU} fp8_mode=${FP8_MODE}"
+T5_FLAG=""
+[ "${FP8_T5}" = "1" ] && T5_FLAG="--fp8-text-encoder"
+CAP_FLAG=""
+[ "${MAX_GPU_GB}" != "0" ] && CAP_FLAG="--max-gpu-gb ${MAX_GPU_GB}"
+
+echo "[run] FP8 server | port=${PORT} gpu=${GPU} fp8_mode=${FP8_MODE} fp8_t5=${FP8_T5} max_gpu_gb=${MAX_GPU_GB}"
 echo "[run] model=${MODEL_PATH}"
 
 # Historical resource-allocation detail omitted.
@@ -38,4 +45,6 @@ echo "[run] model=${MODEL_PATH}"
     --model-path "${MODEL_PATH}" \
     --warmup-mode both \
     --fp8 \
-    --fp8-mode "${FP8_MODE}"
+    --fp8-mode "${FP8_MODE}" \
+    ${T5_FLAG} \
+    ${CAP_FLAG}

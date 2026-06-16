@@ -214,6 +214,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         lazy_load: bool = False,
         device_mesh: DeviceMesh | None = None,
         quantize: str | None = None,
+        quantize_text_encoder: str | None = None,
     ):
         """
         Initialize the GrootSimPolicy.
@@ -315,19 +316,32 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         if self.eval_bf16 and not lazy_load:
             model = model.to(dtype=torch.bfloat16)
 
-        # FP8 quantization (before the blanket .to(device)): stream the DiT blocks
-        # to the GPU and quantize them one at a time, so the full bf16 DiT (~33GB)
-        # never lands on the GPU at once. Required to fit 32GB. Must happen before
-        # post_initialize() (which torch.compiles the forward).
+        # Low-precision quantization (before the blanket .to(device)): stream the
+        # DiT blocks to the GPU and quantize them one at a time, so the full bf16
+        # DiT (~33GB) never lands on the GPU at once. Required to fit 32GB. Must
+        # happen before post_initialize() (which torch.compiles the forward).
+        # mode is one of fp8 {dynamic,weight_only} / int8 {int8_dynamic,
+        # int8_weight_only} / int4 {int4_weight_only}.
         self.quantize = quantize
-        if quantize and not lazy_load:
+        self.quantize_text_encoder = quantize_text_encoder
+        if (quantize or quantize_text_encoder) and not lazy_load:
             from groot.vla.model.dreamzero.modules.fp8_quantization import (
-                quantize_dit_fp8_streaming,
+                quantize_dit_streaming,
             )
-            print(f"[fp8] quantizing DiT blocks (mode={quantize}) onto {device} ...")
-            quantize_dit_fp8_streaming(
-                model.action_head.model, device=device, mode=quantize,
-            )
+            if quantize:
+                print(f"[quant] quantizing DiT blocks (mode={quantize}) onto {device} ...")
+                quantize_dit_streaming(
+                    model.action_head.model, device=device, mode=quantize, label="DiT",
+                )
+            if quantize_text_encoder:
+                # T5 (umT5-xxl, ~11GB bf16) is the biggest non-DiT block. It runs
+                # once per inference and is not a bottleneck, so weight-only is the
+                # right choice: pure memory win (~5.5GB), minimal accuracy impact.
+                print(f"[quant] quantizing T5 text encoder (mode={quantize_text_encoder}) onto {device} ...")
+                quantize_dit_streaming(
+                    model.action_head.text_encoder, device=device,
+                    mode=quantize_text_encoder, label="T5",
+                )
 
         # Store model initially on CPU if lazy loading
         if lazy_load:

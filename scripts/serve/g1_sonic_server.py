@@ -107,8 +107,21 @@ class Args:
     the TE attention backend (ATTENTION_BACKEND=TE), same scheme as the benchmark (TE + fp8).
     Covers BOTH normal and action_only inference (they share the same quantized weights)."""
     fp8_mode: str = "dynamic"
-    """FP8 mode (only used with --fp8): 'dynamic' (fp8 weight + dynamic fp8 activation, real fp8
-    GEMM) or 'weight_only' (fp8 weight, bf16 activation; pure memory/bandwidth win)."""
+    """Quantization mode (only used with --fp8). fp8 (8-bit): 'dynamic' (fp8 weight + dynamic fp8
+    activation, real fp8 GEMM) or 'weight_only' (fp8 weight, bf16 act). int8 (8-bit, same footprint
+    as fp8): 'int8_dynamic' (W8A8) or 'int8_weight_only'. int4 (~half of fp8, lets normal fit 32GB):
+    'int4_weight_only' (int4 grouped weight + bf16 act; weight-only, no speedup on small GEMMs,
+    larger accuracy hit -- check L1)."""
+    fp8_text_encoder: bool = False
+    """Also fp8-quantize the T5 text encoder (umT5-xxl, ~11GB bf16) weights, weight-only. T5 runs
+    once per inference and is not a bottleneck, so this is a pure memory win (~5.5GB) with minimal
+    accuracy impact -- needed to also fit the `normal` path on a 32GB RTX 5090. Independent of which
+    DiT mode --fp8-mode picks."""
+    max_gpu_gb: float | None = None
+    """Cap this process's GPU memory to N GB via torch.cuda.set_per_process_memory_fraction. Use
+    --max-gpu-gb 32 on a bigger card (e.g. 80GB H100) to faithfully simulate a 32GB RTX 5090: if it
+    runs without OOM under the cap, it fits a 32GB card. Compatible with cudagraphs (unlike
+    expandable_segments). Default None = no cap."""
 
 
 # ---------- g1_sonic embodiment constants ----------
@@ -715,6 +728,33 @@ def main(args: Args) -> None:
     device_mesh = init_mesh()
     rank = dist.get_rank()
 
+    # Optionally cap this process's GPU memory to simulate a smaller card (e.g.
+    # 32GB RTX 5090 on an 80GB H100). If serving runs without OOM under the cap,
+    # the deployment genuinely fits that card. Unlike expandable_segments, this is
+    # compatible with inductor's cudagraph trees.
+    if args.max_gpu_gb is not None and torch.cuda.is_available():
+        dev = torch.cuda.current_device()
+        # GPU memory is sized in GiB (binary): a "32GB" RTX 5090 = 32 * 1024^3 bytes.
+        gib = 1024 ** 3
+        total_bytes = torch.cuda.get_device_properties(dev).total_memory
+        # set_per_process_memory_fraction only bounds PyTorch's caching allocator; the
+        # CUDA context (~1GiB) lives outside that pool but still occupies the real card.
+        # To faithfully simulate a `max_gpu_gb` GiB card, measure the context now (before
+        # PyTorch allocates weights) and cap the PyTorch pool to (target - context) so that
+        # PyTorch pool + context == target.
+        torch.cuda.synchronize(dev)
+        free_bytes, _ = torch.cuda.mem_get_info(dev)
+        ctx_bytes = max(0, total_bytes - free_bytes - torch.cuda.memory_reserved(dev))
+        target_bytes = args.max_gpu_gb * gib
+        pool_bytes = max(0, target_bytes - ctx_bytes)
+        frac = min(1.0, pool_bytes / total_bytes)
+        torch.cuda.set_per_process_memory_fraction(frac, dev)
+        logger.info(
+            "[mem][rank%d] simulating %.1f GiB card: ctx=%.2f GiB + PyTorch pool=%.2f GiB "
+            "(fraction=%.3f of %.1f GiB total)",
+            rank, args.max_gpu_gb, ctx_bytes / gib, pool_bytes / gib, frac, total_bytes / gib,
+        )
+
     timeout_delta = datetime.timedelta(seconds=args.timeout_seconds)
     signal_group = dist.new_group(backend="gloo", timeout=timeout_delta)
     logger.info(f"Rank {rank} initialized signal_group (gloo)")
@@ -724,18 +764,23 @@ def main(args: Args) -> None:
         "[MODE] include_neck=%s -> embodiment_tag=%s", args.include_neck, embodiment_tag_str
     )
     quantize = args.fp8_mode if args.fp8 else None
+    quantize_text_encoder = "weight_only" if args.fp8_text_encoder else None
     if args.fp8:
-        logger.info("[fp8][rank%d] FP8 quantization ENABLED (mode=%s, backend=torchao, TE attention)",
+        logger.info("[quant][rank%d] quantization ENABLED (mode=%s, backend=torchao, TE attention)",
                     rank, args.fp8_mode)
+    if quantize_text_encoder:
+        logger.info("[quant][rank%d] T5 text encoder quantization ENABLED (mode=%s)",
+                    rank, quantize_text_encoder)
     policy = GrootSimPolicy(
         embodiment_tag=EmbodimentTag(embodiment_tag_str),
         model_path=args.model_path,
         device="cuda" if torch.cuda.is_available() else "cpu",
         device_mesh=device_mesh,
         quantize=quantize,
+        quantize_text_encoder=quantize_text_encoder,
     )
     logger.info("[mem][rank%d] after model load%s: %s",
-                rank, " + fp8 quant" if args.fp8 else "", _gpu_mem_str())
+                rank, " + quant" if args.fp8 else "", _gpu_mem_str())
 
     # Warmup torch.compile on all ranks before accepting connections.
     if hasattr(policy.trained_model, "action_head") and hasattr(policy.trained_model.action_head, "warmup_compile"):
