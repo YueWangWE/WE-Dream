@@ -10,17 +10,36 @@ Key topics (see ``Full_Human_demo.json`` layout for the full list):
 
 | topic                                | schema / enc            | meaning                              |
 |--------------------------------------|-------------------------|--------------------------------------|
-| ``/headcam_original/image``          | foxglove.CompressedVideo (av1) | forward egocentric RGB (1920x1080) |
-| ``/image/camera/down/{l,r}view/image`` | foxglove.CompressedVideo (av1) | downward stereo cams (1280x720)   |
-| ``/hand/tracking/{left,right}``      | safari_sdk ... Trackers | 21 named 3D hand keypoints (pelvis)  |
-| ``/scene/head/pose``                 | foxglove.PoseInFrame    | head / slam camera pose (in pelvis)  |
-| ``/scene/slam/camera_pose``          | foxglove.PoseInFrame    | == head pose                         |
+| ``/image/camera/down/lview/image``   | foxglove.CompressedVideo (av1) | **canonical video** = headcam undistorted + cropped (1280x720) |
+| ``/image/camera/down/lview/intrinsics`` | foxglove.CameraCalibration | rectified pinhole (plumb_bob, D=0) |
+| ``/image/camera/down/lview/extrinsics`` | foxglove.FrameTransform | per-frame pelvis->camera pose (left_down_headcam_1) |
+| ``/headcam_original/image``          | foxglove.CompressedVideo (av1) | raw wide-angle egocentric (distorted, 1920x1080) |
+| ``/hand/tracking/{left,right}``      | safari_sdk ... Trackers | 21 named 3D hand keypoints + wrist quat (pelvis) |
+| ``/scene/optim/result/skeleton/{l,r}hand`` | foxglove.SceneUpdate | same 21 joints as /hand/tracking (LINE_LIST) |
+| ``/scene/optim/result/wrist-pose/{l,r}hand`` | foxglove.PoseInFrame | optimized wrist pose (== /hand/tracking wrist) |
+| ``/plot/optim/root/refs/{l,r}hand``  | jsonschema              | per-hand per-frame quality incl. ``trusted`` |
 | ``/plot/confidence``                 | jsonschema              | per-hand triangulation confidence    |
 | ``/session``                         | safari_sdk Session      | device / capture metadata            |
 
-All hand keypoints and poses live in the **pelvis** frame. To match the
-EgoDex/EgoVerse 48-D convention we transform them to the **head/camera frame**
-using ``/scene/head/pose`` (pelvis acts as the "world" frame here).
+DATA-SOURCE DECISIONS (set with the vendor, 2026-06):
+  * **Video / camera**: use ``down/lview`` -- it is the headcam *undistorted +
+    cropped*, so its intrinsics are a clean rectified pinhole (D=0) and projecting
+    3D keypoints with the per-frame ``.../lview/extrinsics`` reproduces the
+    vendor's own 2D annotations to **0 px**. (The raw headcam needs Brown-Conrady
+    distortion and drifts ~70 px at the edges; we no longer use it for projection.)
+  * **Keypoints** (wrist + 5 fingertips, 3D pelvis frame): read from
+    ``/hand/tracking/*`` -- numerically identical to ``/scene/optim/result/
+    skeleton/*`` but cleanly named/ordered (21 joints).
+  * **Wrist orientation**: re-derived from the 21 joint positions with a single
+    geometric convention applied identically to both hands (see
+    :func:`wrist_orientation_R_from_joints`), reproducing the Safari-SDK delivery.
+    The wrist quat stored in the internal mcap is MANO ``root_orient`` and is
+    left/right-inconsistent (the left is a mirror with no handedness fix), so we
+    do NOT use it.
+
+All hand keypoints/poses live in the **pelvis** frame. We transform them to the
+**down/lview camera frame** using that camera's per-frame extrinsics (pelvis acts
+as the "world" frame here).
 """
 
 from __future__ import annotations
@@ -31,26 +50,41 @@ from typing import Any
 import numpy as np
 
 # ---- Topic constants -------------------------------------------------------
-DEFAULT_VIDEO_TOPIC = "/headcam_original/image"
 DOWN_LVIEW_TOPIC = "/image/camera/down/lview/image"
 DOWN_RVIEW_TOPIC = "/image/camera/down/rview/image"
+HEADCAM_TOPIC = "/headcam_original/image"
+# Canonical video for the hand pipeline = down/lview (rectified headcam).
+DEFAULT_VIDEO_TOPIC = DOWN_LVIEW_TOPIC
 HEAD_POSE_TOPIC = "/scene/head/pose"
 CAMERA_POSE_TOPIC = "/scene/slam/camera_pose"
 LEFT_HAND_TOPIC = "/hand/tracking/left"
 RIGHT_HAND_TOPIC = "/hand/tracking/right"
 CONFIDENCE_TOPIC = "/plot/confidence"
+# Per-hand per-frame quality (json); we use the ``trusted`` field for bad-frame.
+TRUST_TOPIC = {"left": "/plot/optim/root/refs/lhand", "right": "/plot/optim/root/refs/rhand"}
 SESSION_TOPIC = "/session"
 
 # Intrinsics topic per video topic (foxglove.CameraCalibration / SensorCalibration).
 INTRINSICS_TOPIC = {
-    DEFAULT_VIDEO_TOPIC: "/headcam_original/intrinsics",
+    HEADCAM_TOPIC: "/headcam_original/intrinsics",
     DOWN_LVIEW_TOPIC: "/image/camera/down/lview/intrinsics",
     DOWN_RVIEW_TOPIC: "/image/camera/down/rview/intrinsics",
 }
 
-# 21 named keypoints per hand (MediaPipe / MANO ordering). The wrist additionally
-# carries an orientation quaternion (xyzw). Fingertips are *_tip.
+# Per-frame camera pose source for each video topic. The down cams publish a
+# foxglove.FrameTransform (pelvis -> camera) every frame; the raw headcam falls
+# back to /scene/head/pose (a PoseInFrame). Reading the camera's OWN extrinsics
+# (not the head pose) reprojects the vendor 2D annotations to 0 px.
+CAMERA_POSE_SOURCE = {
+    DOWN_LVIEW_TOPIC: ("/image/camera/down/lview/extrinsics", "frame_transform"),
+    DOWN_RVIEW_TOPIC: ("/image/camera/down/rview/extrinsics", "frame_transform"),
+    HEADCAM_TOPIC: (HEAD_POSE_TOPIC, "pose_in_frame"),
+}
+
+# 21 named keypoints per hand (MediaPipe / MANO ordering). Fingertips are *_tip.
 FINGERTIP_NAMES = ["thumb_tip", "index_tip", "middle_tip", "ring_tip", "pinky_tip"]
+# Base joints used to re-derive the unified wrist frame (vendor delivery convention).
+WRIST_BASIS_NAMES = {"thumb": "thumb_cmc", "middle": "middle_mcp", "pinky": "pinky_mcp"}
 
 HAND_ACTION_DIM = 48
 
@@ -84,6 +118,51 @@ def quat_xyzw_to_rotmat(q: np.ndarray) -> np.ndarray:
 def rotmat_to_rot6d(R: np.ndarray) -> np.ndarray:
     """First two columns of a rotation matrix → 6-D continuous representation."""
     return np.concatenate([R[..., :3, 0], R[..., :3, 1]], axis=-1)
+
+
+def _unit(v: np.ndarray, eps: float = 1e-8) -> np.ndarray | None:
+    n = float(np.linalg.norm(v))
+    if not np.isfinite(n) or n <= eps:
+        return None
+    return v / n
+
+
+def wrist_orientation_R_from_joints(
+    wrist: np.ndarray, thumb_base: np.ndarray, middle_base: np.ndarray, pinky_base: np.ndarray,
+) -> np.ndarray | None:
+    """Re-derive a unified wrist rotation (3x3) from hand-joint positions.
+
+    Reproduces the Safari-SDK *delivery* convention, applied identically to both
+    hands (handedness is already encoded in the joint positions):
+
+        z = wrist - middle_mcp        (points toward the forearm / hand root)
+        x = thumb_base - pinky_base   (orthogonalized against z)
+        y = z x x                     (right-handed)
+
+    The wrist quaternion stored in the internal mcap is MANO ``root_orient`` and
+    is left/right-inconsistent, so we recompute instead. Returns columns
+    ``[x, y, z]`` in the same frame the input positions live in (pelvis), or
+    ``None`` if the keypoints are degenerate (caller should fall back).
+    """
+    z = _unit(wrist - middle_base)
+    if z is None:
+        return None
+    x = _unit(thumb_base - pinky_base)
+    if x is None:
+        return None
+    x = _unit(x - float(np.dot(x, z)) * z)
+    if x is None:
+        return None
+    y = _unit(np.cross(z, x))
+    if y is None:
+        return None
+    x = _unit(np.cross(y, z))
+    if x is None:
+        return None
+    y = _unit(np.cross(z, x))
+    if y is None:
+        return None
+    return np.column_stack([x, y, z])
 
 
 # ---- mcap reading ----------------------------------------------------------
@@ -237,27 +316,43 @@ def read_video_obus(mcap_path: str | Path, video_topic: str = DEFAULT_VIDEO_TOPI
 def read_hand_episode(
     mcap_path: str | Path,
     video_topic: str = DEFAULT_VIDEO_TOPIC,
+    left_wrist_orient: str = "recompute",
+    right_wrist_orient: str = "stored",
+    use_trusted: bool = True,
 ) -> dict[str, Any] | None:
-    """Decode one mcap into per-frame hand-tracking arrays (pelvis frame).
+    """Decode one mcap into per-frame hand arrays in the **camera frame** source.
 
     Frames are defined by the ``video_topic`` timeline (sorted log_time). All
-    frame-locked topics share identical log_times, so each frame's head pose and
-    hand keypoints are looked up by exact log_time.
+    frame-locked topics share identical log_times, so each frame's camera pose
+    and hand keypoints are looked up by exact log_time.
+
+    The camera pose is read from that camera's OWN per-frame extrinsics (for the
+    down cams; reprojects vendor 2D annotations to 0 px). ``video_topic`` selects
+    the camera; see ``CAMERA_POSE_SOURCE`` / ``INTRINSICS_TOPIC``.
+
+    Wrist orientation: ``{left,right}_wrist_orient`` in {"recompute","stored"}.
+    Defaults are left="recompute", right="stored": the stored RIGHT quaternion is
+    already in the target convention we want, while the stored LEFT is a broken
+    MANO mirror, so the left is re-derived from joints (a small local-frame fix to
+    align the recomputed left onto the right/target convention is TBD via viz).
 
     Returns a dict of numpy arrays, or None if required topics are missing:
       - num_frames: int
-      - head_R_w2h (N,3,3), head_t_w2h (N,3): pelvis(world)->head transform
-      - left/right: wrist_pos (N,3), wrist_quat_xyzw (N,4), fingertips (N,5,3),
+      - R_w2c (N,3,3), t_w2c (N,3): pelvis(world)->camera transform
+      - left/right: wrist_pos (N,3), wrist_R_world (N,3,3), fingertips (N,5,3),
         valid (N,) bool
       - conf_left (N,), conf_right (N,)
     """
     import json as _json
 
+    cam_topic, cam_kind = CAMERA_POSE_SOURCE.get(video_topic, (HEAD_POSE_TOPIC, "pose_in_frame"))
+    orient_mode = {"left": left_wrist_orient, "right": right_wrist_orient}
+
     video_times: list[int] = []
-    head: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    campose: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     hands: dict[str, dict[int, dict[str, Any]]] = {"left": {}, "right": {}}
 
-    proto_topics = [video_topic, HEAD_POSE_TOPIC, LEFT_HAND_TOPIC, RIGHT_HAND_TOPIC]
+    proto_topics = [video_topic, cam_topic, LEFT_HAND_TOPIC, RIGHT_HAND_TOPIC]
     status_active_val: dict[str, int] = {}
 
     with open(mcap_path, "rb") as f:
@@ -267,10 +362,12 @@ def read_hand_episode(
             topic = channel.topic
             if topic == video_topic:
                 video_times.append(lt)
-            elif topic == HEAD_POSE_TOPIC:
-                p = proto.pose.position
-                o = proto.pose.orientation
-                head[lt] = (
+            elif topic == cam_topic:
+                if cam_kind == "frame_transform":
+                    p, o = proto.translation, proto.rotation
+                else:  # pose_in_frame
+                    p, o = proto.pose.position, proto.pose.orientation
+                campose[lt] = (
                     np.array([p.x, p.y, p.z], dtype=np.float64),
                     np.array([o.x, o.y, o.z, o.w], dtype=np.float64),
                 )
@@ -278,49 +375,48 @@ def read_hand_episode(
                 side = "left" if topic == LEFT_HAND_TOPIC else "right"
                 hands[side][lt] = _parse_trackers(proto, side, status_active_val)
 
-    if not video_times:
-        return None
-    if not head:
+    if not video_times or not campose:
         return None
 
     video_times.sort()
     n = len(video_times)
 
-    head_R_w2h = np.tile(np.eye(3, dtype=np.float64), (n, 1, 1))
-    head_t_w2h = np.zeros((n, 3), dtype=np.float64)
+    R_w2c = np.tile(np.eye(3, dtype=np.float64), (n, 1, 1))
+    t_w2c = np.zeros((n, 3), dtype=np.float64)
     out_hands: dict[str, dict[str, np.ndarray]] = {}
     for side in ("left", "right"):
         out_hands[side] = {
             "wrist_pos": np.zeros((n, 3), dtype=np.float64),
-            "wrist_quat_xyzw": np.tile(np.array([0, 0, 0, 1.0]), (n, 1)),
+            "wrist_R_world": np.tile(np.eye(3, dtype=np.float64), (n, 1, 1)),
             "fingertips": np.zeros((n, 5, 3), dtype=np.float64),
             "valid": np.zeros((n,), dtype=bool),
         }
 
     for i, lt in enumerate(video_times):
-        hp = head.get(lt)
-        if hp is not None:
-            t_h2w, q_h2w = hp
-            R_h2w = quat_xyzw_to_rotmat(q_h2w)
-            R_w2h = R_h2w.T
-            head_R_w2h[i] = R_w2h
-            head_t_w2h[i] = -R_w2h @ t_h2w
+        cp = campose.get(lt)
+        if cp is not None:
+            t_c2w, q_c2w = cp
+            R_c2w = quat_xyzw_to_rotmat(q_c2w)
+            R_w2c[i] = R_c2w.T
+            t_w2c[i] = -R_c2w.T @ t_c2w
         for side in ("left", "right"):
             h = hands[side].get(lt)
             if h is None or not h["valid"]:
                 continue
             out_hands[side]["wrist_pos"][i] = h["wrist_pos"]
-            out_hands[side]["wrist_quat_xyzw"][i] = h["wrist_quat_xyzw"]
             out_hands[side]["fingertips"][i] = h["fingertips"]
+            out_hands[side]["wrist_R_world"][i] = _resolve_wrist_R(h, orient_mode[side])
             out_hands[side]["valid"][i] = True
 
-    # Confidence (jsonschema topic, decode raw).
+    # Per-hand confidence + trusted flags (jsonschema topics, decode raw json).
     conf = {"left": np.ones((n,), dtype=np.float64), "right": np.ones((n,), dtype=np.float64)}
+    trusted = {"left": np.ones((n,), dtype=bool), "right": np.ones((n,), dtype=bool)}
     time_to_idx = {lt: i for i, lt in enumerate(video_times)}
+    json_topics = [CONFIDENCE_TOPIC, TRUST_TOPIC["left"], TRUST_TOPIC["right"]]
     with open(mcap_path, "rb") as f:
         from mcap.reader import make_reader
         reader = make_reader(f)
-        for _schema, channel, message in reader.iter_messages(topics=[CONFIDENCE_TOPIC]):
+        for _schema, channel, message in reader.iter_messages(topics=json_topics):
             i = time_to_idx.get(message.log_time)
             if i is None:
                 continue
@@ -328,27 +424,52 @@ def read_hand_episode(
                 d = _json.loads(message.data)
             except Exception:
                 continue
-            if "left" in d:
-                conf["left"][i] = float(d["left"])
-            if "right" in d:
-                conf["right"][i] = float(d["right"])
+            if channel.topic == CONFIDENCE_TOPIC:
+                if "left" in d:
+                    conf["left"][i] = float(d["left"])
+                if "right" in d:
+                    conf["right"][i] = float(d["right"])
+            elif channel.topic == TRUST_TOPIC["left"]:
+                trusted["left"][i] = float(d.get("trusted", 1.0)) >= 0.5
+            elif channel.topic == TRUST_TOPIC["right"]:
+                trusted["right"][i] = float(d.get("trusted", 1.0)) >= 0.5
+
+    if use_trusted:
+        for side in ("left", "right"):
+            out_hands[side]["valid"] &= trusted[side]
 
     return {
         "num_frames": n,
-        "head_R_w2h": head_R_w2h,
-        "head_t_w2h": head_t_w2h,
+        "R_w2c": R_w2c,
+        "t_w2c": t_w2c,
         "left": out_hands["left"],
         "right": out_hands["right"],
         "conf_left": conf["left"],
         "conf_right": conf["right"],
+        "trusted_left": trusted["left"],
+        "trusted_right": trusted["right"],
     }
+
+
+def _resolve_wrist_R(h: dict[str, Any], mode: str) -> np.ndarray:
+    """Wrist rotation (3x3, pelvis frame) for one hand-frame given the mode.
+
+    "recompute": re-derive from joints (unified L/R; falls back to the stored
+    quaternion on degenerate keypoints). "stored": use the mcap quaternion.
+    """
+    if mode == "recompute":
+        R = wrist_orientation_R_from_joints(
+            h["wrist_pos"], h["thumb_base"], h["middle_base"], h["pinky_base"]
+        )
+        if R is not None:
+            return R
+    return quat_xyzw_to_rotmat(h["wrist_quat_xyzw"])
 
 
 def _parse_trackers(proto: Any, side: str, status_active_cache: dict[str, int]) -> dict[str, Any]:
     """Parse a safari Trackers message into named-keypoint arrays for one hand."""
     by_name: dict[str, Any] = {tk.name: tk for tk in proto.trackers}
-    wrist_name = f"{side}_wrist"
-    wrist = by_name.get(wrist_name)
+    wrist = by_name.get(f"{side}_wrist")
     invalid = {"valid": False}
     if wrist is None:
         return invalid
@@ -367,24 +488,38 @@ def _parse_trackers(proto: Any, side: str, status_active_cache: dict[str, int]) 
     if getattr(wrist.metadata, "is_quality_bad", False):
         return invalid
 
-    wpos = list(wrist.pose.position_meters_xyz)
+    def _pos(name: str) -> np.ndarray | None:
+        tk = by_name.get(name)
+        if tk is None:
+            return None
+        p = list(tk.pose.position_meters_xyz)
+        return np.array(p, dtype=np.float64) if len(p) == 3 else None
+
+    wpos = _pos(f"{side}_wrist")
     wquat = list(wrist.pose.orientation_xyzw)
-    if len(wpos) != 3 or len(wquat) != 4:
+    if wpos is None or len(wquat) != 4:
         return invalid
 
     fingertips = np.zeros((5, 3), dtype=np.float64)
     for j, tip in enumerate(FINGERTIP_NAMES):
-        tk = by_name.get(f"{side}_{tip}")
-        if tk is None:
-            return invalid
-        pos = list(tk.pose.position_meters_xyz)
-        if len(pos) != 3:
+        pos = _pos(f"{side}_{tip}")
+        if pos is None:
             return invalid
         fingertips[j] = pos
 
+    # Base joints for the unified wrist-frame recompute (vendor convention).
+    thumb_base = _pos(f"{side}_{WRIST_BASIS_NAMES['thumb']}")
+    middle_base = _pos(f"{side}_{WRIST_BASIS_NAMES['middle']}")
+    pinky_base = _pos(f"{side}_{WRIST_BASIS_NAMES['pinky']}")
+    if thumb_base is None or middle_base is None or pinky_base is None:
+        return invalid
+
     return {
         "valid": True,
-        "wrist_pos": np.array(wpos, dtype=np.float64),
+        "wrist_pos": wpos,
         "wrist_quat_xyzw": np.array(wquat, dtype=np.float64),
         "fingertips": fingertips,
+        "thumb_base": thumb_base,
+        "middle_base": middle_base,
+        "pinky_base": pinky_base,
     }

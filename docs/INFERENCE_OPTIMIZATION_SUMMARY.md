@@ -624,3 +624,53 @@ PYTHONPATH=. python -m torch.distributed.run --standalone --nproc_per_node=1 \
 - **不加 `--max-gpu-gb`**：这个 flag 默认 `None`、完全不生效，只是之前在 80GB H100 上「模拟 32GB 卡」验证用的。真机部署不要加。
 - **显存日志**：server 每次 infer 会打一行 `[mem]...alloc/peak/reserved`（只读 allocator 账本，微秒级、不拖慢推理），方便观察真实占用，无需关闭。
 
+---
+
+## D. 总结（全部改动一览）
+
+> 一句话：**把 DreamZero 的推理显存从 ~53GB 压到 ~29.5GB（reserved，≈27.5 GiB），fast / slow 两种 mode 都能塞进一张 32GB 的 RTX 5090；精度近乎无损，部署延迟大幅下降。** 这让没有 80GB 数据中心卡（A100/H100-80G）的 lab，用消费级/工作站级的 5090 就能跑全流程推理——开源后门槛从"数据中心卡"降到"32GB 单卡"。
+
+### D1. 显存（核心成果）
+
+| 口径 | bf16（之前） | 全量化（现在） | 物理 GiB |
+| --- | --- | --- | --- |
+| fast mode (action_only) reserved | 52.82 GB | **29.38 GB** | 27.4 GiB |
+| slow mode (normal) reserved       | 53.91 GB | **29.54 GB** | 27.5 GiB |
+| peak(allocated)                   | 48–49 GB | 25.8–26.3 GB | — |
+
+- 两种 mode 都压到 **32GiB 卡留 ~4 GiB 余量**。**关键佐证**：H100 上用 `--max-gpu-gb 32` 真实模拟 32GiB 卡（pool+context 硬卡到 32GiB），warmup（两 mode 都编译）+ 连续服务全程**零 OOM** → 坐实能进 5090，非估算。
+- **加载期的隐性 OOM 也解决了**：DiT 走 **streaming 分块量化**（逐 block 上 GPU 量化），bf16 全 DiT（~33GB）从不一次性落 GPU，加载峰值仅 **17.2GB**；DiT 权重本身 33→16.8GB。
+
+### D2. 速度
+
+fast mode 在 H100 上 **~240ms / 24 个 action**；之前 A100 ~2s/chunk。这 ~8× 提升是**四因素叠加**：
+
+1. **显卡**：A100 → H100/5090（算力/带宽/launch 更优，5090 延迟更低）；
+2. **fast vs slow mode**：action_only 跳过 video token 去噪，本身比 normal 快 ~3.5×（0.24s vs 0.65s，大头）；
+3. **跳过 uncond CFG**：action_only 不跑无条件分支，省一半 forward；
+4. **量化**：fp8 dynamic 真 fp8 GEMM——但加速**只在 normal（M 大、compute-bound）明显**（~−17%）；action_only 是 memory/launch-bound（M≈25），量化几乎不提速，它的快来自 1/2/3。
+
+> 严谨补充：量化对 **fast mode 主要是"省显存"而非"提速"**；`--fp8-kv-cache` 甚至让 **slow mode 慢 ~7%**（attention 前要把 fp8 KV dequant 回 bf16），故 KV 量化设为**可选**。
+
+### D3. 精度
+
+open-loop（扔垃圾 episode）逐步验证，**全量化 vs bf16 基线 L1 变化 <0.3%（噪声级）**：fast mode L1 0.01111→0.01128、slow mode 0.01103→0.01121，MSE 基本不变 → **视为无损**。
+
+### D4. 优化清单（按添加顺序 / 各自买到什么）
+
+| 步骤 | 手段 | 主要收益 |
+| --- | --- | --- |
+| ① attention 后端 | 换 **TE**（Transformer Engine，自注意力 + 交叉注意力） | 对齐 benchmark、配合 fp8 |
+| ② DiT 权重 | **fp8 dynamic**（W8A8，torchao，streaming 分块量化） | DiT 33→16.8GB；normal 略提速 |
+| ③ T5 文本编码器 | **fp8 weight-only** | ~5.5GB；让 normal 也进 32GB |
+| ④ T5 词嵌入表 | **int8 per-row weight-only** | ~1GB；给 normal 再留余量 |
+| ⑤ 自注意力 KV cache | **fp8 per-head scale**（可选） | reserved ~2–3GB；代价 normal −7% |
+
+——全部**一步步加、每步用 server+client 验证显存/精度/耗时**，主线目标是压显存（注意力/KV 原本都是 bf16）。
+
+### D5. 工程亮点
+
+- **量化与 mode 无关**：normal 与 action_only 共用同一套量化权重，一次量化两条路都生效，可随时切换。
+- **KV cache fp8 的难点**在于它处在 `torch.compile + cudagraph` 热路径里：做法是 **scale 跟着每条 cache 走（打包成 `(fp8数据, scale)` 元组、不进 module buffer、不改返回元数）**，从而 cond/uncond 的 CFG 双 cache 不串、且不破坏 cudagraph 捕获——实测 warmup + 连续服务零报错。
+- **开关独立可取舍**（`--fp8 / --fp8-text-encoder / --fp8-token-embedding / --fp8-kv-cache`）；`--max-gpu-gb` 仅作验证、默认完全不生效，部署零负担。
+

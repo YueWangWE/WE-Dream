@@ -15,10 +15,10 @@ extractor and the LeRobot converter.
 Example (sequential):
     python scripts/data/export_worldengine_videos.py \
       --index_jsonl data/worldengine/index/worldengine_index.jsonl \
-      --output_dir data/worldengine/videos_headcam \
+      --output_dir data/worldengine/videos_down_lview \
       --output_index_jsonl data/worldengine/index/worldengine_index_mp4.jsonl \
-      --video_topic /headcam_original/image \
-      --codec copy --num_workers 8 --resume
+      --video_topic /image/camera/down/lview/image \
+      --codec h264 --num_workers 8 --resume
 """
 
 from __future__ import annotations

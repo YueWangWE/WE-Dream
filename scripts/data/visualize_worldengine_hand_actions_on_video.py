@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Visualize WorldEngine 48-D hand actions projected onto the headcam video.
+"""Visualize WorldEngine 48-D hand actions projected onto the down/lview video.
 
 The 48-D actions produced by ``extract_worldengine_hand_actions.py`` live in the
-**head_cam (front camera) frame** (``/scene/head/pose`` == ``/scene/slam/camera_pose``
-== the ``pelvis->head_cam`` transform), so a plain pinhole projection with the
-headcam intrinsics maps them straight onto the headcam image -- no extra transform.
+**down/lview camera frame** (the headcam undistorted + cropped; pose from that
+camera's per-frame extrinsics), so a plain pinhole projection with the down/lview
+intrinsics maps them straight onto the image -- no extra transform, no distortion
+(the down/lview intrinsics are a rectified pinhole, D=0).
 
-Intrinsics are read from each source mcap (``/headcam_original/intrinsics``) via the
-``source_episode_uid`` -> ``mcap_path`` mapping in the index JSONL, so projection uses
-the *real* fx/fy/cx/cy of that capture.
+Intrinsics are read from each source mcap (``/image/camera/down/lview/intrinsics``)
+via the ``source_episode_uid`` -> ``mcap_path`` mapping in the index JSONL, so
+projection uses the *real* fx/fy/cx/cy of that capture.
 
 ============================================================================
 HOW THE TWO IMPORTANT EDGE CASES ARE VISUALIZED (read this!)
@@ -85,12 +86,20 @@ CHIP_OK = (60, 180, 60)
 CHIP_MISSING = (130, 130, 130)
 CHIP_OOF = (0, 165, 255)
 
-# Per-hand wrist-frame fix presets (must match extract_worldengine_hand_actions.py).
+# Local wrist-frame fix presets, viz-only, for *testing* rot6d convention
+# alignment on the drawn axes (does not change keypoint positions). The unified
+# wrist frame now comes from the joint-based recompute upstream; any EgoDex/
+# EgoVerse-alignment fix is TBD after re-visualizing -- experiment with these.
 RFIX_PRESETS = {
     "none": np.eye(3),
     "x180": np.diag([1.0, -1.0, -1.0]),
     "y180": np.diag([-1.0, 1.0, -1.0]),
     "z180": np.diag([-1.0, -1.0, 1.0]),
+    # LEFT-hand recompute -> EgoDex/EgoVerse target convention (local right-multiply):
+    #   X_tgt=distal=-Z_cur, Y_tgt=palm=-Y_cur, Z_tgt=ulnar=-X_cur  (180 deg about (1,0,-1)/sqrt2).
+    "lh_target": np.array([[0.0, 0.0, -1.0],
+                           [0.0, -1.0, 0.0],
+                           [-1.0, 0.0, 0.0]]),
 }
 
 
@@ -99,8 +108,8 @@ def project(points_3d: np.ndarray, K: np.ndarray,
     """Project Nx3 camera-frame points -> (uv Nx2, in_front Nbool).
 
     If ``dist`` (Brown-Conrady [k1,k2,p1,p2]) is given, applies distortion via
-    cv2.projectPoints; otherwise plain pinhole. Distortion is ~20px mid-frame on
-    this headcam, larger near the periphery.
+    cv2.projectPoints; otherwise plain pinhole. The down/lview intrinsics are
+    rectified (D=0) so distortion is a no-op; kept for the legacy headcam topic.
     """
     z = points_3d[:, 2]
     in_front = z > 1e-3
@@ -180,20 +189,39 @@ def draw_edge_arrow(frame, wrist_uv, color=(0, 255, 255)):
                     cv2.LINE_AA, tipLength=0.3)
 
 
-def draw_wrist_axes(frame, wrist_3d, R, K, dist=None, length=0.05):
+def draw_wrist_axes(frame, wrist_3d, R, K, dist=None, length=0.06):
+    """Draw the wrist frame as 3 depth-cued 3D arrows (X=red, Y=green, Z=blue).
+
+    Direction readability cues:
+      * arrowheads (cv2.arrowedLine) show the +axis direction;
+      * an axis pointing TOWARD the camera (out of the screen) is drawn thicker
+        with a bigger head; pointing AWAY (into the scene) is thinner/smaller;
+      * axes are painted far->near so the nearer arrow overlays the farther one;
+      * an X/Y/Z letter is drawn at each tip in the matching color.
+    """
     h, w = frame.shape[:2]
-    colors = [(0, 0, 255), (0, 255, 0), (255, 0, 0)]  # x=red, y=green, z=blue
+    colors = [(0, 0, 255), (0, 255, 0), (255, 0, 0)]  # x=red, y=green, z=blue (BGR)
+    labels = ["X", "Y", "Z"]
     o_uv, o_front = project(wrist_3d.reshape(1, 3), K, dist)
     if not o_front[0] or not in_bounds(o_uv[0], w, h):
         return
-    origin = o_uv[0].astype(int)
-    for i in range(3):
+    origin = o_uv[0]
+    # Painter's order: draw the axis pointing most AWAY (largest +z) first.
+    for i in sorted(range(3), key=lambda k: -R[2, k]):
         ep = (wrist_3d + R[:, i] * length).reshape(1, 3)
         e_uv, e_front = project(ep, K, dist)
         if not e_front[0]:
             continue
-        e = e_uv[0].astype(int)
-        cv2.line(frame, tuple(origin), tuple(e), colors[i], 3, cv2.LINE_AA)
+        e = e_uv[0]
+        toward = -float(R[2, i])  # +1 = straight at viewer, -1 = straight away
+        toward = max(0.0, toward)
+        thick = int(round(3 + 4 * toward))        # 3..7 px
+        tip_len = 0.18 + 0.30 * toward            # bigger head when toward viewer
+        cv2.arrowedLine(frame, (int(origin[0]), int(origin[1])), (int(e[0]), int(e[1])),
+                        colors[i], thick, cv2.LINE_AA, tipLength=tip_len)
+        cv2.putText(frame, labels[i], (int(e[0]) + 4, int(e[1]) + 4),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, colors[i], 2, cv2.LINE_AA)
+    cv2.circle(frame, (int(origin[0]), int(origin[1])), 4, (255, 255, 255), -1, cv2.LINE_AA)
 
 
 def classify_and_draw(frame, action, wrist_sl, rot_sl, tip_sls, wrist_color,
@@ -350,7 +378,7 @@ def process_episode(dataset_root: Path, ep_idx: int, output_dir: Path, max_frame
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Visualize WorldEngine 48-D hand actions on the headcam video.",
+        description="Visualize WorldEngine 48-D hand actions on the down/lview video.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--dataset_root", required=True, help="LeRobot dataset root.")
@@ -365,8 +393,10 @@ def main():
                     help="Fallback intrinsics (assumes cx,cy at image center) if no mcap.")
     ap.add_argument("--start_frame", type=int, default=0,
                     help="First frame index to render (e.g. jump to a missing/OOF segment).")
-    ap.add_argument("--distortion", action="store_true",
-                    help="Apply Brown-Conrady distortion in projection (else plain pinhole).")
+    ap.add_argument("--distortion", action="store_true", default=False,
+                    help="Apply Brown-Conrady distortion in projection. Not needed for the "
+                    "default down/lview video (rectified pinhole, D=0); only relevant if "
+                    "pointing at the raw /headcam_original video.")
     ap.add_argument("--left_rfix", choices=list(RFIX_PRESETS), default="none",
                     help="Apply a local wrist-frame fix to the LEFT wrist AXES (viz only) to "
                     "test rot6d convention alignment. Does not change keypoint positions.")

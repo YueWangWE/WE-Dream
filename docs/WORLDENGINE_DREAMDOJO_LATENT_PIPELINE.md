@@ -26,7 +26,8 @@
 
 ### 2.1 WorldEngine mcap 数据
 
-一条 `*.mcap` == 一个 episode，30 Hz，前向相机 `/headcam_original/image`（1920×1080，av1）。
+一条 `*.mcap` == 一个 episode，30 Hz。视频源用 **`/image/camera/down/lview/image`**（1280×720，
+av1，headcam 去畸变+crop 后的结果），与 Hand Pipeline 保持一致（同一份导出 mp4 与索引）。
 数据格式细节见 `WORLDENGINE_HAND_ACTION_PIPELINE.md` §1。
 
 ### 2.2 环境依赖（解析 mcap + 重编码）
@@ -41,8 +42,10 @@ pip install mcap mcap-protobuf-support protobuf
 ### 2.3 LAM 权重与代码
 
 - LAM 代码：`external/lam_project/`
-- LAM checkpoint：从 [https://huggingface.co/nvidia/DreamDojo](https://huggingface.co/nvidia/DreamDojo)
-  下载 `LAM_400k.ckpt`（`bash scripts/data/download_lam_checkpoint.sh`），需要 GPU 做提取。
+- LAM checkpoint：`/mnt/beegfs/scratch/boqianli/DreamDojo/checkpoints/LAM_400k.ckpt`（约 8 GB）。
+  从 [https://huggingface.co/nvidia/DreamDojo](https://huggingface.co/nvidia/DreamDojo) 下载
+  `LAM_400k.ckpt`（`bash scripts/data/download_lam_checkpoint.sh`），需要 GPU 做提取。
+  节点连不上外网时走国内镜像：`HF_ENDPOINT=https://hf-mirror.com bash scripts/data/download_lam_checkpoint.sh`。
 
 ---
 
@@ -68,7 +71,7 @@ python scripts/data/index_worldengine_mcap.py \
   --mcap_root "$ROOT" \
   --output_json data/worldengine/index/worldengine_index.json \
   --output_jsonl data/worldengine/index/worldengine_index.jsonl \
-  --mp4_root data/worldengine/videos_headcam \
+  --mp4_root data/worldengine/videos_down_lview \
   --num_workers 0
 ```
 
@@ -77,9 +80,9 @@ python scripts/data/index_worldengine_mcap.py \
 ```bash
 python scripts/data/export_worldengine_videos.py \
   --index_jsonl data/worldengine/index/worldengine_index.jsonl \
-  --output_dir data/worldengine/videos_headcam \
+  --output_dir data/worldengine/videos_down_lview \
   --output_index_jsonl data/worldengine/index/worldengine_index_mp4.jsonl \
-  --video_topic /headcam_original/image \
+  --video_topic /image/camera/down/lview/image \
   --codec h264 --preset veryfast --threads 4 \
   --num_workers 2 \
   --resume
@@ -112,7 +115,7 @@ python scripts/data/export_worldengine_videos.py \
 python scripts/data/extract_dreamdojo_latent_actions.py \
   --index_jsonl data/worldengine/index/worldengine_index_mp4.jsonl \
   --frame_source mp4 \
-  --lam_ckpt DreamDojo/checkpoints/LAM_400k.ckpt \
+  --lam_ckpt /mnt/beegfs/scratch/boqianli/DreamDojo/checkpoints/LAM_400k.ckpt \
   --output_parquet data/worldengine/manifests/dreamdojo_latent_actions.parquet \
   --device cuda:0 --resume
 ```
@@ -200,8 +203,8 @@ python scripts/data/convert_lerobot_to_gear.py \
 
 ## 6. 待迭代清单
 
-1. **视频源**：默认前向 `headcam`（1920×1080）。LAM 通常按其训练分辨率 resize，若需要可在
-   export 时缩放（`ffmpeg -vf scale`）以减小体积/对齐 LAM 输入。
+1. **视频源**：用 `down/lview`（1280×720，已与 Hand Pipeline 统一）。LAM 通常按其训练分辨率
+   resize，若需要可在 export 时缩放（`ffmpeg -vf scale`）以减小体积/对齐 LAM 输入。
 2. **task 文本**：当前 mcap 无任务标注，用 fallback；全量数据若带标注，在 index 脚本补 `task_text`。
 3. **全量规模**：export（h264 重编码 1080p）是 CPU 瓶颈，LAM 提取是 GPU 瓶颈，分别用
    `--num_workers` 和多 GPU / 多节点分片。

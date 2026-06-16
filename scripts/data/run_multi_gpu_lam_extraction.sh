@@ -26,7 +26,7 @@ PROCS_PER_GPU=${PROCS_PER_GPU:-1}
 BATCH_SIZE=${BATCH_SIZE:-256}
 STRIDE=${STRIDE:-1}
 LAM_ROOT=${LAM_ROOT:-"./external/lam_project"}
-LAM_CKPT=${LAM_CKPT:-"../DreamDojo/checkpoints/LAM_400k.ckpt"}
+LAM_CKPT=${LAM_CKPT:-"/mnt/beegfs/scratch/boqianli/DreamDojo/checkpoints/LAM_400k.ckpt"}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
