@@ -8,8 +8,10 @@
 > **核心思路**：WorldEngine 的视频是 mcap 内逐帧 **av1**，我们先导出成 per-episode mp4，之后整条
 > latent 流程就和 **EgoDex（`--frame_source mp4`）完全相同**，直接复用现成脚本。
 >
-> ⚠ 这是面向 *data sample* 的基础流程，跑通后需迭代（视频源选择、分辨率等，见 §6）。拿到全量
-> 数据后只需把 `--mcap_root` 换成全量目录。
+> ⚠ 已对齐厂家"交付格式" `batch_0605`：视频源用 `/image/camera/down/lview/image`（与 Hand
+> Pipeline 统一），task 文本取 `/session.task_description`。全量数据从 R2
+> `YOUR_DATA_BUCKET/batch_0605/` 用 rclone 分片「拉取-处理-删除」，只需把 `--mcap_root`
+> 指向拉下来的分片目录。
 
 ---
 
@@ -205,7 +207,8 @@ python scripts/data/convert_lerobot_to_gear.py \
 
 1. **视频源**：用 `down/lview`（1280×720，已与 Hand Pipeline 统一）。LAM 通常按其训练分辨率
    resize，若需要可在 export 时缩放（`ffmpeg -vf scale`）以减小体积/对齐 LAM 输入。
-2. **task 文本**：当前 mcap 无任务标注，用 fallback；全量数据若带标注，在 index 脚本补 `task_text`。
+2. **task 文本**：已从 `/session.task_description` 取每集自然语言任务（与 Hand Pipeline 同一份
+   index），`language_code`/`task_id` 一并入索引；缺失才回退 `--task_text_fallback`。
 3. **全量规模**：export（h264 重编码 1080p）是 CPU 瓶颈，LAM 提取是 GPU 瓶颈，分别用
    `--num_workers` 和多 GPU / 多节点分片。
 4. **latent vs hand 一致性**：两条流程共用同一份 mp4 与索引，`episode_uid` 一致，可直接对照。

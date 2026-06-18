@@ -9,16 +9,24 @@ re-encode to H.264 for maximum decoder compatibility.
 
 This produces both the ``<output_dir>/<uid>.mp4`` files and an
 EgoDex-compatible mp4 index JSONL (``episode_uid``, ``mp4_path``, ``mp4_exists``,
-``num_frames``, ``has_front_camera``, ``task_text``, ...) consumed by the latent
+``num_frames``, ``has_front_camera``, ``task_text``, ``task_id``,
+``language_code``, ...) consumed by the latent
 extractor and the LeRobot converter.
 
-Example (sequential):
+Performance: the bottleneck is CPU H.264 re-encode (data-center GPUs like H100 have
+no NVENC, and av1_cuvid is unavailable in ffmpeg 4.4.2). Defaults are tuned for it:
+  * ffmpeg defaults to the imageio_ffmpeg bundle (7.x) -- ~1.45x faster than the
+    distro's 4.4.2 (see _resolve_ffmpeg).
+  * --threads 1 caps BOTH the dav1d decoder and x264 encoder; --num_workers 0 uses
+    all cores. Best batch setup = 1 thread/job x (#cores) parallel episodes.
+
+Example:
     python scripts/data/export_worldengine_videos.py \
       --index_jsonl data/worldengine/index/worldengine_index.jsonl \
       --output_dir data/worldengine/videos_down_lview \
       --output_index_jsonl data/worldengine/index/worldengine_index_mp4.jsonl \
       --video_topic /image/camera/down/lview/image \
-      --codec h264 --num_workers 8 --resume
+      --codec h264 --resume
 """
 
 from __future__ import annotations
@@ -39,19 +47,27 @@ import worldengine_mcap_utils as wu
 def _resolve_ffmpeg(explicit: str = "") -> str:
     """Find an ffmpeg binary usable on this node.
 
-    Priority: explicit --ffmpeg > $FFMPEG > ffmpeg on PATH > imageio_ffmpeg's
-    bundled static binary (lives on the shared filesystem, works on every node
-    even when /usr/bin/ffmpeg is missing). The bundled build has the ``obu``
-    demuxer + libdav1d (AV1 decode) + libx264 we need.
+    Priority: explicit --ffmpeg > $FFMPEG > imageio_ffmpeg's bundled static binary
+    > ffmpeg on PATH > "ffmpeg".
+
+    We deliberately PREFER the imageio_ffmpeg bundle (ffmpeg 7.x) over the system
+    ffmpeg on PATH: it lives on the shared env (consistent on every node), has the
+    ``obu`` demuxer + libdav1d (AV1 decode) + libx264 we need, and is ~1.45x faster
+    at this transcode than the distro's ffmpeg 4.4.2 (56s vs 81s single-thread on a
+    3600-frame 720p clip). The slow distro build is why export felt slow. Override
+    with --ffmpeg / $FFMPEG if you have a faster local build.
     """
-    for cand in (explicit, os.environ.get("FFMPEG", ""), shutil.which("ffmpeg") or ""):
+    for cand in (explicit, os.environ.get("FFMPEG", "")):
         if cand and (Path(cand).exists() or shutil.which(cand)):
             return cand
     try:
         import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).exists():
+            return exe
     except Exception:  # noqa: BLE001
-        return "ffmpeg"  # last resort; will raise a clear FileNotFoundError
+        pass
+    return shutil.which("ffmpeg") or "ffmpeg"  # last resort
 
 
 def parse_args() -> argparse.Namespace:
@@ -81,9 +97,11 @@ def parse_args() -> argparse.Namespace:
         "Faster preset = much quicker encode, slightly larger file. Only for --codec h264.",
     )
     p.add_argument(
-        "--threads", type=int, default=0,
-        help="x264 threads per ffmpeg process (0=auto). With many parallel episodes on a "
-        "small node, set a small value (e.g. 2) to avoid oversubscription.",
+        "--threads", type=int, default=1,
+        help="Threads per ffmpeg process for BOTH the dav1d decoder and x264 encoder "
+        "(0=ffmpeg auto). Default 1: the fastest batch setup is 1 thread/job x "
+        "(--num_workers = #cores) parallel episodes. Raise this only when running few "
+        "episodes in parallel (small --num_workers).",
     )
     p.add_argument(
         "--scale_width", type=int, default=0,
@@ -98,7 +116,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--min_frames", type=int, default=50, help="Skip episodes shorter than this.")
     p.add_argument("--shard_idx", type=int, default=0, help="This worker's shard index.")
     p.add_argument("--num_shards", type=int, default=1, help="Total number of shards.")
-    p.add_argument("--num_workers", type=int, default=0, help="Parallel episodes (0=serial).")
+    p.add_argument("--num_workers", type=int, default=0,
+                   help="Parallel episodes (0=all CPU cores, 1=serial). With --threads 1 "
+                   "this is the main throughput knob; default uses every core.")
     p.add_argument("--resume", action="store_true", help="Skip episodes whose mp4 already exists.")
     return p.parse_args()
 
@@ -117,7 +137,15 @@ def _ffmpeg_obu_to_mp4(
     if tmp.exists():
         tmp.unlink()
     vf: list[str] = []
+    # Decoder threads: cap the AV1 (dav1d) decoder to `threads` too. CRUCIAL for
+    # batch throughput -- with many parallel episodes, an uncapped dav1d spawns
+    # ~ncpu threads PER process and massively oversubscribes the box (this alone
+    # made a 112-core node ~3x slower). Set as an INPUT option (before -i).
+    dec: list[str] = ["-c:v", "libdav1d"]
+    if threads and threads > 0:
+        dec = ["-threads", str(threads)] + dec
     if codec == "copy":
+        dec = []  # remux: no decode
         vargs = ["-c", "copy"]
     else:
         vargs = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, "-crf", str(crf)]
@@ -127,8 +155,8 @@ def _ffmpeg_obu_to_mp4(
             # -2 keeps aspect ratio and rounds height to an even number (required by yuv420p).
             vf = ["-vf", f"scale={scale_width}:-2"]
     cmd = [
-        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-        "-f", "obu", "-r", f"{fps}", "-i", "pipe:0",
+        ffmpeg, "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+        *dec, "-f", "obu", "-r", f"{fps}", "-i", "pipe:0",
         *vf, *vargs, "-f", "mp4", str(tmp),
     ]
     proc = subprocess.run(cmd, input=obu_bytes, capture_output=True)
@@ -156,6 +184,18 @@ def _export_one(task: dict[str, Any]) -> dict[str, Any]:
     out_path = out_dir / f"{uid}.mp4"
     n_expected = int(rec.get("num_frames", 0))
 
+    # Record the ACTUAL exported dimensions. When --scale_width downsizes the
+    # video, mirror ffmpeg's `scale=W:-2` (height keeps aspect, rounded to even)
+    # so the mp4 index never claims the original (e.g. 1280x720) size for a
+    # downscaled (e.g. 854x480) file.
+    orig_w = int(rec.get("image_width", -1))
+    orig_h = int(rec.get("image_height", -1))
+    if scale_width and scale_width > 0 and orig_w > 0 and orig_h > 0:
+        out_w = int(scale_width)
+        out_h = int(round(orig_h * scale_width / orig_w / 2.0) * 2)
+    else:
+        out_w, out_h = orig_w, orig_h
+
     base = {
         "episode_uid": uid,
         "mcap_path": rec.get("mcap_path", ""),
@@ -163,9 +203,11 @@ def _export_one(task: dict[str, Any]) -> dict[str, Any]:
         "video_topic": video_topic,
         "embodiment": rec.get("embodiment", wu.EMBODIMENT),
         "task_text": rec.get("task_text", ""),
+        "task_id": rec.get("task_id", ""),
+        "language_code": rec.get("language_code", ""),
         "device_type": rec.get("device_type", ""),
-        "image_width": rec.get("image_width", -1),
-        "image_height": rec.get("image_height", -1),
+        "image_width": out_w,
+        "image_height": out_h,
         "has_front_camera": True,
     }
 
@@ -226,9 +268,11 @@ def main() -> None:
 
     results: list[dict[str, Any]] = []
     t0 = time.time()
-    if int(args.num_workers) > 0 and len(tasks) > 1:
+    num_workers = int(args.num_workers) or (os.cpu_count() or 8)
+    print(f"[export] num_workers={num_workers} threads/job={args.threads} preset={args.preset}", flush=True)
+    if num_workers > 1 and len(tasks) > 1:
         import multiprocessing as mp
-        with mp.Pool(min(int(args.num_workers), len(tasks))) as pool:
+        with mp.Pool(min(num_workers, len(tasks))) as pool:
             for i, res in enumerate(pool.imap_unordered(_export_one, tasks), start=1):
                 results.append(res)
                 if i % 5 == 0 or i == len(tasks):

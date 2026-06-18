@@ -5,9 +5,10 @@
 
 > 与 Latent Pipeline 的区别：不需要 LAM 模型，直接从 mcap 的 3D 手部关键点 + 重算手腕朝向提取。
 >
-> ⚠ **当前状态**：基础流程已跑通且投影**逐点 0px 命中厂家自带 2D 标注**（§5.3）。手腕 rot6d
-> 与 EgoDex/EgoVerse 的对齐 fix 矩阵**暂缓**（等重算后的可视化结果再定，见 §2.6 与 §7）。
-> 等拿到全量数据，只需改各脚本起点的数据路径即可。
+> ⚠ **当前状态（已对齐厂家"交付格式" `batch_0605`）**：全流程在 5 个交付样本上端到端跑通，
+> 投影逐帧**精确贴合双手**（§5.3）。**交付格式是内部样本的 23-topic 精简子集**，因此关键点
+> 改读 `skeleton`、相机位姿改读 `/scene/tf`、`trusted` 字段已被厂家删除（坏帧改为 confidence-only）。
+> 详见 §1.1。手腕 rot6d 对齐 fix（左手 `lh_target`）已确定（§2.6）。全量数据用 R2 拉取-处理-删除策略。
 
 ---
 
@@ -20,16 +21,17 @@
 |---|---|---|
 | `/image/camera/down/lview/image` | foxglove.CompressedVideo（**av1**） | **本流程的标准视频** = headcam 去畸变 + crop 后的结果（1280×720） |
 | `/image/camera/down/lview/intrinsics` | foxglove.CameraCalibration | **已矫正针孔**（plumb_bob，D=[0,0,0,0,0]） |
-| `/image/camera/down/lview/extrinsics` | foxglove.FrameTransform | **逐帧** pelvis→相机位姿（child=`left_down_headcam_1`） |
+| `/scene/tf` | foxglove.FrameTransforms | **逐帧**所有坐标系变换；本流程取 `pelvis → left_down_headcam_1`（=相机位姿）。**交付格式相机位姿的标准来源** |
+| `/image/camera/down/lview/extrinsics` | foxglove.FrameTransform | pelvis→相机位姿。⚠ 部分设备（如 02b5）此 topic 是**静态单帧**，故不用；与 `/scene/tf` 重合处 bit 级相同 |
 | `/headcam_original/image` | foxglove.CompressedVideo（av1） | 原始广角第一视角（**有畸变**，1920×1080），本流程不再用于投影 |
-| `/hand/tracking/{left,right}` | safari_sdk … Trackers | **21 个命名 3D 手部关键点**（pelvis 系）+ 一个 MANO 手腕四元数 |
-| `/scene/optim/result/skeleton/{l,r}hand` | foxglove.SceneUpdate | 与 `/hand/tracking/*` **同一份 21 关节**（以 LINE_LIST 画骨头线段） |
-| `/scene/optim/result/wrist-pose/{l,r}hand` | foxglove.PoseInFrame | 优化后手腕位姿（与 `/hand/tracking` 手腕**逐位相同**） |
-| `/plot/optim/root/refs/{l,r}hand` | jsonschema | 每手每帧质量，含 `trusted` 等字段 |
-| `/plot/confidence` | jsonschema | 每手三角化置信度（left/right ∈ [0,1]） |
-| `/session` | safari_sdk Session | 设备/采集元数据（device_type="Ara" 等） |
+| `/scene/optim/result/skeleton/{l,r}hand` | foxglove.SceneUpdate | **21 关节 3D 手部关键点**（pelvis 系；以 46 点 LINE_LIST 画骨线）。**交付格式关键点的标准来源** |
+| `/scene/optim/result/wrist-pose/{l,r}hand` | foxglove.PoseInFrame | 优化后手腕位姿（**右手手腕四元数的来源**；与旧 `/hand/tracking` 手腕逐位相同） |
+| `/hand/tracking/{left,right}` | safari_sdk … Trackers | 21 命名关节 + MANO 手腕四元数。⚠ **交付格式中已删除**（仅内部样本有；用于反推 skeleton 点序） |
+| `/plot/optim/root/refs/{l,r}hand` | jsonschema | 每手每帧质量含 `trusted`。⚠ **交付格式中已删除**（厂家后处理移除），坏帧改为 confidence-only |
+| `/plot/confidence` | jsonschema | 每手三角化置信度（left/right ∈ [0,1]）。**交付格式坏帧主判据** |
+| `/session` | safari_sdk Session | 设备/采集元数据（`device_type`、`task_description`、`task_id`、`language_code` 等 label） |
 
-**关键点命名顺序**（每手 21 个，MediaPipe / MANO；提取时按**名字**取，不靠索引）：
+**关键点命名顺序**（每手 21 个，MediaPipe / MANO）：
 
 ```
 0  *_wrist
@@ -40,21 +42,36 @@
 17-20 *_pinky_{mcp,pip,dip,tip}
 ```
 
-### 1.1 数据源选择（已与厂家确认，2026-06）
+### 1.1 数据源选择（交付格式 `batch_0605`，已与厂家确认 2026-06）
 
 | 用途 | 选用 | 原因 |
 |---|---|---|
-| **视频 / 相机** | `down/lview` | 它就是 headcam **去畸变 + crop** 的结果，内参是干净的已矫正针孔（D=0），无需自己套畸变 |
-| **相机位姿** | `.../lview/extrinsics`（逐帧） | 用相机**自己的**逐帧外参投影，能逐点 **0px** 复现厂家自带 2D 标注；用 `/scene/head/pose` 会差 ~7px |
-| **关键点**（腕 + 5 指尖，3D pelvis） | `/hand/tracking/*` | 数值上与 `/scene/optim/result/skeleton/*` **完全相同**，但命名/顺序干净（21 关节），解析更稳健 |
-| **手腕朝向（右手）** | `stored` = `/hand/tracking/right` 里 `right_wrist` 的 `pose.orientation_xyzw` 字段 | 它和 `/scene/optim/result/wrist-pose/rhand` **逐帧 0 差异、bit 级相同**；已在目标约定里（干净），直接用 |
-| **手腕朝向（左手）** | `recompute` = 从 `/hand/tracking/left` 的关节位置几何重算 + 固定 fix（§2.6） | stored 左手（同样取自 `left_wrist.orientation_xyzw` ≡ `/scene/optim/result/wrist-pose/lhand`）是坏的 MANO 镜像，故弃用；改从关节重算后右乘 `R_FIX`（`lh_target`）对齐到 EgoDex/EgoVerse 左手约定 |
-| **坏帧** | `status`/`is_quality_bad` + `trusted`（§2.5） | 新增厂家的 `/plot/optim/root/refs/{l,r}hand.trusted` 条件 |
+| **视频 / 相机** | `/image/camera/down/lview/image` | 它就是 headcam **去畸变 + crop** 的结果，内参是干净的已矫正针孔（D=0），无需自己套畸变 |
+| **内参** | `/image/camera/down/lview/intrinsics` | 已矫正针孔（plumb_bob，D=0），纯针孔投影即可 |
+| **相机位姿（外参）** | `/scene/tf` 里 `pelvis → left_down_headcam_1`（逐帧） | 交付数据里它**逐帧齐全且对所有设备一致**；`.../lview/extrinsics` 对部分设备（02b5）是静态单帧，故弃用。两者重合处 **bit 级相同**，仍能逐点 0px 复现厂家 2D 标注 |
+| **关键点**（腕 + 5 指尖，3D pelvis） | `/scene/optim/result/skeleton/{l,r}hand` | 交付格式**没有** `/hand/tracking/*`；skeleton 是 46 点 LINE_LIST，按 `SKELETON_JOINT_IDX` 取 21 关节（见下方映射） |
+| **手腕朝向（右手）** | `stored` = `/scene/optim/result/wrist-pose/rhand` 的 `pose.orientation` | 它已在目标约定里（干净），与旧 `/hand/tracking` 右手腕四元数 **bit 级相同**，直接用 |
+| **手腕朝向（左手）** | `recompute` = 从 skeleton 关节位置几何重算 + 固定 fix `lh_target`（§2.6） | stored 左手是坏的 MANO 镜像，故弃用；从关节重算后右乘 `R_FIX`（`lh_target`）对齐到 EgoDex/EgoVerse 左手约定 |
+| **坏帧** | `confidence < 0.3`（§2.5） | 厂家交付格式**删除了 `trusted`**，故坏帧仅看 `/plot/confidence`，阈值 0.3；其余为防御性保留 |
+| **任务文本 / 语言** | `/session` 的 `task_description` / `language_code`（§1.2） | 写入 LeRobot 的 `task_text` |
 
-> **`skeleton` 与 `/hand/tracking` 的关系**：`skeleton` 是把同一份 21 关节以 46 点的
-> `LINE_LIST`（骨头线段，端点重复）来画；`/hand/tracking` 直接给 21 个命名关节。**实测**两个
-> sample（6865 帧）、双手、全部 21 关节，两者最大差 **~1e-16 m（浮点机器精度，bit 级相同）**，
-> 所以代码读 `/hand/tracking`（命名、稳健）= 读 `skeleton` 的点，零差异。
+> **skeleton 46 点 → 21 关节映射**：交付格式没有命名的 `/hand/tracking`，关键点只能从
+> `skeleton`（一个 46 点的 `LINE_LIST`，骨线端点重复）取。我们用**同时含两者的内部样本**反推出
+> 每个命名关节对应的 LINE_LIST 点序（`worldengine_mcap_utils.SKELETON_JOINT_IDX`：`wrist=36`、
+> 拇指 cmc/mcp/ip/tip = 0/1/3/5、食指 = 6/7/9/11、中指 = 12/13/15/17、无名指 = 18/19/21/23、
+> 小指 = 24/25/27/29），**双手实测最大匹配误差 ~1e-16 m（bit 级相同）**，topology 固定，跨帧/文件稳定。
+
+### 1.2 任务文本与语言（`/session` labels）
+
+`/session` 消息的 `labels` 是一组 key-value（`label_value` 为 `google.protobuf.Value`）。
+`read_episode_meta` 解析其中：
+
+- `task_description` → 写入 index 的 `task_text`（如 *"A worker stands at a table and folds towels…"*），
+  最终成为 LeRobot 每集的 `annotation.task` / `tasks.jsonl`。
+- `task_id`（如 `TSK_00120_FoldTowels`）、`language_code`、`device_type` 一并读出备查（不作为 task 文本）。
+
+> 用 `task_description`（自然语言）而非 `task_id`。每集任务文本互不相同，convert 自动按集取，
+> 缺失才回退 `--task_text_fallback`。
 
 > **坐标系**：mcap 里所有手部关键点/位姿都在 **pelvis（骨盆）** 系。提取时用 `down/lview` 相机
 > 每帧外参把它们变换到 **down/lview 相机系**（pelvis 充当 EgoVerse 文档里的 "world"），与
@@ -81,18 +98,18 @@
 
 ### 2.2 坐标系转换
 
-每帧从 `/image/camera/down/lview/extrinsics` 读 `T_pc`（相机在 pelvis 系的位姿，
+每帧从 `/scene/tf` 取 `pelvis → left_down_headcam_1` 这条变换 `T_pc`（相机在 pelvis 系的位姿，
 parent=pelvis、child=`left_down_headcam_1`，即 child→parent 的变换）：
 
 1. `R_w2c = R_pc^T`，`t_w2c = -R_w2c · t_pc`（pelvis→相机）
 2. 位置：`p_cam = R_w2c · p_pelvis + t_w2c`
 3. 旋转：`R_cam = R_w2c · R_wrist_pelvis` → 取前两列得 6-D 表示
 
-> **为什么用相机外参而不是 `/scene/head/pose`？** `down/lview` 相机帧 `left_down_headcam_1`
-> 与 `head_cam` 同一光心（`/scene/tf` 里两者平移逐位相同），但相机有**自己的逐帧外参**
-> （3600 帧逐帧发布）。实测：用 `lview/extrinsics` 投影 → 与厂家自带 2D 标注 `/image/optim/
-> result/kpts/lview/*` **逐点 0.0px** 吻合；用 `/scene/head/pose` 会系统性偏 ~7px。所以变换后的
-> 48-D **就在 down/lview 相机系下**（+X 右 / +Y 下 / +Z 前），与 EgoDex camera-frame 约定一致。
+> **为什么用 `/scene/tf` 而不是 `.../lview/extrinsics`？** 两者在重合处 **bit 级相同**，但交付
+> 数据里专用 `extrinsics` topic **对部分设备（如 02b5）只发了静态单帧**，而 `/scene/tf` 对所有
+> 设备都**逐帧齐全**。`left_down_headcam_1` 与 `head_cam` 同一光心。实测用该外参投影 → 与厂家
+> 自带 2D 标注 `/image/optim/result/kpts/lview/*` 逐点吻合。所以变换后的 48-D **就在 down/lview
+> 相机系下**（+X 右 / +Y 下 / +Z 前），与 EgoDex camera-frame 约定一致。
 
 ### 2.3 6-D 连续旋转表示
 
@@ -105,23 +122,28 @@ foxglove 与 safari_sdk 的 orientation 均为 **(x, y, z, w)**（xyzw）。`qua
 
 ### 2.5 缺失帧 / 坏帧处理
 
-逐手、逐帧判定为「缺失」并把该手 **24-D 全部清零**（在相机系下，与 EgoVerse 一致），触发条件：
+**逐手、逐帧、相互独立**地判定「坏帧」并把**该手**的 **24-D 全部清零**（左右手互不影响：
+某帧右手坏了只清右手 24 维，左手照常输出，反之亦然；在相机系下，与 EgoVerse 一致）。
 
-| 条件 | 来源 | data sample 中的表现 |
-|---|---|---|
-| 手腕 tracker `status != ACTIVE` | `/hand/tracking/*` | sample 全 ACTIVE |
-| 手腕 `metadata.is_quality_bad == True` | 同上 | sample 全 False |
-| 缺少重算/指尖所需的命名关键点 | 同上 | sample 全齐 |
-| **`trusted == False`** | `/plot/optim/root/refs/{l,r}hand`（**新增**） | ep0 右手有 **17 帧** `trusted=false` 被清零 |
-| 三角化置信度 `< --min_confidence` | `/plot/confidence` | 默认阈值 1e-6 仅清掉 conf==0 的帧 |
-| 变换后位置 outlier `max(\|pos\|) > --outlier_threshold` | 后处理 | sample 无（手部位置 ~0.5m） |
+厂家（2026-06）确认：**交付格式删除了 `trusted` 字段**，坏帧判定主要看 `confidence`，
+置信度阈值取 **0.3**。其余条件作为防御性保留。触发条件：
 
-- **`trusted` 标志**：`/plot/optim/root/refs/{l,r}hand` 每帧是一个 json，含
-  `trusted / vis_mask / interp_occ / frame_confidence / joints2d_conf_mean / joints3d_valid /
-  joints3d_interp`。当前**只用 `trusted`**（`< 0.5` 视为坏帧、该手清零）。`--no_trusted` 可关闭。
-  > 这是厂家给的、目前仍在沟通中的判据；之后可能改用更多字段（已留好结构，加字段即可）。
-- 全部 topic 帧锁定且数量一致（视频帧数 == 手部消息数 == 外参数），所以 **不存在时间轴级别的
-  缺失帧**；缺失只发生在「某帧某手质量差」这一粒度。
+| 条件 | 来源 | 是否主判据 | 交付样本中的表现 |
+|---|---|---|---|
+| 三角化置信度 `< --min_confidence`（**默认 0.3**） | `/plot/confidence` | ✅ 交付格式主判据 | 5 样本(12609 帧)：左 152 / 右 48 帧 `< 0.3` |
+| skeleton 缺失或关键点全为 0（未追踪手） | `/scene/optim/result/skeleton/*` | 防御性保留 | 样本中 0 帧 |
+| **`trusted < 0.5`** | `/plot/optim/root/refs/{l,r}hand` | ⚠ 交付格式中**已删除** | 自动跳过（topic 不存在时 `trusted` 全为 True，等价于不生效）|
+| 变换后位置 outlier `max(\|pos\|) > --outlier_threshold` | 后处理 | 防御性保留 | 样本无（手部位置 ~0.5m） |
+
+- **`trusted` 自动探测**：交付格式没有 `/plot/optim/root/refs/*`，`read_hand_episode` 读不到该
+  topic 时 `trusted` 数组保持全 True，`use_trusted` 与之相与即无效——所以**无需手动 `--no_trusted`**。
+  若将来重新提供该字段（float，用 `< 0.5` 判，前向兼容软概率），它会自动重新生效。
+- **逐手独立清零**：左右手互不影响——某帧右手坏只清右手 24 维，左手照常输出，反之亦然（相机系下）。
+- **坏帧统计**：`extract_worldengine_hand_actions.py` 每个 shard 跑完会打印**逐手、逐条件**的命中
+  帧数(`missing_kpts`、`trusted_false`、`conf<阈值`、`outlier`)及最终清零帧数与占比，并写入
+  shard log 的 `BADFRAME_STATS` 行（json），便于全量跑后核对坏帧规模。
+- 全部 topic 帧锁定且数量一致（视频帧数 == skeleton 数 == `/scene/tf` 数），所以 **不存在时间轴级别
+  的缺失帧**；坏帧只发生在「某帧某手质量差」这一粒度。
 
 ### 2.6 手腕朝向：右手 stored / 左手关节重算 + 解剖镜像对齐
 
@@ -255,8 +277,7 @@ python scripts/data/export_worldengine_videos.py \
   --output_dir data/worldengine/videos_down_lview \
   --output_index_jsonl data/worldengine/index/worldengine_index_mp4.jsonl \
   --video_topic /image/camera/down/lview/image \
-  --codec h264 --preset veryfast --threads 4 \
-  --num_workers 2 \
+  --codec h264 --preset veryfast \
   --resume
 ```
 
@@ -267,8 +288,15 @@ python scripts/data/export_worldengine_videos.py \
   视频/内参分辨率缩放，但原分辨率最省心）。
 - 多节点：`--shard_idx/--num_shards`，各 shard 写 `*.shardNNNN.jsonl`，跑完拼接。
 
-> **ffmpeg 不在 PATH 时**：脚本自动回退到 `imageio_ffmpeg` 自带静态 ffmpeg（含 `obu` demuxer +
-> libdav1d + libx264）；也可 `--ffmpeg /path/to/ffmpeg` 或 `export FFMPEG=...`。
+> **⚡ 性能（2026-06 实测）**：export 的瓶颈是 CPU 重编码（H100 等数据中心卡**没有 NVENC**，
+> 无法 GPU 编码；`av1_cuvid` 在系统 ffmpeg 4.4.2 也不可用）。关键优化：
+> 1. **ffmpeg 默认优先用 `imageio_ffmpeg` 自带的 7.x**（比系统 4.4.2 快 ~1.45×：56s vs 81s/集，
+>    单线程 3600 帧）。`--ffmpeg` / `$FFMPEG` 可覆盖。
+> 2. **`--threads 1`（默认）同时钉死 dav1d 解码 + x264 编码线程**，`--num_workers 0`（默认）=
+>    用满所有核。批量转码最优 = 1 线程/进程 × 核数个并行 episode。
+>    （之前默认串行 + dav1d 解码线程未限制 → 112 核机器上反而被超订拖慢到 ~0.5 集/s；修复后
+>    单线程 × 满核约 **2~4 集/s**。）
+>  少量 episode 并行时（小 `--num_workers`）再调大 `--threads`。
 
 ### Step 3: 提取 48-D 手部动作
 
@@ -282,7 +310,7 @@ for k in $(seq 0 $((NUM_SHARDS-1))); do
     --output_dir data/worldengine/manifests/hand_action_shards \
     --video_topic /image/camera/down/lview/image \
     --min_frames 50 \
-    --min_confidence 1e-6 \
+    --min_confidence 0.3 \
     --outlier_threshold 2.0 \
     --left_wrist_orient recompute --right_wrist_orient stored \
     --left_wrist_fix lh_target --right_wrist_fix none \
@@ -295,7 +323,7 @@ wait
 - 帧数与顺序和 Step 2 导出的 mp4 **完全一致**（同一 video-topic 时间轴）。
 - 手腕朝向开关：`--left_wrist_orient`（默认 `recompute`）、`--right_wrist_orient`（默认 `stored`，§2.6）。
 - 手腕 fix 开关：`--left_wrist_fix`（默认 `lh_target`）、`--right_wrist_fix`（默认 `none`，§2.6）。
-- 坏帧开关：默认启用 `trusted`；`--no_trusted` 关闭（§2.5）。
+- 坏帧：交付格式仅 `confidence < 0.3`（`--min_confidence`）；`trusted` 已删除会自动跳过，无需 `--no_trusted`（§2.5）。
 - `--resume` 跳过已完成 episode。
 
 ### Step 4: 转 LeRobot（复用 EgoDex mp4 路径）
@@ -417,11 +445,11 @@ python scripts/data/visualize_worldengine_hand_actions_on_video.py \
 | | EgoDex | EgoVerse | WorldEngine |
 |---|---|---|---|
 | 原始格式 | HDF5（SE3 4×4） | zarr（kpts+wrist quat） | **mcap（protobuf, av1 视频）** |
-| 关键点 | 25/手 | 21/手 | **21/手（命名 tracker）** |
-| 坐标系 | world→camera | SLAM world→device | **pelvis→down/lview 相机系（逐帧外参，已验证 0px）** |
-| 手腕朝向 | 矩阵→rot6d | quat(wxyz)→rot6d | **右手 stored / 左手由关节重算 + `lh_target` fix → rot6d（已对齐）** |
+| 关键点 | 25/手 | 21/手 | **21/手（skeleton 46 点 LINE_LIST → 21 关节）** |
+| 坐标系 | world→camera | SLAM world→device | **pelvis→down/lview 相机系（`/scene/tf` 逐帧外参，已验证 0px）** |
+| 手腕朝向 | 矩阵→rot6d | quat(wxyz)→rot6d | **右手 stored(wrist-pose) / 左手由关节重算 + `lh_target` fix → rot6d（已对齐）** |
 | 视频 | 现成 mp4（symlink） | zarr JPEG（reencode） | **av1 逐帧 → 导出 h264 mp4（down/lview 已矫正）** |
-| 缺失 | 几乎无 | Aria/MECKA/Scale 各异 | 帧级质量（status/quality/**trusted**/conf）|
+| 缺失 | 几乎无 | Aria/MECKA/Scale 各异 | 帧级质量（交付格式 **conf<0.3**；`trusted` 已删除）|
 | 位置投影校验 | — | 已验证 | **已验证（§5.3，0px 命中厂家标注）** |
 | rot6d 对齐 fix | 基准 | 已对齐 | **已对齐：右手 stored 即目标，左手 `lh_target` fix（§2.6）** |
 
@@ -432,6 +460,9 @@ python scripts/data/visualize_worldengine_hand_actions_on_video.py \
 1. **手腕 rot6d 对齐**：已完成——右手 stored 即目标约定，左手重算后右乘 `lh_target` fix 对齐
    （§2.6，已数值+可视化验证）。若后续目标约定有变，改 `_RFIX_PRESETS` / `--left_wrist_fix` 即可。
 2. **左/右手腕来源**：默认左 `recompute` / 右 `stored`（§2.6）。
-3. **坏帧判据**：当前用 `trusted`；厂家仍在沟通，后续可能纳入 `/plot/optim/root/refs/*` 的其他字段。
-4. **task 文本**：当前 mcap 无任务标注，默认 fallback 文本；全量数据若带标注，在 index 脚本里富化。
-5. **全量规模**：export（h264 重编码）是 CPU 瓶颈，用 `--num_workers` + 多节点 `--shard_idx`。
+3. **坏帧判据**：交付格式只用 `confidence < 0.3`（`trusted` 已被厂家删除）；若将来重新提供
+   `/plot/optim/root/refs/*`，`trusted` 自动重新生效（§2.5），也可纳入其他字段。
+4. **task 文本**：已从 `/session.task_description` 取每集自然语言任务（§1.2），`language_code`/`task_id`
+   一并入 index；缺失才回退 `--task_text_fallback`。
+5. **全量规模（R2）**：源在 Cloudflare R2 `YOUR_DATA_BUCKET/batch_0605/`，用 rclone 分片
+   「拉取-处理-删除」；export（h264 重编码）是 CPU 瓶颈，用 `--num_workers` + 多节点 `--shard_idx`。

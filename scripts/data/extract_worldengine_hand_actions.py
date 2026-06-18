@@ -1,27 +1,35 @@
 #!/usr/bin/env python3
 """Extract 48-D hand-pose actions from WorldEngine (Safari "Ara") mcap episodes.
 
-WorldEngine stores 21 named 3D hand keypoints per hand in the **pelvis** frame.
-This script transforms them to the **down/lview camera frame** using that
-camera's per-frame extrinsics (pelvis acts as the "world" frame), matching the
-EgoDex/EgoVerse 48-D convention. Projecting these into the down/lview video with
-its rectified pinhole intrinsics reproduces the vendor's own 2D annotations to
-0 px (see worldengine_mcap_utils for the data-source decisions).
+WorldEngine stores 21 3D hand keypoints per hand (skeleton) in the **pelvis**
+frame. This script transforms them to the **down/lview camera frame** using the
+per-frame pelvis->camera transform read from ``/scene/tf`` (pelvis acts as the
+"world" frame), matching the EgoDex/EgoVerse 48-D convention. Projecting these
+into the down/lview video with its rectified pinhole intrinsics reproduces the
+vendor's own 2D annotations to 0 px (see worldengine_mcap_utils for the
+data-source decisions; delivery format: keypoints from /scene/optim/result/
+skeleton/{l,r}hand, stored wrist quat from .../wrist-pose/{l,r}hand).
 
 For each frame, outputs a 48-D vector in the **camera frame**:
   Per hand (24D): wrist_pos(3) + wrist_rot6d(6) + thumb_tip(3) + index_tip(3)
                   + middle_tip(3) + ring_tip(3) + pinky_tip(3)
   Total: left(24) + right(24) = 48D
 
-Wrist orientation is re-derived from the 21 joint positions (unified L/R
-convention, matching the Safari-SDK delivery); the mcap's stored MANO quaternion
-is not used (the left one is a broken mirror). See ``--{left,right}_wrist_orient``.
+Wrist orientation: LEFT re-derived from the 21 joint positions (the stored left
+quaternion is a broken MANO mirror); RIGHT uses the stored wrist-pose quaternion
+(already on target). See ``--{left,right}_wrist_orient``.
 
-Missing / bad frames are zero-filled per hand (in camera frame), detected via:
-  - wrist tracker status != ACTIVE or metadata.is_quality_bad (parsed upstream)
-  - /plot/optim/root/refs/{l,r}hand .trusted == False (parsed upstream; --no_trusted to skip)
-  - per-hand triangulation confidence < --min_confidence
+Missing / bad frames are zero-filled **per hand independently** (left and right do
+not affect each other), in the camera frame, detected via:
+  - per-hand triangulation confidence < --min_confidence (vendor-recommended 0.3)
+  - /plot/optim/root/refs/{l,r}hand .trusted < 0.5 (parsed upstream; --no_trusted
+    to skip). REMOVED in the delivery format, so auto-skipped when absent.
+  - skeleton missing or all-zero keypoints (untracked hand; parsed upstream)
   - post-transform position outlier (|pos| > --outlier_threshold metres)
+
+Per the data vendor (2026-06), confidence is the primary bad-frame condition for
+the delivery format (trusted was removed); the others are defensive guards. The
+shard run prints a per-hand breakdown of how many frames hit each condition.
 
 Output schema: (episode_uid, src_frame_idx, hand_action). Frame count and order
 match the exported MP4 (same video-topic log_time timeline).
@@ -79,15 +87,20 @@ def _extract_one_hand(
     min_confidence: float,
     outlier_threshold: float,
     r_fix: np.ndarray | None = None,   # (3, 3) local wrist-frame fix
-) -> np.ndarray:
-    """Return (N, 24) float32 hand action in camera frame; missing frames zeroed."""
+) -> tuple[np.ndarray, int]:
+    """Return (result, n_outlier).
+
+    ``result`` is (N, 24) float32 hand action in camera frame; bad/missing frames
+    are zeroed. ``n_outlier`` is how many otherwise-good frames got zeroed by the
+    post-transform position-outlier guard.
+    """
     n = wrist_pos_world.shape[0]
     result = np.zeros((n, 24), dtype=np.float32)
 
     good = valid & (conf >= min_confidence)
     idx = np.where(good)[0]
     if len(idx) == 0:
-        return result
+        return result, 0
 
     R_v = R_w2c[idx]
     t_v = t_w2c[idx]
@@ -108,16 +121,18 @@ def _extract_one_hand(
     ]
     result[idx] = np.concatenate(parts, axis=-1)
 
+    n_outlier = 0
     if outlier_threshold > 0:
         pos_dims = list(range(0, 3)) + list(range(9, 24))  # wrist_pos + 5 fingertips
         pos_vals = result[:, pos_dims]
         is_nonzero = np.any(pos_vals != 0, axis=1)
         max_abs = np.max(np.abs(pos_vals), axis=1)
         outlier_mask = is_nonzero & (max_abs > outlier_threshold)
-        if np.any(outlier_mask):
+        n_outlier = int(outlier_mask.sum())
+        if n_outlier:
             result[outlier_mask] = 0.0
 
-    return result
+    return result, n_outlier
 
 
 def extract_hand_action(mcap_path: str, video_topic: str, min_confidence: float,
@@ -127,35 +142,61 @@ def extract_hand_action(mcap_path: str, video_topic: str, min_confidence: float,
                         use_trusted: bool = True,
                         r_fix_left: np.ndarray | None = None,
                         r_fix_right: np.ndarray | None = None,
-                        ) -> tuple[np.ndarray | None, str]:
-    """Extract (N, 48) float32 hand action for one mcap, or (None, reason)."""
+                        ) -> tuple[np.ndarray | None, str, dict[str, dict[str, int]] | None]:
+    """Extract (N, 48) float32 hand action for one mcap.
+
+    Returns ``(action, reason, stats)``. On failure ``action`` is None and
+    ``reason`` explains why. ``stats`` is a per-hand bad-frame breakdown::
+
+        {"left": {...}, "right": {...}}
+
+    where each side reports raw per-condition hit counts (conditions may overlap)
+    plus the final number of zero-filled frames for that hand.
+    """
     data = wu.read_hand_episode(
         mcap_path, video_topic=video_topic,
         left_wrist_orient=left_wrist_orient, right_wrist_orient=right_wrist_orient,
         use_trusted=use_trusted,
     )
     if data is None:
-        return None, "missing video/camera-pose topics"
+        return None, "missing video/camera-pose topics", None
     n = data["num_frames"]
     if n <= 0:
-        return None, "no frames"
+        return None, "no frames", None
 
     R_w2c = data["R_w2c"]
     t_w2c = data["t_w2c"]
 
-    left = _extract_one_hand(
-        data["left"]["wrist_pos"], data["left"]["wrist_R_world"],
-        data["left"]["fingertips"], data["left"]["valid"], data["conf_left"],
-        R_w2c, t_w2c, min_confidence, outlier_threshold, r_fix_left,
-    )
-    right = _extract_one_hand(
-        data["right"]["wrist_pos"], data["right"]["wrist_R_world"],
-        data["right"]["fingertips"], data["right"]["valid"], data["conf_right"],
-        R_w2c, t_w2c, min_confidence, outlier_threshold, r_fix_right,
-    )
-    action = np.concatenate([left, right], axis=-1)  # (N, 48)
+    stats: dict[str, dict[str, int]] = {}
+    hand_out: dict[str, np.ndarray] = {}
+    for side, r_fix in (("left", r_fix_left), ("right", r_fix_right)):
+        h = data[side]
+        conf = data[f"conf_{side}"]
+        trusted = data[f"trusted_{side}"]
+        valid_parse = data[f"valid_parse_{side}"]
+        res, n_outlier = _extract_one_hand(
+            h["wrist_pos"], h["wrist_R_world"], h["fingertips"], h["valid"], conf,
+            R_w2c, t_w2c, min_confidence, outlier_threshold, r_fix,
+        )
+        hand_out[side] = res
+        # Raw per-condition hits (independent; conditions can overlap). The final
+        # zeroed count is the union of all conditions actually applied.
+        cond_trusted = int((~trusted).sum()) if use_trusted else 0
+        cond_conf = int((conf < min_confidence).sum())
+        cond_missing_kpts = int((~valid_parse).sum())
+        frames_zeroed = int(np.all(res == 0.0, axis=1).sum())
+        stats[side] = {
+            "frames_total": n,
+            "cond_missing_kpts": cond_missing_kpts,
+            "cond_trusted_false": cond_trusted,
+            "cond_conf_below": cond_conf,
+            "cond_outlier": n_outlier,
+            "frames_zeroed": frames_zeroed,
+        }
+
+    action = np.concatenate([hand_out["left"], hand_out["right"]], axis=-1)  # (N, 48)
     assert action.shape == (n, HAND_ACTION_DIM), f"unexpected shape {action.shape}"
-    return action, ""
+    return action, "", stats
 
 
 def _stable_shard_id(uid: str, num_shards: int) -> int:
@@ -173,8 +214,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--video_topic", default=wu.DEFAULT_VIDEO_TOPIC,
                    help="Video topic defining the frame timeline (must match export).")
     p.add_argument("--min_frames", type=int, default=50, help="Skip episodes shorter than this.")
-    p.add_argument("--min_confidence", type=float, default=1e-6,
-                   help="Zero-fill a hand on frames with confidence below this (default drops conf==0).")
+    p.add_argument("--min_confidence", type=float, default=0.3,
+                   help="Zero-fill a hand on frames with triangulation confidence below this "
+                   "(vendor-recommended bad-frame threshold, 2026-06).")
     p.add_argument("--outlier_threshold", type=float, default=2.0,
                    help="Zero-fill a hand whose camera-frame |position| exceeds this (metres). <=0 disables.")
     p.add_argument("--left_wrist_orient", choices=["recompute", "stored"], default="recompute",
@@ -252,13 +294,18 @@ def main() -> None:
     total_rows = processed = skipped_resume = skipped_reason = failed = 0
     t0 = time.time()
 
+    # Aggregate per-hand bad-frame breakdown across all processed episodes.
+    badframe_keys = ("frames_total", "cond_missing_kpts", "cond_trusted_false",
+                     "cond_conf_below", "cond_outlier", "frames_zeroed")
+    agg = {side: {k: 0 for k in badframe_keys} for side in ("left", "right")}
+
     for rec in tqdm(mine, desc=f"hand-{args.shard_idx}"):
         ep_uid = rec["episode_uid"]
         if ep_uid in done_uids:
             skipped_resume += 1
             continue
         try:
-            action, reason = extract_hand_action(
+            action, reason, stats = extract_hand_action(
                 rec["mcap_path"], args.video_topic, args.min_confidence, args.outlier_threshold,
                 left_wrist_orient=args.left_wrist_orient,
                 right_wrist_orient=args.right_wrist_orient,
@@ -275,6 +322,10 @@ def main() -> None:
             with log_file.open("a") as lf:
                 lf.write(f"SKIP {ep_uid}: {reason}\n")
             continue
+        if stats is not None:
+            for side in ("left", "right"):
+                for k in badframe_keys:
+                    agg[side][k] += stats[side][k]
         N = action.shape[0]
         table = pa.table({
             "episode_uid": [ep_uid] * N,
@@ -298,6 +349,23 @@ def main() -> None:
     print(f"[hand shard {args.shard_idx}] done: processed={processed} "
           f"skipped_resume={skipped_resume} skipped_reason={skipped_reason} "
           f"failed={failed} rows={total_rows} elapsed={time.time() - t0:.0f}s")
+
+    # Bad-frame breakdown (raw per-condition hits; conditions may overlap).
+    # `frames_zeroed` is the final per-hand all-zero count (union of applied conds).
+    print(f"[hand shard {args.shard_idx}] bad-frame breakdown "
+          f"(min_confidence={args.min_confidence}, use_trusted={not args.no_trusted}):")
+    for side in ("left", "right"):
+        s = agg[side]
+        tot = max(s["frames_total"], 1)
+        print(f"    [{side}] total={s['frames_total']} "
+              f"zeroed={s['frames_zeroed']} ({100.0 * s['frames_zeroed'] / tot:.2f}%)  "
+              f"| missing_kpts={s['cond_missing_kpts']} "
+              f"trusted_false={s['cond_trusted_false']} "
+              f"conf<{args.min_confidence}={s['cond_conf_below']} "
+              f"outlier={s['cond_outlier']}")
+    with log_file.open("a") as lf:
+        lf.write(f"BADFRAME_STATS min_confidence={args.min_confidence} "
+                 f"use_trusted={not args.no_trusted} {json.dumps(agg)}\n")
 
 
 if __name__ == "__main__":

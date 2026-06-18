@@ -21,25 +21,34 @@ Key topics (see ``Full_Human_demo.json`` layout for the full list):
 | ``/plot/confidence``                 | jsonschema              | per-hand triangulation confidence    |
 | ``/session``                         | safari_sdk Session      | device / capture metadata            |
 
-DATA-SOURCE DECISIONS (set with the vendor, 2026-06):
+DATA-SOURCE DECISIONS (set with the vendor, 2026-06; finalized for the
+``batch_0605`` *delivery* format, which is a 23-topic cleaned subset):
   * **Video / camera**: use ``down/lview`` -- it is the headcam *undistorted +
     cropped*, so its intrinsics are a clean rectified pinhole (D=0) and projecting
-    3D keypoints with the per-frame ``.../lview/extrinsics`` reproduces the
-    vendor's own 2D annotations to **0 px**. (The raw headcam needs Brown-Conrady
-    distortion and drifts ~70 px at the edges; we no longer use it for projection.)
+    3D keypoints reproduces the vendor's own 2D annotations to **0 px**.
   * **Keypoints** (wrist + 5 fingertips, 3D pelvis frame): read from
-    ``/hand/tracking/*`` -- numerically identical to ``/scene/optim/result/
-    skeleton/*`` but cleanly named/ordered (21 joints).
-  * **Wrist orientation**: re-derived from the 21 joint positions with a single
-    geometric convention applied identically to both hands (see
-    :func:`wrist_orientation_R_from_joints`), reproducing the Safari-SDK delivery.
-    The wrist quat stored in the internal mcap is MANO ``root_orient`` and is
-    left/right-inconsistent (the left is a mirror with no handedness fix), so we
-    do NOT use it.
+    ``/scene/optim/result/skeleton/{l,r}hand`` (foxglove.SceneUpdate, a 46-point
+    LINE_LIST). The delivery format does NOT contain ``/hand/tracking/*``; the
+    skeleton carries the same 21 joints (verified bit-identical, ~1e-16 m, against
+    ``/hand/tracking`` on the internal sample). See ``SKELETON_JOINT_IDX``.
+  * **Stored wrist quaternion** (right hand): ``/scene/optim/result/wrist-pose/
+    {l,r}hand`` (foxglove.PoseInFrame) -- bit-identical to the old /hand/tracking
+    wrist quat.
+  * **Camera pose**: per-frame ``pelvis -> left_down_headcam_1`` transform read
+    from ``/scene/tf`` (foxglove.FrameTransforms). Bit-identical to the dedicated
+    ``.../lview/extrinsics`` but present every frame for ALL devices (the dedicated
+    extrinsics topic is static for some devices, e.g. 02b5).
+  * **Wrist orientation**: LEFT re-derived from the 21 joint positions (unified L/R
+    geometric convention, see :func:`wrist_orientation_R_from_joints`); RIGHT uses
+    the stored wrist-pose quaternion (already in the target convention).
+  * **Bad frames** (delivery): ``/plot/confidence < 0.3`` (vendor-recommended),
+    plus a defensive all-zero-keypoint guard. The ``trusted`` flag
+    (``/plot/optim/root/refs/*``) is REMOVED in the delivery post-processing, so it
+    is auto-skipped when absent.
 
 All hand keypoints/poses live in the **pelvis** frame. We transform them to the
-**down/lview camera frame** using that camera's per-frame extrinsics (pelvis acts
-as the "world" frame here).
+**down/lview camera frame** using the per-frame pelvis->camera transform (pelvis
+acts as the "world" frame here).
 """
 
 from __future__ import annotations
@@ -57,12 +66,38 @@ HEADCAM_TOPIC = "/headcam_original/image"
 DEFAULT_VIDEO_TOPIC = DOWN_LVIEW_TOPIC
 HEAD_POSE_TOPIC = "/scene/head/pose"
 CAMERA_POSE_TOPIC = "/scene/slam/camera_pose"
+# Legacy internal-format keypoint source (absent in the delivery format); kept for
+# back-compat detection only. Delivery uses the skeleton/wrist-pose topics below.
 LEFT_HAND_TOPIC = "/hand/tracking/left"
 RIGHT_HAND_TOPIC = "/hand/tracking/right"
+# Canonical keypoint + wrist-pose sources (present in both internal & delivery).
+SKELETON_TOPIC = {"left": "/scene/optim/result/skeleton/lhand",
+                  "right": "/scene/optim/result/skeleton/rhand"}
+WRISTPOSE_TOPIC = {"left": "/scene/optim/result/wrist-pose/lhand",
+                   "right": "/scene/optim/result/wrist-pose/rhand"}
+# Per-frame camera pose: pelvis -> camera transform, read from /scene/tf.
+TF_TOPIC = "/scene/tf"
+CAM_PARENT_FRAME = "pelvis"
+CAM_CHILD_FRAME = {DOWN_LVIEW_TOPIC: "left_down_headcam_1",
+                   DOWN_RVIEW_TOPIC: "right_down_headcam_1"}
 CONFIDENCE_TOPIC = "/plot/confidence"
-# Per-hand per-frame quality (json); we use the ``trusted`` field for bad-frame.
+# Per-hand per-frame quality (json); ``trusted`` field. REMOVED in delivery format
+# (auto-skipped when the topic is absent).
 TRUST_TOPIC = {"left": "/plot/optim/root/refs/lhand", "right": "/plot/optim/root/refs/rhand"}
 SESSION_TOPIC = "/session"
+
+# Skeleton LINE_LIST (46 points) -> 21 named joints. Derived + verified against
+# /hand/tracking on the internal sample (max match dist ~1e-16 m, both hands).
+# Joint order = MediaPipe/MANO: wrist, thumb(cmc,mcp,ip,tip), index(mcp,pip,dip,
+# tip), middle(...), ring(...), pinky(...).
+SKELETON_JOINT_IDX = {
+    "wrist": 36,
+    "thumb_cmc": 0, "thumb_mcp": 1, "thumb_ip": 3, "thumb_tip": 5,
+    "index_mcp": 6, "index_pip": 7, "index_dip": 9, "index_tip": 11,
+    "middle_mcp": 12, "middle_pip": 13, "middle_dip": 15, "middle_tip": 17,
+    "ring_mcp": 18, "ring_pip": 19, "ring_dip": 21, "ring_tip": 23,
+    "pinky_mcp": 24, "pinky_pip": 25, "pinky_dip": 27, "pinky_tip": 29,
+}
 
 # Intrinsics topic per video topic (foxglove.CameraCalibration / SensorCalibration).
 INTRINSICS_TOPIC = {
@@ -193,6 +228,9 @@ def read_episode_meta(mcap_path: str | Path, video_topic: str = DEFAULT_VIDEO_TO
         "image_height": -1,
         "device_type": "",
         "session_log_type": "",
+        "task_text": "",
+        "task_id": "",
+        "language_code": "",
         "error": "",
     }
 
@@ -208,8 +246,11 @@ def read_episode_meta(mcap_path: str | Path, video_topic: str = DEFAULT_VIDEO_TO
                 counts[topic_by_cid.get(cid, "")] = cnt
         n_video = int(counts.get(video_topic, 0))
         out["num_frames"] = n_video
-        out["has_left_hand"] = counts.get(LEFT_HAND_TOPIC, 0) > 0
-        out["has_right_hand"] = counts.get(RIGHT_HAND_TOPIC, 0) > 0
+        # Hand presence via skeleton (delivery) or legacy /hand/tracking.
+        out["has_left_hand"] = (counts.get(SKELETON_TOPIC["left"], 0) > 0
+                                or counts.get(LEFT_HAND_TOPIC, 0) > 0)
+        out["has_right_hand"] = (counts.get(SKELETON_TOPIC["right"], 0) > 0
+                                 or counts.get(RIGHT_HAND_TOPIC, 0) > 0)
         out["has_front_camera"] = n_video > 0
         if summary.statistics and n_video > 1:
             span_s = (summary.statistics.message_end_time - summary.statistics.message_start_time) / 1e9
@@ -233,13 +274,31 @@ def read_episode_meta(mcap_path: str | Path, video_topic: str = DEFAULT_VIDEO_TO
                 elif channel.topic == SESSION_TOPIC:
                     for lab in d.get("labels", []):
                         k = lab.get("key")
+                        v = _label_value_str(lab.get("label_value", ""))
                         if k == "device_type":
-                            out["device_type"] = str(lab.get("label_value", ""))
+                            out["device_type"] = v
                         elif k == "session_log_type":
-                            out["session_log_type"] = str(lab.get("label_value", ""))
+                            out["session_log_type"] = v
+                        elif k == "task_description":
+                            out["task_text"] = v
+                        elif k == "task_id":
+                            out["task_id"] = v
+                        elif k == "language_code":
+                            out["language_code"] = v
                 if len(seen) == len(want):
                     break
     return out
+
+
+def _label_value_str(v: Any) -> str:
+    """A /session label_value may serialize as a plain scalar (google.protobuf.Value)
+    or as a dict like ``{"string_value": "..."}``. Return a plain string."""
+    if isinstance(v, dict):
+        for key in ("string_value", "stringValue", "number_value", "bool_value"):
+            if key in v:
+                return str(v[key])
+        return ""
+    return str(v)
 
 
 def _intrinsics_wh(d: dict[str, Any]) -> tuple[int, int]:
@@ -326,34 +385,39 @@ def read_hand_episode(
     frame-locked topics share identical log_times, so each frame's camera pose
     and hand keypoints are looked up by exact log_time.
 
-    The camera pose is read from that camera's OWN per-frame extrinsics (for the
-    down cams; reprojects vendor 2D annotations to 0 px). ``video_topic`` selects
-    the camera; see ``CAMERA_POSE_SOURCE`` / ``INTRINSICS_TOPIC``.
+    Data sources (delivery format; see module docstring):
+      - keypoints: ``/scene/optim/result/skeleton/{l,r}hand`` (21 joints via
+        ``SKELETON_JOINT_IDX``)
+      - stored wrist quat: ``/scene/optim/result/wrist-pose/{l,r}hand``
+      - camera pose: per-frame ``pelvis -> <cam>`` from ``/scene/tf``
 
     Wrist orientation: ``{left,right}_wrist_orient`` in {"recompute","stored"}.
-    Defaults are left="recompute", right="stored": the stored RIGHT quaternion is
-    already in the target convention we want, while the stored LEFT is a broken
-    MANO mirror, so the left is re-derived from joints (a small local-frame fix to
-    align the recomputed left onto the right/target convention is TBD via viz).
+    Defaults left="recompute", right="stored": the stored RIGHT quaternion is
+    already on the target convention; the stored LEFT is a broken MANO mirror, so
+    the left is re-derived from joints (+ a local-frame fix applied downstream).
+
+    ``trusted`` is auto-skipped when ``/plot/optim/root/refs/*`` is absent (the
+    delivery post-processing removes it), since the trusted arrays then stay
+    all-True.
 
     Returns a dict of numpy arrays, or None if required topics are missing:
-      - num_frames: int
-      - R_w2c (N,3,3), t_w2c (N,3): pelvis(world)->camera transform
+      - num_frames; R_w2c (N,3,3), t_w2c (N,3): pelvis(world)->camera transform
       - left/right: wrist_pos (N,3), wrist_R_world (N,3,3), fingertips (N,5,3),
-        valid (N,) bool
-      - conf_left (N,), conf_right (N,)
+        valid (N,); conf_left/right (N,); trusted_left/right, valid_parse_left/right
     """
     import json as _json
 
-    cam_topic, cam_kind = CAMERA_POSE_SOURCE.get(video_topic, (HEAD_POSE_TOPIC, "pose_in_frame"))
+    cam_child = CAM_CHILD_FRAME.get(video_topic, "left_down_headcam_1")
     orient_mode = {"left": left_wrist_orient, "right": right_wrist_orient}
 
     video_times: list[int] = []
     campose: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    hands: dict[str, dict[int, dict[str, Any]]] = {"left": {}, "right": {}}
+    skel: dict[str, dict[int, dict[str, np.ndarray]]] = {"left": {}, "right": {}}
+    wquat: dict[str, dict[int, np.ndarray]] = {"left": {}, "right": {}}
 
-    proto_topics = [video_topic, cam_topic, LEFT_HAND_TOPIC, RIGHT_HAND_TOPIC]
-    status_active_val: dict[str, int] = {}
+    proto_topics = [video_topic, TF_TOPIC,
+                    SKELETON_TOPIC["left"], SKELETON_TOPIC["right"],
+                    WRISTPOSE_TOPIC["left"], WRISTPOSE_TOPIC["right"]]
 
     with open(mcap_path, "rb") as f:
         reader = _make_proto_reader(f)
@@ -362,18 +426,29 @@ def read_hand_episode(
             topic = channel.topic
             if topic == video_topic:
                 video_times.append(lt)
-            elif topic == cam_topic:
-                if cam_kind == "frame_transform":
-                    p, o = proto.translation, proto.rotation
-                else:  # pose_in_frame
-                    p, o = proto.pose.position, proto.pose.orientation
-                campose[lt] = (
-                    np.array([p.x, p.y, p.z], dtype=np.float64),
-                    np.array([o.x, o.y, o.z, o.w], dtype=np.float64),
-                )
-            elif topic in (LEFT_HAND_TOPIC, RIGHT_HAND_TOPIC):
-                side = "left" if topic == LEFT_HAND_TOPIC else "right"
-                hands[side][lt] = _parse_trackers(proto, side, status_active_val)
+            elif topic == TF_TOPIC:
+                for tr in proto.transforms:
+                    if tr.parent_frame_id == CAM_PARENT_FRAME and tr.child_frame_id == cam_child:
+                        p, o = tr.translation, tr.rotation
+                        campose[lt] = (
+                            np.array([p.x, p.y, p.z], dtype=np.float64),
+                            np.array([o.x, o.y, o.z, o.w], dtype=np.float64),
+                        )
+                        break
+            elif topic == SKELETON_TOPIC["left"]:
+                j = _parse_skeleton_joints(proto)
+                if j is not None:
+                    skel["left"][lt] = j
+            elif topic == SKELETON_TOPIC["right"]:
+                j = _parse_skeleton_joints(proto)
+                if j is not None:
+                    skel["right"][lt] = j
+            elif topic == WRISTPOSE_TOPIC["left"]:
+                o = proto.pose.orientation
+                wquat["left"][lt] = np.array([o.x, o.y, o.z, o.w], dtype=np.float64)
+            elif topic == WRISTPOSE_TOPIC["right"]:
+                o = proto.pose.orientation
+                wquat["right"][lt] = np.array([o.x, o.y, o.z, o.w], dtype=np.float64)
 
     if not video_times or not campose:
         return None
@@ -400,8 +475,9 @@ def read_hand_episode(
             R_w2c[i] = R_c2w.T
             t_w2c[i] = -R_c2w.T @ t_c2w
         for side in ("left", "right"):
-            h = hands[side].get(lt)
-            if h is None or not h["valid"]:
+            joints = skel[side].get(lt)
+            h = _hand_from_skeleton(joints, wquat[side].get(lt))
+            if h is None:
                 continue
             out_hands[side]["wrist_pos"][i] = h["wrist_pos"]
             out_hands[side]["fingertips"][i] = h["fingertips"]
@@ -434,6 +510,11 @@ def read_hand_episode(
             elif channel.topic == TRUST_TOPIC["right"]:
                 trusted["right"][i] = float(d.get("trusted", 1.0)) >= 0.5
 
+    # Raw parse-validity (wrist status ACTIVE / not is_quality_bad / all keypoints
+    # present), BEFORE folding in trusted. Returned separately so the extractor can
+    # attribute bad frames to each condition (status-quality vs trusted vs conf).
+    valid_parse = {side: out_hands[side]["valid"].copy() for side in ("left", "right")}
+
     if use_trusted:
         for side in ("left", "right"):
             out_hands[side]["valid"] &= trusted[side]
@@ -448,6 +529,8 @@ def read_hand_episode(
         "conf_right": conf["right"],
         "trusted_left": trusted["left"],
         "trusted_right": trusted["right"],
+        "valid_parse_left": valid_parse["left"],
+        "valid_parse_right": valid_parse["right"],
     }
 
 
@@ -455,7 +538,8 @@ def _resolve_wrist_R(h: dict[str, Any], mode: str) -> np.ndarray:
     """Wrist rotation (3x3, pelvis frame) for one hand-frame given the mode.
 
     "recompute": re-derive from joints (unified L/R; falls back to the stored
-    quaternion on degenerate keypoints). "stored": use the mcap quaternion.
+    quaternion on degenerate keypoints). "stored": use the wrist-pose quaternion
+    (falls back to recompute when the quat is missing for that frame).
     """
     if mode == "recompute":
         R = wrist_orientation_R_from_joints(
@@ -463,63 +547,56 @@ def _resolve_wrist_R(h: dict[str, Any], mode: str) -> np.ndarray:
         )
         if R is not None:
             return R
-    return quat_xyzw_to_rotmat(h["wrist_quat_xyzw"])
+    q = h.get("wrist_quat_xyzw")
+    if q is not None and len(q) == 4:
+        return quat_xyzw_to_rotmat(np.asarray(q, dtype=np.float64))
+    R = wrist_orientation_R_from_joints(
+        h["wrist_pos"], h["thumb_base"], h["middle_base"], h["pinky_base"]
+    )
+    return R if R is not None else np.eye(3, dtype=np.float64)
 
 
-def _parse_trackers(proto: Any, side: str, status_active_cache: dict[str, int]) -> dict[str, Any]:
-    """Parse a safari Trackers message into named-keypoint arrays for one hand."""
-    by_name: dict[str, Any] = {tk.name: tk for tk in proto.trackers}
-    wrist = by_name.get(f"{side}_wrist")
-    invalid = {"valid": False}
-    if wrist is None:
-        return invalid
+def _parse_skeleton_joints(proto: Any) -> dict[str, np.ndarray] | None:
+    """Parse a foxglove.SceneUpdate skeleton entity into named 3D joints.
 
-    # Resolve ACTIVE enum value once (dynamic descriptor).
-    if "v" not in status_active_cache:
-        try:
-            enum_t = wrist.DESCRIPTOR.fields_by_name["status"].enum_type
-            status_active_cache["v"] = enum_t.values_by_name["ACTIVE"].number
-        except Exception:
-            status_active_cache["v"] = -1
-    active_val = status_active_cache["v"]
+    The skeleton is a single LINE_LIST entity with 46 points; ``SKELETON_JOINT_IDX``
+    maps each of the 21 named joints to its point index (derived + verified
+    bit-identical against /hand/tracking). Returns {name: xyz} or None when the
+    entity/line is missing or too short.
+    """
+    if not proto.entities:
+        return None
+    ent = proto.entities[0]
+    if not ent.lines:
+        return None
+    pts = ent.lines[0].points
+    need = max(SKELETON_JOINT_IDX.values())
+    if len(pts) <= need:
+        return None
+    arr = np.array([[p.x, p.y, p.z] for p in pts], dtype=np.float64)
+    return {name: arr[idx] for name, idx in SKELETON_JOINT_IDX.items()}
 
-    if active_val >= 0 and getattr(wrist, "status", active_val) != active_val:
-        return invalid
-    if getattr(wrist.metadata, "is_quality_bad", False):
-        return invalid
 
-    def _pos(name: str) -> np.ndarray | None:
-        tk = by_name.get(name)
-        if tk is None:
-            return None
-        p = list(tk.pose.position_meters_xyz)
-        return np.array(p, dtype=np.float64) if len(p) == 3 else None
+def _hand_from_skeleton(
+    joints: dict[str, np.ndarray] | None, quat: np.ndarray | None
+) -> dict[str, Any] | None:
+    """Assemble one hand-frame dict from parsed skeleton joints (+ stored quat).
 
-    wpos = _pos(f"{side}_wrist")
-    wquat = list(wrist.pose.orientation_xyzw)
-    if wpos is None or len(wquat) != 4:
-        return invalid
-
-    fingertips = np.zeros((5, 3), dtype=np.float64)
-    for j, tip in enumerate(FINGERTIP_NAMES):
-        pos = _pos(f"{side}_{tip}")
-        if pos is None:
-            return invalid
-        fingertips[j] = pos
-
-    # Base joints for the unified wrist-frame recompute (vendor convention).
-    thumb_base = _pos(f"{side}_{WRIST_BASIS_NAMES['thumb']}")
-    middle_base = _pos(f"{side}_{WRIST_BASIS_NAMES['middle']}")
-    pinky_base = _pos(f"{side}_{WRIST_BASIS_NAMES['pinky']}")
-    if thumb_base is None or middle_base is None or pinky_base is None:
-        return invalid
-
+    Returns None when the hand is untracked: joints missing or all-zero (the
+    defensive guard for the skeleton source, which carries no explicit status).
+    """
+    if joints is None:
+        return None
+    allpts = np.stack(list(joints.values()))
+    if not np.any(np.abs(allpts) > 0):  # all-zero => untracked
+        return None
+    fingertips = np.stack([joints[t] for t in FINGERTIP_NAMES])
     return {
         "valid": True,
-        "wrist_pos": wpos,
-        "wrist_quat_xyzw": np.array(wquat, dtype=np.float64),
+        "wrist_pos": joints["wrist"],
+        "wrist_quat_xyzw": quat,
         "fingertips": fingertips,
-        "thumb_base": thumb_base,
-        "middle_base": middle_base,
-        "pinky_base": pinky_base,
+        "thumb_base": joints[WRIST_BASIS_NAMES["thumb"]],
+        "middle_base": joints[WRIST_BASIS_NAMES["middle"]],
+        "pinky_base": joints[WRIST_BASIS_NAMES["pinky"]],
     }
