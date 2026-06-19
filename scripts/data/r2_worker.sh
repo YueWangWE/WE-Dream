@@ -138,7 +138,13 @@ bump_fail() {
 
 start_heartbeat() {
     local lock="$1"
-    ( while [ -d "$lock" ]; do : > "$lock/heartbeat" 2>/dev/null || exit 0; sleep 60; done ) &
+    # Refresh the lock's heartbeat every 60s while we hold it. IMPORTANT: never
+    # exit on a single failed write -- a transient BeeGFS hiccup (e.g. under heavy
+    # rclone IO at startup) must NOT permanently kill the heartbeat, otherwise a
+    # still-alive worker's lock goes stale and gets stolen mid-download. Use touch
+    # (mtime bump) and just keep looping; the loop ends naturally when the lock
+    # dir is removed by the owner.
+    ( while [ -d "$lock" ]; do touch "$lock/heartbeat" 2>/dev/null; sleep 60; done ) &
     HB_PID=$!
 }
 stop_heartbeat() { [ -n "${HB_PID:-}" ] && kill "${HB_PID}" 2>/dev/null; HB_PID=""; }

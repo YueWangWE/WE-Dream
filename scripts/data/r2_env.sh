@@ -82,7 +82,10 @@ LAM_STRIDE="${LAM_STRIDE:-1}"
 # ----- Worker / locking ----------------------------------------------------
 CPU_LOOPS="${CPU_LOOPS:-4}"          # CPU worker loops per node (overlap net + encode)
 GPU_LOOPS="${GPU_LOOPS:-8}"          # GPU worker loops per node (1 per GPU)
-STALE_SEC="${STALE_SEC:-1800}"       # steal a lock whose heartbeat is older than this
+STALE_SEC="${STALE_SEC:-3600}"       # steal a lock whose heartbeat is older than this
+                                     # (>> 60s heartbeat interval; large enough that a
+                                     #  brief heartbeat gap under heavy IO never causes
+                                     #  a false steal of a live, slow-downloading shard)
 INDEX_WORKERS="${INDEX_WORKERS:-16}" # cores for the lightweight per-shard indexer
 
 # ----- Derived paths -------------------------------------------------------

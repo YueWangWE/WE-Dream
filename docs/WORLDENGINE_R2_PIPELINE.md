@@ -102,17 +102,26 @@ cat $ROOT/shards/manifest.json      # 看总量 / 分片数 / 每片大小
 
 <!-- Historical resource-allocation detail omitted. -->
 ```bash
-CPU_LOOPS=8 RCLONE_TRANSFERS=32 sbatch scripts/data/submit_r2_pipeline.sh
+CPU_LOOPS=2 RCLONE_TRANSFERS=32 sbatch scripts/data/submit_r2_pipeline.sh
 ```
-> ⚠️ **实跑用的就是上面这条**（带 `CPU_LOOPS=8 RCLONE_TRANSFERS=32`），不是裸 `sbatch`。
-> 这两个值高于 `r2_env.sh` 的默认（`4` / `16`）：R2 外网出口单流只有 ~1.5 MB/s，靠堆并发才能拉起来，
+> ⚠️ **实跑用的就是上面这条**（带 `CPU_LOOPS=2 RCLONE_TRANSFERS=32`），不是裸 `sbatch`。
+> 每次手动 `sbatch`（含被 kill 后重提）都要带上，否则会退回默认值。`EXPORT_WORKERS` 会按
+> `nproc/CPU_LOOPS` 自动分摊，不会超订 CPU。
+>
 <!-- Historical resource-allocation detail omitted. -->
-> 否则会退回默认的低并发。`EXPORT_WORKERS` 会按 `nproc/CPU_LOOPS` 自动分摊，不会超订 CPU。
+> 真正的瓶颈是 **R2 外网下载带宽 ~60 MB/s（聚合上限）**，不是 CPU worker 数。实测 **3–4 个并发
+> 下载就能把这 60 MB/s 打满**，再多 worker 不会更快，只会副作用：
+> - 曾用 `CPU_LOOPS=8`（共 32 个）→ 32 个抢同一条 60 MB/s，每个仅 ~1.9 MB/s，**单分片要 ~6h 才下完**，
+>   GPU 空转 6h，且 32×40GB ≈ **1.3 TB 原始 mcap 同时堆在 stage**（beegfs 余量危险）。
+> - 改 `CPU_LOOPS=2`（共 8 个）后：稳态约一半在下载（刚好打满带宽）、一半在计算，**聚合下载速度不变**
+>   （实测仍 ~60 MB/s），但单分片 ~1.5h 下完、GPU 一小时内就有活、**stage 峰值砍到 ~320 GB**。
+>
+> `RCLONE_TRANSFERS=32`（默认 16）：R2 单流只有 ~1.5 MB/s，靠每个 worker 内部堆并发把下载拉起来。
 
 变体：
 ```bash
 <!-- Historical resource-allocation detail omitted. -->
-ROLE=cpu CPU_LOOPS=8 RCLONE_TRANSFERS=32 sbatch scripts/data/submit_r2_pipeline.sh    # 某些节点只做 CPU 阶段
+ROLE=cpu CPU_LOOPS=2 RCLONE_TRANSFERS=32 sbatch scripts/data/submit_r2_pipeline.sh    # 某些节点只做 CPU 阶段
 ROLE=gpu sbatch scripts/data/submit_r2_pipeline.sh                                    # 另一些节点只做 latent
 ```
 <!-- Historical resource-allocation detail omitted. -->
@@ -123,6 +132,25 @@ ROLE=gpu sbatch scripts/data/submit_r2_pipeline.sh                              
 > 期间 `state/` 无锁、`stage/` 为空属正常，不是卡住。
 
 ### 3.3 监控进度
+**推荐**：用 `r2_monitor.sh`（只读、随开随关），每 10s 刷新一屏全景——作业状态、双口径进度%、
+CPU/GPU worker 占用与空闲、每个 CPU worker 在下载还是计算、实时下载速率、videos/stage 体量、
+磁盘余量，有失败分片会高亮：
+```bash
+watch -n 10 bash scripts/data/r2_monitor.sh
+```
+输出示例：
+```
+=================== WorldEngine R2 监控  2026-06-19 21:50:51 ===================
+<!-- Historical resource-allocation detail omitted. -->
+进度  : cpu.done 47/448 (10.5%)   gpu.done 34/448 (7.6%)
+<!-- Historical resource-allocation detail omitted. -->
+CPU阶段: 下载 4 / 计算 4  0022:DL(1229/1230) 0060:计算 0161:DL(1033/1036) ...
+下载  : 57.5 MB/s (过去10s)   stage=806GB
+产物  : videos 45479 mp4 (205G) | 最新latent 21:50:39
+磁盘  : 5.0T 可用 / 42T (89%已用)
+```
+
+手动零散查（不想开 watch 时）：
 ```bash
 ROOT=/mnt/beegfs/datasets/gt_wam_data/worldengine_r2
 echo "cpu_done=$(ls $ROOT/state/*.cpu.done 2>/dev/null | wc -l) \
@@ -151,13 +179,17 @@ LeRobot，symlink 视频）→ `convert_lerobot_to_gear.py`（在每个 LeRobot 
 
 <!-- Historical resource-allocation table omitted. -->
 
-> **「实跑用值」与默认不同的两项（`CPU_LOOPS=8`、`RCLONE_TRANSFERS=32`）**：未写进 `r2_env.sh` 默认，
-> 而是在 `sbatch` 命令前 `export`（见 §3.2）。原因是它们与具体集群的外网带宽强相关，留作可调；
-> 当前 R2 出口下用 8/32 实测最优（~74 MB/s vs 默认 4/16 的 ~58 MB/s）。
+> **`CPU_LOOPS=2`（实跑）与默认 `4` 的取舍**：瓶颈是 **R2 下载带宽 ~60 MB/s（聚合上限）**，
+<!-- Historical resource-allocation detail omitted. -->
+> 已足够稳态打满带宽（约一半在下载、一半在计算），而 8/节点（共 32 个）反而把单分片下载拖到
+> ~6h、GPU 空转、stage 暴涨到 ~1.3 TB。`CPU_LOOPS=2` + `RCLONE_TRANSFERS=32` 是当前 R2 出口下
+> 实测的甜点：同样 ~60 MB/s 聚合速度，但 staging 仅 ~320 GB、流水线更早转起来。这两项与具体集群
+> 外网带宽强相关，故留作 `sbatch` 前 `export` 覆盖（见 §3.2），未写死进 `r2_env.sh`。
 
-调优提示：CPU/GPU 谁是瓶颈看 `videos/` 增长 vs `gpu.done` 增长——若 mp4 积压则 GPU 慢，
-可增加 GPU 节点占比；若 GPU 饿着则 CPU/网络慢，可继续增大 `CPU_LOOPS` / `RCLONE_TRANSFERS`
-（收益递减，且过高可能被 R2 限流）。
+调优提示：瓶颈几乎一定是**下载带宽**（看 `stage/` 增长速率是否稳定 ~60 MB/s）。GPU 通常大量空闲
+（`gpu.done` 落后于 `cpu.done` 只是流水线时序滞后，不代表 GPU 慢）。若想消除偶发的"带宽空转"
+可把 `CPU_LOOPS` 提到 `3`（共 12 个）留余量；继续加大 worker / `RCLONE_TRANSFERS` 收益递减且可能被
+R2 限流。
 
 ---
 
