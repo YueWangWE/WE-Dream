@@ -45,10 +45,14 @@ cd "${PROJECT_DIR}"
 
 WHO="$(hostname)/${ROLE}${RANK}/$$"
 STOP=0
-on_stop() { echo "[$(date +%T)] ${WHO} caught signal -> finishing current shard then exiting"; STOP=1; }
+on_stop() { echo "[$(date +%T)] ${WHO} caught signal -> finishing current shard then exiting" >&2; STOP=1; }
 trap on_stop TERM USR1 INT
 
-log() { echo "[$(date +%T)] ${WHO} $*"; }
+# IMPORTANT: log to stderr, never stdout. acquire()'s shard id is captured via
+# sid="$(acquire)", and try_lock() calls log() on the steal path; if log went to
+# stdout it would be captured into $sid and corrupt it (garbage shard ids ->
+# garbage stage dirs, failed fail-writes, cascading stale-lock steals).
+log() { echo "[$(date +%T)] ${WHO} $*" >&2; }
 
 now() { date +%s; }
 mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
