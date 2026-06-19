@@ -200,6 +200,17 @@ class EmbodimentTag(Enum):
     Real 48-D hand-pose action pretraining on EgoVerse 640x480 subset.
     """
 
+    DREAM_PRETRAIN_WORLDENGINE = "dream_pretrain_worldengine"
+    """
+    Latent action pretraining on WorldEngine (Safari "Ara") human demos. Shares
+    projector with DREAM_PRETRAIN.
+    """
+
+    HAND_PRETRAIN_WORLDENGINE = "hand_pretrain_worldengine"
+    """
+    Real 48-D hand-pose action pretraining on WorldEngine (Safari "Ara") human demos.
+    """
+
     UNKNOWN = "unknown"
 
     GR1_UNIFIED_SEGMENTATION = "gr1_unified_segmentation"

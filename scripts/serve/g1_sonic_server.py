@@ -69,6 +69,20 @@ from eval_utils.policy_server import PolicyServerConfig
 
 logger = logging.getLogger(__name__)
 
+
+def _gpu_mem_str() -> str:
+    """Real total GPU memory for THIS process/rank (weights + activations + KV cache + all).
+
+    Unlike the DiT-only benchmark, the server holds the whole pipeline (DiT, T5 text
+    encoder, VAE, CLIP image encoder), so this reflects the true deployment footprint.
+    """
+    if not torch.cuda.is_available():
+        return "cuda n/a"
+    alloc = torch.cuda.memory_allocated() / 1e9
+    peak = torch.cuda.max_memory_allocated() / 1e9
+    reserved = torch.cuda.memory_reserved() / 1e9
+    return f"alloc={alloc:.2f}GB peak={peak:.2f}GB reserved={reserved:.2f}GB"
+
 @dataclasses.dataclass
 class Args:
     port: int = 5000
@@ -81,6 +95,42 @@ class Args:
     include_neck: bool = False
     """Switch to the g1_sonic_neck embodiment (state 45 / action 80, with a 2-dim neck channel).
     The model checkpoint must have been trained with INCLUDE_NECK=1."""
+    save_dumps: bool = False
+    """Save per-chunk debug artifacts (input frames, VAE-decoded predicted videos, state/action
+    npy, side-by-side videos). This runs an extra VAE decode per chunk and writes many files, which
+    significantly slows down inference. Off by default to restore the original server speed; pass
+    --save-dumps to enable debug logging."""
+    fp8: bool = False
+    """Quantize the DiT GEMMs (q/k/v/o + cross-attn + ffn) to FP8 via torchao at load time.
+    The DiT is quantized block-by-block on the GPU so the full bf16 model (~33GB) never lands
+    on the GPU at once -- required to fit a 32GB RTX 5090. Attention + KV cache stay bf16. Uses
+    the TE attention backend (ATTENTION_BACKEND=TE), same scheme as the benchmark (TE + fp8).
+    Covers BOTH normal and action_only inference (they share the same quantized weights)."""
+    fp8_mode: str = "dynamic"
+    """Quantization mode (only used with --fp8). fp8 (8-bit): 'dynamic' (fp8 weight + dynamic fp8
+    activation, real fp8 GEMM) or 'weight_only' (fp8 weight, bf16 act). int8 (8-bit, same footprint
+    as fp8): 'int8_dynamic' (W8A8) or 'int8_weight_only'. int4 (~half of fp8, lets normal fit 32GB):
+    'int4_weight_only' (int4 grouped weight + bf16 act; weight-only, no speedup on small GEMMs,
+    larger accuracy hit -- check L1)."""
+    fp8_text_encoder: bool = False
+    """Also fp8-quantize the T5 text encoder (umT5-xxl, ~11GB bf16) weights, weight-only. T5 runs
+    once per inference and is not a bottleneck, so this is a pure memory win (~5.5GB) with minimal
+    accuracy impact -- needed to also fit the `normal` path on a 32GB RTX 5090. Independent of which
+    DiT mode --fp8-mode picks."""
+    fp8_token_embedding: bool = False
+    """Also int8-quantize the T5 token_embedding table (256384x4096, ~2.1GB bf16, an nn.Embedding
+    not covered by the Linear-only fp8 filter). Per-row int8 weight-only, dequant on lookup -> saves
+    ~1GB with minimal accuracy impact. Independent of --fp8-text-encoder; verify L1 on the client."""
+    fp8_kv_cache: bool = False
+    """Store the self-attention KV cache in fp8 (per-head scale) instead of bf16. The cache is
+    dequantized to bf16 right before attention, so this is a pure memory win (no speedup) that
+    mostly helps the `normal` path (longer cached window). Cross-attention cache stays bf16.
+    Independent of the other --fp8 flags; verify L1 on the client."""
+    max_gpu_gb: float | None = None
+    """Cap this process's GPU memory to N GB via torch.cuda.set_per_process_memory_fraction. Use
+    --max-gpu-gb 32 on a bigger card (e.g. 80GB H100) to faithfully simulate a 32GB RTX 5090: if it
+    runs without OOM under the cap, it fits a 32GB card. Compatible with cudagraphs (unlike
+    expandable_segments). Default None = no cap."""
 
 
 # ---------- g1_sonic embodiment constants ----------
@@ -124,11 +174,13 @@ class G1SonicRoboarenaPolicy:
         signal_group: dist.ProcessGroup,
         output_dir: str | None = None,
         include_neck: bool = False,
+        save_dumps: bool = False,
     ) -> None:
         self._policy = groot_policy
         self._signal_group = signal_group
         self._output_dir = output_dir
         self._include_neck = include_neck
+        self._save_dumps = save_dumps
         _, self._action_ordered_keys, self._dump_state_keys = _resolve_embodiment(include_neck)
         
         # Frame buffers for accumulation (per camera view)
@@ -450,7 +502,7 @@ class G1SonicRoboarenaPolicy:
                 logger.info(f"New session started: '{session_id}'")
             self._current_session_id = session_id
 
-        if self._session_dir is None:
+        if self._save_dumps and self._session_dir is None:
             self._start_session_dir(session_id)
 
         self._msg_index += 1
@@ -486,8 +538,10 @@ class G1SonicRoboarenaPolicy:
             result_batch, video_pred = self._policy.lazy_joint_forward_causal(batch)
         dist.barrier()
         
-        # Store video predictions for potential saving (skip when action-only returns None)
-        if video_pred is not None:
+        # Store video predictions for potential saving (skip when action-only returns None).
+        # Only retain when dumping is enabled, otherwise these GPU tensors accumulate and add a
+        # final VAE decode on reset.
+        if self._save_dumps and video_pred is not None:
             self.video_across_time.append(video_pred)
         
         # Extract and convert action
@@ -501,10 +555,17 @@ class G1SonicRoboarenaPolicy:
         
         action = self._convert_action(action_dict)
 
-        try:
-            self._dump_chunk(converted_obs, video_pred, action)
-        except Exception as e:
-            logger.warning(f"Chunk dump failed: {e}")
+        # Real total GPU memory for this serving step (weights + activations + KV cache).
+        # action_only flag tells which inference path was exercised this call.
+        logger.info("[mem][rank%d][call %d][%s] %s",
+                    dist.get_rank(), self._call_count,
+                    "action_only" if action_only else "normal", _gpu_mem_str())
+
+        if self._save_dumps:
+            try:
+                self._dump_chunk(converted_obs, video_pred, action)
+            except Exception as e:
+                logger.warning(f"Chunk dump failed: {e}")
 
         # Update first call flag
         if self._is_first_call:
@@ -515,6 +576,7 @@ class G1SonicRoboarenaPolicy:
     # ---- reset ----
 
     def _reset_state(self, save_video: bool = True) -> None:
+        save_video = save_video and self._save_dumps
         if save_video:
             try:
                 self._save_session_videos()
@@ -675,6 +737,33 @@ def main(args: Args) -> None:
     device_mesh = init_mesh()
     rank = dist.get_rank()
 
+    # Optionally cap this process's GPU memory to simulate a smaller card (e.g.
+    # 32GB RTX 5090 on an 80GB H100). If serving runs without OOM under the cap,
+    # the deployment genuinely fits that card. Unlike expandable_segments, this is
+    # compatible with inductor's cudagraph trees.
+    if args.max_gpu_gb is not None and torch.cuda.is_available():
+        dev = torch.cuda.current_device()
+        # GPU memory is sized in GiB (binary): a "32GB" RTX 5090 = 32 * 1024^3 bytes.
+        gib = 1024 ** 3
+        total_bytes = torch.cuda.get_device_properties(dev).total_memory
+        # set_per_process_memory_fraction only bounds PyTorch's caching allocator; the
+        # CUDA context (~1GiB) lives outside that pool but still occupies the real card.
+        # To faithfully simulate a `max_gpu_gb` GiB card, measure the context now (before
+        # PyTorch allocates weights) and cap the PyTorch pool to (target - context) so that
+        # PyTorch pool + context == target.
+        torch.cuda.synchronize(dev)
+        free_bytes, _ = torch.cuda.mem_get_info(dev)
+        ctx_bytes = max(0, total_bytes - free_bytes - torch.cuda.memory_reserved(dev))
+        target_bytes = args.max_gpu_gb * gib
+        pool_bytes = max(0, target_bytes - ctx_bytes)
+        frac = min(1.0, pool_bytes / total_bytes)
+        torch.cuda.set_per_process_memory_fraction(frac, dev)
+        logger.info(
+            "[mem][rank%d] simulating %.1f GiB card: ctx=%.2f GiB + PyTorch pool=%.2f GiB "
+            "(fraction=%.3f of %.1f GiB total)",
+            rank, args.max_gpu_gb, ctx_bytes / gib, pool_bytes / gib, frac, total_bytes / gib,
+        )
+
     timeout_delta = datetime.timedelta(seconds=args.timeout_seconds)
     signal_group = dist.new_group(backend="gloo", timeout=timeout_delta)
     logger.info(f"Rank {rank} initialized signal_group (gloo)")
@@ -683,17 +772,39 @@ def main(args: Args) -> None:
     logger.info(
         "[MODE] include_neck=%s -> embodiment_tag=%s", args.include_neck, embodiment_tag_str
     )
+    quantize = args.fp8_mode if args.fp8 else None
+    quantize_text_encoder = "weight_only" if args.fp8_text_encoder else None
+    if args.fp8:
+        logger.info("[quant][rank%d] quantization ENABLED (mode=%s, backend=torchao, TE attention)",
+                    rank, args.fp8_mode)
+    if quantize_text_encoder:
+        logger.info("[quant][rank%d] T5 text encoder quantization ENABLED (mode=%s)",
+                    rank, quantize_text_encoder)
+    if args.fp8_token_embedding:
+        logger.info("[quant][rank%d] T5 token_embedding int8 quantization ENABLED", rank)
+    if args.fp8_kv_cache:
+        logger.info("[quant][rank%d] self-attention fp8 KV cache ENABLED", rank)
     policy = GrootSimPolicy(
         embodiment_tag=EmbodimentTag(embodiment_tag_str),
         model_path=args.model_path,
         device="cuda" if torch.cuda.is_available() else "cpu",
         device_mesh=device_mesh,
+        quantize=quantize,
+        quantize_text_encoder=quantize_text_encoder,
+        quantize_token_embedding=args.fp8_token_embedding,
+        quantize_kv_cache=args.fp8_kv_cache,
     )
+    logger.info("[mem][rank%d] after model load%s: %s",
+                rank, " + quant" if args.fp8 else "", _gpu_mem_str())
 
     # Warmup torch.compile on all ranks before accepting connections.
     if hasattr(policy.trained_model, "action_head") and hasattr(policy.trained_model.action_head, "warmup_compile"):
         policy.trained_model.action_head.warmup_compile(warmup_modes=args.warmup_mode)
     dist.barrier()
+    # Peak here = weights + compile/warmup activations + KV cache (both modes warmed).
+    logger.info("[mem][rank%d] after warmup (real total peak): %s", rank, _gpu_mem_str())
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
 
     # Create server for all ranks - rank 0 handles websocket, others run worker loop
     hostname = socket.gethostname()

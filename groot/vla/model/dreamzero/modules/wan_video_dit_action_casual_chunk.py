@@ -27,6 +27,41 @@ import os
 
 ENABLE_TENSORRT = os.getenv("ENABLE_TENSORRT", "False").lower() == "true"
 
+# ---------------------------------------------------------------------------
+# FP8 KV-cache helpers (self-attention only).
+#
+# Stored cache layout when fp8 is enabled: a (data, scale) tuple where
+#   data  : float8_e4m3fn tensor [2(k/v), B, S, H, D]
+#   scale : compute-dtype tensor [2(k/v), 1, 1, H, 1]  (one scale per head)
+# The whole truncated window is re-quantized every step with a single fresh
+# per-head scale, so every token in `data` shares the same scale -> dequant is
+# always exact w.r.t. the scale it was quantized with. The scale travels *with*
+# the cache (not in a module buffer), so cond/uncond CFG caches never alias.
+# ---------------------------------------------------------------------------
+FP8_E4M3_MAX = 448.0
+
+
+def quantize_kv_fp8_per_head(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Quantize [B, S, H, D] -> (fp8 [B, S, H, D], scale [1, 1, H, 1]).
+
+    Per-head symmetric scaling (amax over batch / seq / head_dim). Returns the
+    scale in `x`'s dtype so dequant is a plain broadcast multiply.
+    """
+    if x.shape[1] == 0:
+        # Empty window (e.g. first action-only step before any frame cached):
+        # nothing to calibrate, store an empty fp8 tensor + unit scale.
+        scale = x.new_ones((1, 1, x.shape[2], 1))
+        return x.to(torch.float8_e4m3fn), scale
+    amax = x.abs().amax(dim=(0, 1, 3), keepdim=True).clamp(min=1e-4)
+    scale = (amax / FP8_E4M3_MAX).to(x.dtype)
+    q = (x / scale).clamp(-FP8_E4M3_MAX, FP8_E4M3_MAX).to(torch.float8_e4m3fn)
+    return q, scale
+
+
+def dequant_kv_fp8(data: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """Dequantize fp8 [B, S, H, D] back to `dtype` using per-head `scale`."""
+    return data.to(dtype) * scale
+
 
 class CategorySpecificLinear(nn.Module):
     def __init__(self, num_categories, input_dim, hidden_dim):
@@ -221,6 +256,10 @@ class CausalWanSelfAttention(nn.Module):
         self.norm_k = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
         self.attn = AttentionModule(num_heads=self.num_heads, head_dim=self.head_dim)
         self.causal_attn = AttentionModule(num_heads=self.num_heads, head_dim=self.head_dim, causal=True)
+        # When True the self-attention KV cache is stored in fp8 (per-head scale).
+        # Toggled externally (sim_policy) before torch.compile; defaults off so the
+        # bf16 path is byte-identical when unused.
+        self.fp8_kv_cache = False
 
     def _visualize_attention_mask(self, total_len, first_image_len, image_blocks_len, 
                                    action_len, state_len, num_image_blocks, 
@@ -1087,8 +1126,14 @@ class CausalWanSelfAttention(nn.Module):
             # than the local attention size, we need to truncate the KV cache
 
             updated_kv_cache = kv_cache
-            updated_k = updated_kv_cache[0]
-            updated_v = updated_kv_cache[1]
+            if self.fp8_kv_cache:
+                # kv_cache is a (data[2,B,S,H,D] fp8, scale[2,1,1,H,1]) tuple.
+                kv_data, kv_scale = updated_kv_cache
+                updated_k = dequant_kv_fp8(kv_data[0], kv_scale[0], v.dtype)
+                updated_v = dequant_kv_fp8(kv_data[1], kv_scale[1], v.dtype)
+            else:
+                updated_k = updated_kv_cache[0]
+                updated_v = updated_kv_cache[1]
             # Assign new keys/values directly up to current_end
             new_k = torch.cat([updated_k, roped_key], dim=1)
             new_v = torch.cat([updated_v, v], dim=1)
@@ -1139,7 +1184,17 @@ class CausalWanSelfAttention(nn.Module):
                     new_k,
                     new_v,
                 )
-            updated_kv_cache = torch.stack([new_k, new_v], dim=0)
+            if self.fp8_kv_cache:
+                # Re-quantize the whole (truncated) window with a single fresh
+                # per-head scale so the stored tensor is self-consistent.
+                k_fp8, k_scale = quantize_kv_fp8_per_head(new_k)
+                v_fp8, v_scale = quantize_kv_fp8_per_head(new_v)
+                updated_kv_cache = (
+                    torch.stack([k_fp8, v_fp8], dim=0),
+                    torch.stack([k_scale, v_scale], dim=0),
+                )
+            else:
+                updated_kv_cache = torch.stack([new_k, new_v], dim=0)
 
 
         # output
@@ -1781,7 +1836,10 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         F = timestep.shape[1]
 
         if action is not None:
-            embodiment_id = torch.tensor([0], device=x.device).repeat(x.shape[0])
+            # NOTE: was torch.tensor([0], device=...).repeat(B); that literal triggers a
+            # host->device copy which is illegal under CUDA-graph capture. zeros() is the
+            # same value (embodiment 0) but capturable.
+            embodiment_id = torch.zeros(x.shape[0], dtype=torch.long, device=x.device)
             action_features = self.action_encoder(action, timestep_action, embodiment_id)
             state_features = self.state_encoder(state, embodiment_id)
             action_register = torch.cat([action_features, state_features], dim=1)
@@ -1865,7 +1923,9 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         """
         B = action.shape[0]
 
-        embodiment_id = torch.tensor([0], device=action.device).repeat(B)
+        # zeros() instead of torch.tensor([0]).repeat(B): same value (embodiment 0)
+        # but no host->device copy, so it's CUDA-graph-capturable (see _forward_blocks).
+        embodiment_id = torch.zeros(B, dtype=torch.long, device=action.device)
         action_features = self.action_encoder(action, timestep_action, embodiment_id)
         state_features = self.state_encoder(state, embodiment_id)
         action_register = torch.cat([action_features, state_features], dim=1)

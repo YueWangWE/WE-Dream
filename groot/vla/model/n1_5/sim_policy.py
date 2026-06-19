@@ -213,6 +213,10 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         skip_img_transform: bool = False,
         lazy_load: bool = False,
         device_mesh: DeviceMesh | None = None,
+        quantize: str | None = None,
+        quantize_text_encoder: str | None = None,
+        quantize_token_embedding: bool = False,
+        quantize_kv_cache: bool = False,
     ):
         """
         Initialize the GrootSimPolicy.
@@ -223,6 +227,11 @@ class GrootSimPolicy(BaseGrootSimPolicy):
             device (int | str): Device to run the model on.
             lazy_load (bool): If True, don't load model to GPU immediately.
             device_mesh (DeviceMesh | None): Device mesh to parallelize the model across.
+            quantize (str | None): FP8 quantization mode for the DiT GEMMs. One of
+                "dynamic" (fp8 weight + dynamic fp8 activation) or "weight_only"
+                (fp8 weight, bf16 activation). None disables quantization. The DiT
+                is quantized block-by-block on the GPU so the full bf16 model is
+                never materialized at once (fits 32GB). Attention/KV-cache stay bf16.
         """
         super().__init__(embodiment_tag=embodiment_tag, model_path=model_path, device=device)
         model_dir = Path(model_path)
@@ -308,6 +317,56 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         self.eval_bf16 = self.train_cfg.get("eval_bf16", False)
         if self.eval_bf16 and not lazy_load:
             model = model.to(dtype=torch.bfloat16)
+
+        # Low-precision quantization (before the blanket .to(device)): stream the
+        # DiT blocks to the GPU and quantize them one at a time, so the full bf16
+        # DiT (~33GB) never lands on the GPU at once. Required to fit 32GB. Must
+        # happen before post_initialize() (which torch.compiles the forward).
+        # mode is one of fp8 {dynamic,weight_only} / int8 {int8_dynamic,
+        # int8_weight_only} / int4 {int4_weight_only}.
+        self.quantize = quantize
+        self.quantize_text_encoder = quantize_text_encoder
+        self.quantize_token_embedding = quantize_token_embedding
+        if (quantize or quantize_text_encoder or quantize_token_embedding) and not lazy_load:
+            from groot.vla.model.dreamzero.modules.fp8_quantization import (
+                quantize_dit_streaming,
+                quantize_embedding_int8,
+            )
+            if quantize:
+                print(f"[quant] quantizing DiT blocks (mode={quantize}) onto {device} ...")
+                quantize_dit_streaming(
+                    model.action_head.model, device=device, mode=quantize, label="DiT",
+                )
+            if quantize_token_embedding:
+                # T5 token_embedding (256384x4096, ~2.1GB bf16) is an nn.Embedding
+                # (lookup, no GEMM), so the Linear-only fp8 filter skips it. Quantize
+                # it to int8 per-row on CPU BEFORE the streaming quant below moves the
+                # text encoder to GPU (avoids a transient fp32 copy of the table on GPU).
+                quantize_embedding_int8(
+                    model.action_head.text_encoder, attr="token_embedding", label="T5",
+                )
+            if quantize_text_encoder:
+                # T5 (umT5-xxl, ~11GB bf16) is the biggest non-DiT block. It runs
+                # once per inference and is not a bottleneck, so weight-only is the
+                # right choice: pure memory win (~5.5GB), minimal accuracy impact.
+                print(f"[quant] quantizing T5 text encoder (mode={quantize_text_encoder}) onto {device} ...")
+                quantize_dit_streaming(
+                    model.action_head.text_encoder, device=device,
+                    mode=quantize_text_encoder, label="T5",
+                )
+
+        # FP8 self-attention KV cache: just flip flags so the action head builds
+        # fp8 caches and the self-attn modules quantize/dequantize. This must be
+        # set before post_initialize() (torch.compile) so the compiled graph
+        # traces the fp8 branch. It is a memory optimization (cache stored fp8,
+        # dequantized to bf16 right before attention); cross-attn cache stays bf16.
+        self.quantize_kv_cache = quantize_kv_cache
+        if quantize_kv_cache:
+            model.action_head.fp8_kv_cache = True
+            for blk in model.action_head.model.blocks:
+                blk.self_attn.fp8_kv_cache = True
+            if self.rank == 0:
+                print("[quant] fp8 self-attention KV cache enabled (per-head scale)")
 
         # Store model initially on CPU if lazy loading
         if lazy_load:

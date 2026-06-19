@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download the DreamDojo LAM_400k.ckpt from Hugging Face (nvidia/DreamDojo).
 #
-# Output: /mnt/beegfs/heng/DreamDojo/checkpoints/LAM_400k.ckpt
+# Output: /mnt/beegfs/scratch/boqianli/DreamDojo/checkpoints/LAM_400k.ckpt
 #
 # Usage:
 #   bash scripts/data/download_lam_checkpoint.sh
@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-DEST_DIR=/mnt/beegfs/heng/DreamDojo/checkpoints
+DEST_DIR=/mnt/beegfs/scratch/boqianli/DreamDojo/checkpoints
 DEST_FILE="${DEST_DIR}/LAM_400k.ckpt"
 HF_REPO="nvidia/DreamDojo"
 HF_FILE="LAM_400k.ckpt"
@@ -25,7 +25,7 @@ fi
 mkdir -p "$DEST_DIR"
 
 # Prefer huggingface_hub CLI if available
-ENV_PYTHON=/mnt/beegfs/heng/envs/dreamzero/bin/python
+ENV_PYTHON=/mnt/beegfs/scratch/boqianli/envs/dreamzero/bin/python
 PYTHON=$(command -v python3 2>/dev/null || echo "python3")
 if [[ -x "$ENV_PYTHON" ]]; then PYTHON="$ENV_PYTHON"; fi
 
@@ -39,6 +39,10 @@ import os, shutil
 token = os.environ.get("HF_TOKEN") or None
 cache = os.environ.get("HF_HOME", "/mnt/beegfs/shared/huggingface_cache")
 os.environ.setdefault("HF_HOME", cache)
+# Domestic mirror when the node can't reach huggingface.co directly:
+#   HF_ENDPOINT=https://hf-mirror.com bash scripts/data/download_lam_checkpoint.sh
+os.environ.setdefault("HF_ENDPOINT", os.environ.get("HF_ENDPOINT", "https://huggingface.co"))
+print(f"HF endpoint: {os.environ['HF_ENDPOINT']}")
 
 print(f"HF cache: {os.environ['HF_HOME']}")
 path = hf_hub_download(
