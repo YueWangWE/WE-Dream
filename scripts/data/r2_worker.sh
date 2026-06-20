@@ -182,12 +182,22 @@ process_cpu() {
     mv -f "${native}.tmp" "${native}"
     rm -f "${native}.json.tmp"
 
-    log "CPU shard_${sid}: export mp4 (${SCALE_WIDTH}w ${PRESET})"
+    # Recompute export parallelism from the CURRENT core count every shard. The value
+    # in r2_env.sh is frozen at worker startup; if this worker launched during a requeue
+    # before Slurm finished binding the full cpuset, nproc read low (~28) and froze
+    # EXPORT_WORKERS at ~14 for its whole life -> 4x-slow export. Re-reading nproc here
+    # self-heals once the cpuset is fully bound. Take the max so we never go below the
+    # frozen value, and never exceed nproc/CPU_LOOPS (so concurrent CPU loops don't
+    # oversubscribe cores).
+    _ew_now=$(( $(nproc 2>/dev/null || echo 8) / ${CPU_LOOPS:-1} ))
+    [ "${_ew_now}" -lt 1 ] && _ew_now=1
+    _ew=$(( _ew_now > EXPORT_WORKERS ? _ew_now : EXPORT_WORKERS ))
+    log "CPU shard_${sid}: export mp4 (${SCALE_WIDTH}w ${PRESET}, workers=${_ew})"
     python scripts/data/export_worldengine_videos.py \
         --index_jsonl "${native}" --output_dir "${VIDEO_DIR}" \
         --output_index_jsonl "${mp4idx}" \
         --scale_width "${SCALE_WIDTH}" --preset "${PRESET}" --crf "${CRF}" \
-        --fps "${FPS}" --threads "${FFMPEG_THREADS}" --num_workers "${EXPORT_WORKERS}" \
+        --fps "${FPS}" --threads "${FFMPEG_THREADS}" --num_workers "${_ew}" \
         --min_frames "${MIN_FRAMES}" --resume \
         >>"$plog" 2>&1 || { log "export failed shard_${sid}"; return 1; }
 
@@ -200,6 +210,10 @@ process_cpu() {
     # All outputs persisted -> safe to drop raw mcap and mark done.
     rm -rf "$stage"
     : > "${STATE_DIR}/shard_${sid}.cpu.done"
+    # Clear any stale fail marker from earlier interrupted attempts (e.g. a requeue
+    # killed this shard mid-process). Otherwise requeue-induced fails accumulate and
+    # could eventually (wrongly) hit MAX_FAILS on a shard that actually completes.
+    rm -f "${STATE_DIR}/shard_${sid}.cpu.fail"
     log "CPU shard_${sid}: DONE"
     return 0
 }
@@ -221,6 +235,7 @@ process_gpu() {
         >>"$plog" 2>&1 || { log "latent failed shard_${sid}"; return 1; }
 
     : > "${STATE_DIR}/shard_${sid}.gpu.done"
+    rm -f "${STATE_DIR}/shard_${sid}.gpu.fail"   # clear stale fail from interrupted attempts
     log "GPU shard_${sid}: DONE"
     return 0
 }
