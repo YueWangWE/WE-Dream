@@ -528,31 +528,30 @@ class VLA(PreTrainedModel):
         from safetensors.torch import load_file
         import os
         import json
+        import gc
         print("loading pretrained@@@@@")
         # Check for different checkpoint formats
         safetensors_path = os.path.join(pretrained_model_name_or_path, "model.safetensors")
         safetensors_index_path = os.path.join(pretrained_model_name_or_path, "model.safetensors.index.json")
 
-        state_dict = {}
+        # Collect shard file paths WITHOUT reading them yet. We instantiate the model
+        # first and then stream the weights in shard-by-shard. Reading every shard into
+        # one big state_dict and only then calling load_state_dict keeps the whole
+        # checkpoint (~43GB) resident alongside the freshly-built fp32 skeleton (~66GB),
+        # whose combined peak OOMs hosts with limited RAM (e.g. a 32GB RTX 5090 desktop).
+        shard_paths = []
         if os.path.exists(safetensors_index_path):
-            # Handle sharded safetensors
             print(f"Loading sharded safetensors using index: {safetensors_index_path}")
-            
             with open(safetensors_index_path, 'r') as f:
                 index = json.load(f)
-            
-            # Load each shard
-            for shard_file in set(index["weight_map"].values()):
-                shard_path = os.path.join(pretrained_model_name_or_path, shard_file)
-                print(f"Loading shard: {shard_path}")
-                shard_state_dict = load_file(shard_path)
-                state_dict.update(shard_state_dict)
-                
+            shard_paths = [
+                os.path.join(pretrained_model_name_or_path, sf)
+                for sf in sorted(set(index["weight_map"].values()))
+            ]
         elif os.path.exists(safetensors_path):
-            # Handle single safetensors file
             print(f"Loading weights from safetensors: {safetensors_path}")
-            state_dict.update(load_file(safetensors_path))
-        
+            shard_paths = [safetensors_path]
+
         # Load config
         print("loading config@@")
         config_path = os.path.join(pretrained_model_name_or_path, "config.json")
@@ -574,23 +573,44 @@ class VLA(PreTrainedModel):
         # Instantiate model
         model = cls(config)
         print("model", model)
-        # Remove .base_layer from keys (e.g., 'action_head.model.base_model.model.blocks.19.self_attn.v.base_layer.bias' -> 'action_head.model.base_model.model.blocks.19.self_attn.v.bias')
-        has_base_layer = any(".base_layer." in key for key in state_dict.keys())
-        if has_base_layer:
-            print("Removing '.base_layer' from state dict keys")
-            new_state_dict = {}
-            for k, v in state_dict.items():
-                new_k = k.replace(".base_layer.", ".")
-                new_state_dict[new_k] = v
-            state_dict = new_state_dict
 
-        missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False)
-            
-        if missing_keys:
-            print(f"Missing keys when loading pretrained weights: {missing_keys}")
-        if unexpected_keys:
-            print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
-        
+        # Stream the checkpoint in shard-by-shard with assign=True. `assign` swaps the
+        # checkpoint tensors in place of the existing params (instead of copy_ into the
+        # fp32 skeleton), so each shard's fp32 params are dropped as the bf16 checkpoint
+        # tensors take over -> the full 43GB checkpoint never co-exists with the full
+        # 66GB fp32 skeleton, and the DiT shrinks fp32->bf16 as we go. Numerically
+        # identical to the previous copy-based load (same checkpoint values).
+        loaded_keys = set()
+        all_unexpected_keys = []
+        for shard_path in shard_paths:
+            print(f"Loading shard: {shard_path}")
+            shard_state_dict = load_file(shard_path)
+            # Remove .base_layer from keys (e.g.,
+            # 'action_head.model.base_model.model.blocks.19.self_attn.v.base_layer.bias'
+            # -> 'action_head.model.base_model.model.blocks.19.self_attn.v.bias')
+            if any(".base_layer." in k for k in shard_state_dict.keys()):
+                shard_state_dict = {
+                    k.replace(".base_layer.", "."): v for k, v in shard_state_dict.items()
+                }
+            _, unexpected_keys = model.load_state_dict(
+                shard_state_dict, strict=False, assign=True
+            )
+            loaded_keys.update(shard_state_dict.keys())
+            all_unexpected_keys.extend(unexpected_keys)
+            del shard_state_dict
+            gc.collect()
+
+        # Params not present in the checkpoint (e.g. T5 / VAE / CLIP, which are loaded
+        # separately inside __init__) are expected to be "missing" here.
+        missing_keys = [k for k in model.state_dict().keys() if k not in loaded_keys]
+        print(
+            f"Loaded {len(loaded_keys)} checkpoint tensors; "
+            f"{len(missing_keys)} model params not in checkpoint "
+            f"(expected: T5/VAE/CLIP are loaded separately); "
+            f"{len(all_unexpected_keys)} unexpected keys."
+        )
+        if all_unexpected_keys:
+            print(f"Unexpected keys when loading pretrained weights: {all_unexpected_keys}")
         print("Successfully loaded pretrained weights")
 
         print(f"{cls}\n")

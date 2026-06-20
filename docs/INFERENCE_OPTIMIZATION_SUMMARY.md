@@ -206,6 +206,7 @@ python -u scripts/benchmark/benchmark_inference_speed.py --compile --fp8 --fp8-m
 | `groot/vla/model/n1_5/sim_policy.py`                                                                                                                                          | `GrootSimPolicy.__init`__ 加 `quantize` / `quantize_text_encoder: str                                                                                                                                                                                                                                                                                                                                                                                           |
 | `scripts/serve/g1_sonic_server.py`                                                                                                                                            | 加 `--fp8` / `--fp8-mode` / `--fp8-text-encoder`（T5 weight-only）；传 `quantize=` / `quantize_text_encoder=` 给 `GrootSimPolicy`；新增 `_gpu_mem_str()` 真实总显存监控，在 **load 后 / warmup 后(峰值) / 每次 infer**（标注 normal vs action_only）打印 `alloc/peak/reserved`。`ATTENTION_BACKEND=TE` 本就已设。                                                                                                                                                                                  |
 | **KV cache fp8（self-attn）**：`wan_video_dit_action_casual_chunk.py` + `wan_flow_matching_action_tf.py` + `sim_policy.py` + `g1_sonic_server.py` + `run_g1_sonic_server_fp8.sh` | `wan_video_dit_action_casual_chunk.py`：加 `quantize_kv_fp8_per_head` / `dequant_kv_fp8` helper；`CausalWanSelfAttention` 加 `fp8_kv_cache` 开关，推理分支读时 dequant、写时 **整窗 per-head 重量化为 `(fp8数据, scale)` 元组**（返回元数不变，不波及训练 / 编译签名）。`wan_flow_matching_action_tf.py`：`_create_kv_caches` fp8 时产出空元组、持久化处 clone 元组。`sim_policy.py`：加 `quantize_kv_cache`，**编译前**给 action_head 及各 self_attn 置 flag。server 加 `--fp8-kv-cache`、脚本加 `FP8_KV=1`。**仅自注意力，交叉注意力 cache 仍 bf16**。 |
+| `groot/vla/model/dreamzero/base_vla.py` | **流式加载，降低主机内存(RAM)加载峰值（5090 真机部署必需）**。`from_pretrained` 原本"把所有 shard 读进一个完整 `state_dict`（~43GB）→ 一次性 `load_state_dict` copy 进 fp32 骨架（~66GB）"，两者并存峰值 ~109GB+；H100 节点几百 GB RAM 无感，但 **64GB 内存的 5090 主机加载即被 OOM 杀**（注意：这是**主机内存**问题，与 GPU 的 32GB 显存无关，fp8 streaming 量化省的是显存）。改为**逐 shard `load_state_dict(..., assign=True)` 后即时 `del`+`gc`**：`assign` 用 checkpoint 的 bf16 张量**直接替换**骨架参数（而非 copy 进 fp32），每个 shard 用完即释放，DiT 边加载边从 fp32 缩成 bf16，峰值降到 ~86GB。**数值与原 copy 路径完全一致**（同一份 checkpoint 权重；`eval_bf16=true` 下两条路最终都转 bf16）。**只改推理用的 `from_pretrained`；训练走 `from_pretrained_for_tuning`，未改动、零影响。** |
 
 
 ## B3. 监控
@@ -568,6 +569,76 @@ reserved 比 allocated 高 5.5GB 的原因有两个，都可消除：
 
 ## C. 部署用启动命令（量化版，照搬即用）
 
+### C0. 真机 5090 部署前置准备（主机侧，实测踩坑）
+
+> 在 80GB H100 上用 `--max-gpu-gb 32` 验证的是 **GPU 显存**能进 32GB；但搬到真 5090 工作站
+> （实测 `dexmate-desktop`：**62GB RAM + 32GB GPU**）时，先卡在**主机侧**的三个坑，依次解决：
+
+1. **主机内存（RAM）不足 → 加载期 OOM（与 GPU 显存无关）**。模型加载要先在 CPU 上建 fp32 骨架
+   （16.48B×4B ≈ 66GB）+ 读 checkpoint（~43GB），峰值远超 62GB。已做两件事：
+   - 代码侧：`base_vla.from_pretrained` 改为**逐 shard `assign` 流式加载**（见 §B2），峰值 109→~86GB；
+   - 部署侧：**加 swap 兜底**这一次性峰值（加载完权重量化进 GPU 后，CPU 内存即回落，swap 闲置，
+     **不影响推理速度**）。一次性命令（加 64GB swap → 总 ~95GB swap）：
+
+```bash
+sudo fallocate -l 64G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+free -h   # Swap 应 ~95Gi。要开机自动挂载再加: echo '/swapfile2 none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+2. **checkpoint 里的组件路径指向训练集群（beegfs）**。`config.json` + `experiment_cfg/conf.yaml` 里
+   VAE / T5 / CLIP / tokenizer 的 `*_pretrained_path` 若是 `/mnt/beegfs/...`，本地不存在会触发去
+   HuggingFace 下载（或失败）。改成本地路径（本仓库已把 base 权重放在 `checkpoints/`）：
+
+```bash
+CKPT=./checkpoints/dz_g1neck_pnp_pourwater_latentpretrain/checkpoint-12000
+sed -i 's#/mnt/beegfs/shared/wam_models#'"$(pwd)"'/checkpoints#g' \
+    "$CKPT/config.json" "$CKPT/experiment_cfg/conf.yaml"
+# 校验：本地确有 checkpoints/Wan2.1-I2V-14B-480P/{Wan2.1_VAE.pth,models_t5_*,models_clip_*} 和 checkpoints/umt5-xxl/
+```
+
+3. **systemd-oomd 会基于内存压力提前 SIGKILL**（Ubuntu 桌面默认开）。加载换页时压力高，进程会**无
+   traceback 地突然消失**。逐 shard assign 把峰值降到 ~86GB 后，实测**不再触发**；若你的机器 RAM 更小
+   仍被杀，再临时关闭：`sudo systemctl disable --now systemd-oomd`（关掉后仍有内核 OOM 兜底，只是不再
+   基于压力提前杀）。
+
+4. **系统同时装了 CUDA 12 和 CUDA 13 → Transformer Engine 在 warmup 跑 fused attention 时报错**。
+   错误：`RuntimeError: Multiple libcudart libraries found: libcudart.so.12 and libcudart.so.13`
+   （堆栈在 `cudnn_attention.py` 的 `tex.fused_attn_fwd`，发生在 `warmup_compile` 第 1 次 forward）。
+   - 根因：**TE 2.10 只支持 CUDA 12.x**（C++ 内硬断言 `12020 ≤ cudart_version < 13000`，符号全部链接
+     `@libcudart.so.12`）。它启动时会主动 `dlopen("libcudart.so.13")` 探测系统里有没有别的版本；
+     `LD_LIBRARY_PATH` 里没有就**回退到全局 `ld.so.cache`**，经 `/usr/local/cuda`(→cuda-13) 成功加载
+     `.so.13`，于是认定"系统同时有 12 和 13"直接拒绝。**与 torch / TE / 量化代码都无关，纯环境冲突。**
+     （注：env 里的 `tensorrt_cu13` 是干扰项，它不自带 libcudart，跟本错误无关。）
+   - TE 没有可跳过该检查的环境变量；`ld.so.cache` 是全局的，`dlopen` 回退到它时**没有干净的进程级屏蔽
+     手段**（`LD_LIBRARY_PATH` 优先级不够、塞假文件 glibc 会跳过继续找）。所以只能从 `ld.so.cache` 里
+     摘掉 cuda-13 的 libcudart（cuda-13 本体保留，仍可用显式路径 `/usr/local/cuda-13` 调用）：
+
+```bash
+# 把引入 cuda-13 libcudart 的 3 个 ldconfig 注册移走（可逆，保留 .disabled 备份）
+sudo mv /etc/ld.so.conf.d/000_cuda.conf     /etc/ld.so.conf.d/000_cuda.conf.disabled    # /usr/local/cuda→cuda-13，关键
+sudo mv /etc/ld.so.conf.d/987_cuda-13.conf  /etc/ld.so.conf.d/987_cuda-13.conf.disabled
+sudo mv /etc/ld.so.conf.d/gds-13-0.conf     /etc/ld.so.conf.d/gds-13-0.conf.disabled
+sudo ldconfig
+ldconfig -p | grep libcudart   # 预期只剩 .so.12（cuda-12 由 988_cuda-12.conf / gds-12-8.conf 提供，不受影响）
+# 回滚：把 3 个 .disabled 改回原名再 sudo ldconfig
+```
+
+   - 复现/验证只需 ~2 秒（不必等十几分钟的整模 warmup）：
+
+```bash
+python - <<'PY'
+import os, torch
+from groot.vla.model.dreamzero.modules.cudnn_attention import DotProductAttention
+dpa = DotProductAttention(num_attention_heads=40, kv_channels=128).cuda()
+q = torch.randn(1, 220, 40, 128, dtype=torch.bfloat16, device="cuda")
+print("FUSED_ATTN_OK", tuple(dpa(q, q, q).shape)); torch.cuda.synchronize()
+PY
+```
+
+> 完成 1/2/4 后即可启动；3 视情况。下面是干净的启动命令。
+
+### C1. 启动命令
+
 这是给真机部署的「干净版」启动命令——和原来非量化的命令**格式完全一致**，只是把量化开关加上。
 **不含** `--max-gpu-gb`（那个只用于在大卡上模拟 32GB 验证，实际部署不需要、也不应加）。
 
@@ -586,6 +657,10 @@ PYTHONPATH=. python -m torch.distributed.run --standalone --nproc_per_node=1 \
 **现在（全量化，可直接塞进 5090/32GB）：**
 
 ```bash
+# 持久化 torch.compile/Inductor 编译缓存：放到 $HOME 下（默认是 /tmp/torchinductor_<user>，重启机器/清 /tmp 会丢）。
+# 下次启动相同图可命中缓存、跳过绝大部分 Triton/C++ 编译，显著缩短 warmup（只省"编译"，不省模型加载+量化）。
+export TORCHINDUCTOR_CACHE_DIR=$HOME/.cache/dreamzero/inductor
+
 PYTHONPATH=. python -m torch.distributed.run --standalone --nproc_per_node=1 \
     scripts/serve/g1_sonic_server.py \
     --port 5000 \
@@ -627,6 +702,7 @@ PYTHONPATH=. python -m torch.distributed.run --standalone --nproc_per_node=1 \
 - **速度**：`--fp8 --fp8-mode dynamic` 在 normal 上略提速；`--fp8-kv-cache` 会让 normal 慢 ~7%（attention 前要把 fp8 KV dequant 回 bf16），action_only 几乎不受影响。**如果只跑 action_only 部署、且不缺那 2–3GB，可以不加 `--fp8-kv-cache`。**
 - **不加 `--max-gpu-gb`**：这个 flag 默认 `None`、完全不生效，只是之前在 80GB H100 上「模拟 32GB 卡」验证用的。真机部署不要加。
 - **显存日志**：server 每次 infer 会打一行 `[mem]...alloc/peak/reserved`（只读 allocator 账本，微秒级、不拖慢推理），方便观察真实占用，无需关闭。
+- **warmup 加速（`TORCHINDUCTOR_CACHE_DIR`）**：设到 `$HOME` 下的持久目录可让 Inductor 编译产物跨重启复用，第二次起 warmup 的编译阶段大幅缩短。**命中需要 torch/triton 版本、GPU 型号、源代码、输入 shape、Inductor 配置全部不变**，任一变化会 miss 重编；且只省"编译"，模型加载+FP8 量化、CUDA graph 捕获每次仍要重做。首次启动（冷缓存）不会变快。
 
 ---
 
