@@ -1981,7 +1981,6 @@ class WANPolicyHead(ActionHead):
         }
 
 
-        assert warmup_modes == 'both', "only under this mode, we can get the best performance whether action_only or normal"
 
 
         if warmup_modes == "both":
