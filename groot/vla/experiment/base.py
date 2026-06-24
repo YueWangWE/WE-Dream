@@ -90,7 +90,7 @@ class LossLoggerCallback(TrainerCallback):
         if not state.is_world_process_zero or logs is None:
             return
         entry = {"step": state.global_step}
-        for key in ("loss", "dynamics_loss_avg", "action_loss_avg", "learning_rate"):
+        for key in ("loss", "dynamics_loss_avg", "action_loss_avg", "grad_norm", "learning_rate"):
             if key in logs:
                 entry[key] = logs[key]
         if len(entry) > 1:  # more than just "step"
