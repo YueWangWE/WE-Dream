@@ -80,6 +80,10 @@ TRANSFERS="${TRANSFERS:-64}"
 CHECKERS="${CHECKERS:-64}"
 MIN_FREE_TB="${MIN_FREE_TB:-1}"
 MAX_RETRIES="${MAX_RETRIES:-100}"
+# Extra rclone flags for experimentation, e.g.
+#   EXTRA_ARGS="--fast-list --s3-list-chunk 1000"
+# Word-split intentionally so multiple flags can be passed in one string.
+EXTRA_ARGS="${EXTRA_ARGS:-}"
 
 free_tb() { df -B1 --output=avail "${DEST}" | tail -1 | awk '{printf "%.2f", $1/1099511627776}'; }
 
@@ -109,7 +113,8 @@ while :; do
         --transfers "${TRANSFERS}" --checkers "${CHECKERS}" \
         --multi-thread-streams 4 \
         --retries 5 --low-level-retries 20 \
-        --stats 30s --stats-one-line --stats-log-level NOTICE
+        --stats 10s --stats-one-line --stats-log-level NOTICE \
+        ${EXTRA_ARGS}
     rc=$?
     if [ "${rc}" -eq 0 ]; then
         echo "[done] rclone copy finished cleanly on pass ${attempt}."
