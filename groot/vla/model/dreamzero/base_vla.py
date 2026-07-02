@@ -210,6 +210,29 @@ class VLA(PreTrainedModel):
         self.validate_data(action_head_outputs, backbone_outputs, is_training=False)
         return action_head_outputs
     
+    def lazy_joint_video_action_rtc(
+        self,
+        inputs: dict,
+        rtc_commit: bool = True,
+        inference_delay: int = 10,
+        execution_horizon: int = 12,
+        mask_schedule: str = "exponential",
+        guidance_weight: float = 5.0,
+    ) -> BatchFeature:
+        backbone_inputs, action_inputs = self.prepare_input(inputs)
+        backbone_outputs = self.backbone(backbone_inputs)
+        action_head_outputs = self.action_head.lazy_joint_video_action_rtc(
+            backbone_outputs,
+            action_inputs,
+            rtc_commit=rtc_commit,
+            inference_delay=inference_delay,
+            execution_horizon=execution_horizon,
+            mask_schedule=mask_schedule,
+            guidance_weight=guidance_weight,
+        )
+        self.validate_data(action_head_outputs, backbone_outputs, is_training=False)
+        return action_head_outputs
+
     def lazy_joint_video_action_causal_gt_cond(
         self,
         inputs: dict,

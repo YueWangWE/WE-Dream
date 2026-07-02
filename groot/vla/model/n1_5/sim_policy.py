@@ -765,6 +765,47 @@ class GrootSimPolicy(BaseGrootSimPolicy):
 
         return batch, video_pred
     
+    def lazy_joint_forward_rtc(self, batch, rtc_commit=True, inference_delay=10,
+                               execution_horizon=12, mask_schedule="exponential",
+                               guidance_weight=5.0, **kwargs):
+        """Action-only Real-Time Chunking forward. Mirrors lazy_joint_forward_causal but
+        routes to the RTC inference path (guidance + Option-C KV commit gating)."""
+        transform_start_time = time.perf_counter()
+
+        original_obs_for_relative = {k: v.copy() if isinstance(v, np.ndarray) else v.clone() if torch.is_tensor(v) else v
+                                     for k, v in batch.obs.items()}
+
+        is_batched = self._check_state_is_batched(batch.obs)
+        if not is_batched:
+            batch.obs = unsqueeze_dict_values(batch.obs)
+            original_obs_for_relative = unsqueeze_dict_values(original_obs_for_relative)
+
+        batch = self.apply(batch)
+        normalized_input = batch.normalized_obs
+        if isinstance(normalized_input, Batch):
+            normalized_input = normalized_input.__getstate__()
+
+        for k, v in normalized_input.items():
+            if torch.is_tensor(v) and v.dtype == torch.float32 and self.eval_bf16:
+                normalized_input[k] = v.to(dtype=torch.bfloat16)
+
+        with torch.inference_mode():
+            model_pred = self.trained_model.lazy_joint_video_action_rtc(
+                normalized_input,
+                rtc_commit=rtc_commit,
+                inference_delay=inference_delay,
+                execution_horizon=execution_horizon,
+                mask_schedule=mask_schedule,
+                guidance_weight=guidance_weight,
+            )
+        normalized_action = model_pred["action_pred"].float()
+        video_pred = model_pred["video_pred"]
+
+        batch = self.unapply(Batch(normalized_action=normalized_action), obs=original_obs_for_relative)
+        if not is_batched:
+            batch.act = squeeze_dict_values(batch.act)
+        return batch, video_pred
+
     def lazy_joint_forward_causal_gt_cond(self, batch, video=None, latent_video=None, state=None, **kwargs):
         
         # 1. Check if input is batched and add batch dimension if needed

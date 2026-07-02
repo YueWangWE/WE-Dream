@@ -226,11 +226,25 @@ class WANPolicyHead(ActionHead):
         self._device = "cuda"
         self.dynamic_cache_schedule = os.getenv("DYNAMIC_CACHE_SCHEDULE", "False").lower() == "true"
 
+        # ---- Real-Time Chunking (RTC) inference state ----
+        # Previous chunk's *normalized* action prediction, kept in the model so we never
+        # have to (un)normalize prev_actions across the wire. Reset per new sequence.
+        self._rtc_prev_action_norm: torch.Tensor | None = None
+        # The KV/RoPE block start frame used by the last COMMIT step. Non-commit RTC steps
+        # reuse this so they never generate at an out-of-window position (Option C).
+        self._rtc_last_block_start: int = 1
+
 
         num_dit_steps = 8
         if os.getenv("NUM_DIT_STEPS") is not None:
             num_dit_steps = int(os.getenv("NUM_DIT_STEPS"))
-        if num_dit_steps == 5:
+        if num_dit_steps == 4:
+            # 4 DiT computes across the 16-step UniPC schedule (indices 0,1,7,12).
+            # Front-load two to establish the trajectory, then two spread out; the
+            # remaining scheduler steps reuse the last computed velocity. Heuristic
+            # placement -- tune if 4-step quality regresses.
+            self.dit_step_mask = [True, True, False, False, False, False, False, True, False, False, False, False, True, False, False, False]
+        elif num_dit_steps == 5:
             self.dit_step_mask = [True, True, True, False, False, False, False, True, False, False, False, False, True, False, False, False]
         elif num_dit_steps == 6:
             self.dit_step_mask = [True, True, False, False, False, True, False, False, False, False, True, False, False, False, True, True]
@@ -1437,8 +1451,294 @@ class WANPolicyHead(ActionHead):
         video_pred = None if output is None else output.transpose(1, 2)
         return BatchFeature(data={"action_pred": latents_action, "video_pred": video_pred})
 
+    # ------------------------------------------------------------------ #
+    #                    Real-Time Chunking (RTC) support                 #
+    # ------------------------------------------------------------------ #
+    def _create_soft_mask(self, H, d, s, schedule="exponential", device="cpu"):
+        """Soft guidance-weight mask for RTC inpainting (Eq. 5 of the RTC paper,
+        "Real-Time Execution of Action Chunking Flow Policies").
 
-    
+            W_i = 1                              if i < d              (frozen prefix)
+                = c_i * (e^{c_i} - 1)/(e - 1)     if d <= i < H - s     (soft overlap)
+                = 0                              if i >= H - s         (free / new)
+            with c_i = (H - s - i) / (H - s - d + 1)
+
+        d = inference_delay, s = execution_horizon, H = action_horizon.
+        Returns a (H,) tensor of weights in [0, 1].
+        """
+        mask = torch.zeros(H, device=device)
+        overlap_end = H - s
+        if schedule == "hard":
+            mask[:d] = 1.0
+        elif schedule == "linear":
+            mask[:d] = 1.0
+            if d < overlap_end:
+                idx = torch.arange(d, overlap_end, device=device).float()
+                mask[d:overlap_end] = 1.0 - (idx - d) / (overlap_end - d)
+        elif schedule == "exponential":
+            mask[:d] = 1.0
+            if d < overlap_end:
+                idx = torch.arange(d, overlap_end, device=device).float()
+                c_i = (overlap_end - idx) / (overlap_end - d + 1)
+                e = torch.tensor(torch.e, device=device)
+                mask[d:overlap_end] = c_i * (torch.exp(c_i) - 1) / (e - 1)
+        else:
+            raise ValueError(f"Unknown RTC mask schedule: {schedule}")
+        return mask
+
+    def _rtc_build_target(self, s: int) -> torch.Tensor | None:
+        """Shift the stored previous *normalized* chunk left by ``s`` (execution_horizon)
+        so it lines up in world-time with the chunk we are about to generate:
+        new_chunk[0:H-s] should track prev_chunk[s:H]. The trailing ``s`` entries are
+        free (mask == 0) so their target value does not matter.
+        """
+        prev = self._rtc_prev_action_norm
+        if prev is None:
+            return None
+        H = prev.shape[1]
+        target = torch.zeros_like(prev)
+        if s < H:
+            target[:, : H - s, :] = prev[:, s:, :]
+        return target
+
+    def lazy_joint_video_action_rtc(
+        self,
+        backbone_output: BatchFeature,
+        action_input: BatchFeature,
+        rtc_commit: bool = True,
+        inference_delay: int = 10,
+        execution_horizon: int = 12,
+        mask_schedule: str = "exponential",
+        guidance_weight: float = 5.0,
+    ) -> BatchFeature:
+        """Action-only Real-Time Chunking inference.
+
+        Differences from ``lazy_joint_video_action``:
+          * action_only is mandatory (video denoising is fully skipped);
+          * the action denoising loop applies RTC pseudo-inverse guidance (ΠGDM,
+            J≈I approximation -- no backprop through the DiT because it is
+            torch.compile'd + fp8 quantized under torch.inference_mode);
+          * KV cache follows "Option C": the block machinery is byte-identical to the
+            normal path on ``rtc_commit`` steps (stride-2, in-distribution), while
+            ``rtc_commit=False`` steps reuse the cache and re-plan at the last committed
+            block position without advancing ``current_start_frame``.
+        """
+        self.set_frozen_modules_to_eval_mode()
+        data = action_input
+        videos = data["images"]
+        embodiment_id = action_input.embodiment_id
+        state_features = action_input.state
+
+        videos = rearrange(videos, "b t h w c -> b c t h w")
+        if videos.dtype == torch.uint8:
+            videos = videos.float() / 255.0
+            videos = videos.to(dtype=self.dtype)
+            b, c, t, h, w = videos.shape
+            videos = videos.permute(0, 2, 1, 3, 4)
+            videos = videos.reshape(b * t, c, h, w)
+            videos = self.normalize_video(videos)
+            videos = videos.reshape(b, t, c, h, w).permute(0, 2, 1, 3, 4)
+            videos = videos.to(dtype=self.dtype)
+        state_features = state_features.to(dtype=torch.bfloat16)
+        videos = videos.to(dtype=torch.bfloat16)
+
+        # ---- sequence-reset bookkeeping (same triggers as the normal path) ----
+        # new_session: genuinely a new episode -> drop RTC continuity.
+        # kv_wrap: KV window is full -> re-init cache but KEEP the previous chunk so RTC
+        #          guidance stays continuous across the (model-internal) window reset.
+        new_session = False
+        kv_wrap = False
+        if self.language is None:
+            self.language = data["text"]
+            self.current_start_frame = 0
+            new_session = True
+        elif not torch.equal(self.language, data["text"]):
+            self.current_start_frame = 0
+            self.language = data["text"]
+            new_session = True
+        elif videos.shape[2] == 1:
+            self.current_start_frame = 0
+            new_session = True
+        elif rtc_commit and self.current_start_frame >= self.model.local_attn_size:
+            # Only a COMMIT step needs a fresh block position. Non-commit steps just
+            # re-plan at the last committed (still in-window) block, so they must NOT
+            # wrap -- otherwise cf=9 on a non-commit step would prematurely reset the
+            # cache and desync the even/odd commit cadence around the window boundary.
+            self.current_start_frame = 0
+            kv_wrap = True
+        if new_session:
+            self._rtc_prev_action_norm = None
+        if new_session or kv_wrap:
+            rtc_commit = True  # must commit / re-init the cache on any reset.
+
+        text_inputs = self._prepare_text_inputs(data, skip_cfg=True)
+        prompt_embs = [self.encode_prompt(text, attention_mask) for text, attention_mask in text_inputs]
+
+        _, _, num_frames, height, width = videos.shape
+        if videos.shape[2] == 4 or videos.shape[2] == 9:
+            image = videos[:, :, -1:].transpose(1, 2)
+        else:
+            image = videos[:, :, :1].transpose(1, 2)
+
+        if self.current_start_frame == 0:
+            clip_feas, ys, image = self.encode_image(image, self.num_frames, height, width)
+            self.clip_feas = clip_feas.to(dtype=image.dtype)
+            self.ys = ys.to(dtype=image.dtype)
+        assert self.clip_feas is not None and self.ys is not None, "clip_feas and ys must be set"
+
+        # VAE-encode the observed frames into latents (only needed for a commit re-cache).
+        if rtc_commit and self.current_start_frame != 0:
+            if (videos.shape[2] - 1) // 4 == self.num_frame_per_block:
+                pass
+            elif videos.shape[2] // 4 != self.num_frame_per_block:
+                repeat_factor = self.num_frame_per_block // (videos.shape[2] // 4)
+                videos = torch.repeat_interleave(videos, repeat_factor, dim=2)
+                first_frame = videos[:, :, 0:1]
+                videos = torch.cat([first_frame, videos], dim=2)
+            else:
+                first_frame = videos[:, :, 0:1]
+                videos = torch.cat([first_frame, videos], dim=2)
+            image = self.vae.encode(
+                videos,
+                tiled=self.tiled,
+                tile_size=(self.tile_size_height, self.tile_size_width),
+                tile_stride=(self.tile_stride_height, self.tile_stride_width),
+            )
+
+        noise_obs = self.generate_noise(
+            (image.shape[0], 16, self.num_frame_per_block, height // 8, width // 8),
+            seed=self.seed, device='cuda', dtype=torch.bfloat16,
+        )
+        noise_action = self.generate_noise(
+            (image.shape[0], self.action_horizon, self.model.action_dim),
+            seed=self.seed, device='cuda', dtype=torch.bfloat16,
+        )
+        batch_size, num_channels, num_latent_frames, _h8, _w8 = noise_obs.shape
+        frame_seqlen = int(_h8 * _w8 / 4)
+        seq_len = frame_seqlen * num_latent_frames
+
+        image = image.transpose(1, 2)
+        noise_obs = noise_obs.transpose(1, 2)
+
+        # ---- KV / crossattn caches ----
+        if self.current_start_frame == 0:
+            self.kv_cache1, self.kv_cache_neg = self._create_kv_caches(
+                batch_size=batch_size, dtype=noise_obs.dtype, device=noise_obs.device, frame_seqlen=frame_seqlen)
+            self.crossattn_cache, self.crossattn_cache_neg = self._create_crossattn_caches(
+                batch_size=batch_size, dtype=noise_obs.dtype, device=noise_obs.device)
+        assert self.kv_cache1 is not None and self.crossattn_cache is not None
+        kv_caches = self._get_caches([self.kv_cache1, self.kv_cache_neg], skip_cfg=True)
+        crossattn_caches = self._get_caches([self.crossattn_cache, self.crossattn_cache_neg], skip_cfg=True)
+
+        if rtc_commit:
+            # (a) initial condition frame -> fills KV cache position 0.
+            if self.current_start_frame == 0:
+                timestep = torch.ones([batch_size, 1], device=noise_obs.device, dtype=torch.int64) * 0
+                self._run_diffusion_steps(
+                    noisy_input=image.transpose(1, 2), timestep=timestep * 0,
+                    action=None, timestep_action=None, state=None, embodiment_id=None,
+                    context=prompt_embs, seq_len=frame_seqlen, y=self.ys[:, :, 0:1],
+                    clip_feature=self.clip_feas, kv_caches=kv_caches, crossattn_caches=crossattn_caches,
+                    kv_cache_metadata=dict(start_frame=0, update_kv_cache=True),
+                )
+                self.current_start_frame += 1
+            # (b) re-cache the previous block's *observed* clean latents.
+            if self.current_start_frame != 1:
+                current_ref_latents = image[:, -self.num_frame_per_block:]
+                if self.current_start_frame <= self.ys.shape[2]:
+                    y = self.ys[:, :, self.current_start_frame - self.num_frame_per_block: self.current_start_frame]
+                else:
+                    y = self.ys[:, :, -self.num_frame_per_block:]
+                self._run_diffusion_steps(
+                    noisy_input=current_ref_latents.transpose(1, 2),
+                    timestep=torch.ones([batch_size, self.num_frame_per_block], device=noise_obs.device, dtype=torch.int64) * 0,
+                    action=None, timestep_action=None, state=None, embodiment_id=None,
+                    context=prompt_embs, seq_len=seq_len, y=y, clip_feature=self.clip_feas,
+                    kv_caches=kv_caches, crossattn_caches=crossattn_caches,
+                    kv_cache_metadata=dict(start_frame=self.current_start_frame - self.num_frame_per_block, update_kv_cache=True),
+                )
+            block_start = self.current_start_frame
+        else:
+            # Non-commit: reuse the cache untouched, re-plan at the last committed block.
+            block_start = self._rtc_last_block_start
+
+        # ---- action denoising loop (action-only) with RTC guidance ----
+        noisy_input = noise_obs
+        noisy_input_action = noise_action
+
+        sample_scheduler = FlowUniPCMultistepScheduler(
+            num_train_timesteps=self.scheduler.num_train_timesteps, shift=1, use_dynamic_shifting=False)
+        sample_scheduler_action = FlowUniPCMultistepScheduler(
+            num_train_timesteps=self.scheduler.num_train_timesteps, shift=1, use_dynamic_shifting=False)
+        sample_scheduler.set_timesteps(self.num_inference_steps, device=noise_obs.device, shift=self.sigma_shift)
+        sample_scheduler_action.set_timesteps(self.num_inference_steps, device=noise_obs.device, shift=self.sigma_shift)
+
+        # RTC guidance target + mask (skipped on the first step of a sequence).
+        H = self.action_horizon
+        d, s = int(inference_delay), int(execution_horizon)
+        assert 0 < d and d <= s and s <= H - d, f"RTC constraint violated: need 0<d<=s<=H-d, got d={d}, s={s}, H={H}"
+        rtc_target = self._rtc_build_target(s)
+        rtc_guide = rtc_target is not None
+        if rtc_guide:
+            rtc_mask = self._create_soft_mask(H, d, s, schedule=mask_schedule, device=noise_obs.device).view(1, -1, 1)
+            rtc_target = rtc_target.to(device=noise_obs.device, dtype=noise_action.dtype)
+
+        if block_start + self.num_frame_per_block <= self.ys.shape[2]:
+            y = self.ys[:, :, block_start: block_start + self.num_frame_per_block]
+        else:
+            y = self.ys[:, :, -self.num_frame_per_block:]
+
+        prev_predictions = []
+        self.skip_countdown = 0
+        for index, current_timestep in enumerate(sample_scheduler.timesteps):
+            action_timestep = sample_scheduler_action.timesteps[index]
+            video_timestep = sample_scheduler.timesteps[index]
+            timestep = torch.ones([batch_size, self.num_frame_per_block], device=noise_obs.device, dtype=torch.int64) * video_timestep
+            timestep_action = torch.ones([batch_size, self.action_horizon], device=noise_obs.device, dtype=torch.int64) * action_timestep
+
+            if self.should_run_model(index, current_timestep, prev_predictions, action_only=True):
+                predictions = self._run_diffusion_steps(
+                    noisy_input=noisy_input.transpose(1, 2), timestep=timestep,
+                    action=noisy_input_action, timestep_action=timestep_action,
+                    state=state_features, embodiment_id=embodiment_id, context=prompt_embs,
+                    seq_len=seq_len, y=y, clip_feature=self.clip_feas,
+                    kv_caches=kv_caches, crossattn_caches=crossattn_caches,
+                    kv_cache_metadata=dict(start_frame=block_start, update_kv_cache=False),
+                    action_attend_to_noisy_video=False, action_only=True, skip_cfg=True,
+                )
+                _, flow_pred_cond_action = predictions[0]
+                prev_predictions.append((current_timestep, None, flow_pred_cond_action))
+                if len(prev_predictions) > 2:
+                    prev_predictions.pop(0)
+            else:
+                _, _, flow_pred_cond_action = prev_predictions[-1]
+
+            # ---- RTC pseudo-inverse guidance (ΠGDM, J≈I) ----
+            if rtc_guide:
+                # keep sigma / guidance math in fp32 for stability; cast velocity back after.
+                sigma_t = sample_scheduler_action.sigmas[index].float()
+                _v = flow_pred_cond_action.float()
+                pred_x0 = noisy_input_action.float() - sigma_t * _v
+                error = (rtc_target.float() - pred_x0) * rtc_mask.float()
+                inv_r2 = (sigma_t ** 2 + (1 - sigma_t) ** 2) / (sigma_t ** 2)
+                c = torch.nan_to_num(sigma_t / (1 - sigma_t), posinf=float(guidance_weight))
+                g = torch.clamp(c * inv_r2, max=float(guidance_weight))
+                flow_pred_cond_action = (_v - g * error).to(flow_pred_cond_action.dtype)
+
+            noisy_input_action = sample_scheduler_action.step(
+                model_output=flow_pred_cond_action, timestep=action_timestep,
+                sample=noisy_input_action, step_index=index, return_dict=False)[0]
+
+        latents_action = noisy_input_action
+
+        # Remember this chunk (normalized) for next step's guidance, and advance cf only on commit.
+        self._rtc_prev_action_norm = latents_action.detach().clone()
+        if rtc_commit:
+            self._rtc_last_block_start = block_start
+            self.current_start_frame += self.num_frame_per_block
+
+        return BatchFeature(data={"action_pred": latents_action, "video_pred": None})
+
     # inference function with constant history
     def lazy_joint_video_action_with_constant_history(self, backbone_output: BatchFeature, action_input: BatchFeature, latent_video: torch.Tensor | None = None, action_only_inference: bool | None = None, action_attend_to_noisy_video: bool | None = None) -> BatchFeature:
         # Resolve runtime flags: parameter takes priority, then stored instance defaults.
@@ -2092,6 +2392,123 @@ class WANPolicyHead(ActionHead):
               f"All {total_calls} calls ({len(modes)} modes × {calls_per_mode} shapes) "
               f"compiled in {total_time:.1f}s. "
               f"Inference is now at full speed.{RESET}")
+
+    @torch.inference_mode()
+    def warmup_compile_rtc(
+        self,
+        height: int = 176,
+        width: int = 320,
+        inference_delay: int = 10,
+        execution_horizon: int = 12,
+        guidance_weight: float = 5.0,
+        mask_schedule: str = "exponential",
+    ):
+        """RTC-specific torch.compile / cudagraph warmup.
+
+        ``warmup_compile`` only drives ``lazy_joint_video_action`` (the normal path);
+        it never exercises ``lazy_joint_video_action_rtc``, so the RTC method's distinct
+        execution configs compile lazily during the first real steps (the 1-2s spikes).
+        This runs a full current_start_frame cycle through the RTC entrypoint so every
+        RTC variant is compiled/recorded upfront:
+
+          * step 0  : 1 frame, commit  -> init (cf=0) + first RTC denoise loop
+          * odd     : 4 frames, NON-commit -> reuse cache, generate at block_start
+                      (== last written block; a config the normal path never hits)
+          * even>0  : 4 frames, commit -> VAE-encode observed + re-cache + denoise
+          * eventually cf >= local_attn_size on a commit step -> wrap / re-init
+
+        Frame counts (1 then 4) match what the server actually feeds the head, because
+        the server buffers the client's 2-frames-per-step into a 4-frame block.
+        """
+        import time as _time
+
+        GREEN = "\033[92m"
+        YELLOW = "\033[93m"
+        RESET = "\033[0m"
+
+        local_attn_size = self.model.local_attn_size
+        num_fpb = self.num_frame_per_block
+        # commits needed to fill the window, x2 RTC steps/commit, + init + wrap + tail.
+        num_chunks_to_fill = max((local_attn_size - 1 + num_fpb - 1) // num_fpb, 1)
+        rtc_calls = 2 * num_chunks_to_fill + 4
+
+        print(f"{YELLOW}[Warmup-RTC] Starting RTC warmup "
+              f"(local_attn_size={local_attn_size}, num_frame_per_block={num_fpb}, "
+              f"rtc_calls={rtc_calls}, d={inference_delay}, s={execution_horizon}, "
+              f"gw={guidance_weight})...{RESET}")
+
+        device = self.device
+        B = 1
+        text_seq_len = 512
+        dummy_text = torch.ones(B, text_seq_len, device=device, dtype=torch.long)
+        dummy_text_mask = torch.ones(B, text_seq_len, device=device, dtype=torch.long)
+        dummy_state = torch.zeros(B, 1, self.model.max_state_dim, device=device, dtype=torch.bfloat16)
+        dummy_embodiment_id = torch.zeros(B, device=device, dtype=torch.long)
+
+        # reset all RTC + KV state so we start a clean sequence.
+        self.current_start_frame = 0
+        self.language = None
+        self.clip_feas = None
+        self.ys = None
+        self.kv_cache1 = None
+        self.kv_cache_neg = None
+        self.crossattn_cache = None
+        self.crossattn_cache_neg = None
+        self._history_buffer = []
+        self._rtc_prev_action_norm = None
+        self._rtc_last_block_start = 1
+
+        warmup_start = _time.perf_counter()
+        for i in range(rtc_calls):
+            num_video_frames = 1 if i == 0 else 4
+            rtc_commit = (i % 2 == 0)
+            dummy_images = torch.randint(
+                0, 256, (B, num_video_frames, height, width, 3),
+                device=device, dtype=torch.uint8,
+            )
+            data = BatchFeature(data={
+                "images": dummy_images,
+                "text": dummy_text,
+                "text_attention_mask": dummy_text_mask,
+                "text_negative": dummy_text,
+                "text_attention_mask_negative": dummy_text_mask,
+                "state": dummy_state,
+                "embodiment_id": dummy_embodiment_id,
+            })
+            call_start = _time.perf_counter()
+            print(f"{YELLOW}[Warmup-RTC] Call {i + 1}/{rtc_calls} "
+                  f"(frames={num_video_frames}, commit={rtc_commit}, "
+                  f"cf={self.current_start_frame})...{RESET}")
+            self.lazy_joint_video_action_rtc(
+                backbone_output=BatchFeature(data={}),
+                action_input=data,
+                rtc_commit=rtc_commit,
+                inference_delay=inference_delay,
+                execution_horizon=execution_horizon,
+                mask_schedule=mask_schedule,
+                guidance_weight=guidance_weight,
+            )
+            print(f"{YELLOW}[Warmup-RTC] Call {i + 1}/{rtc_calls} done in "
+                  f"{_time.perf_counter() - call_start:.1f}s{RESET}")
+
+        total_time = _time.perf_counter() - warmup_start
+
+        # clean up so real serving starts from a fresh sequence.
+        self.current_start_frame = 0
+        self.language = None
+        self.clip_feas = None
+        self.ys = None
+        self.kv_cache1 = None
+        self.kv_cache_neg = None
+        self.crossattn_cache = None
+        self.crossattn_cache_neg = None
+        self._history_buffer = []
+        self._rtc_prev_action_norm = None
+        self._rtc_last_block_start = 1
+        self.skip_countdown = 0
+
+        print(f"{GREEN}[Warmup-RTC] ✓ RTC warmup complete! {rtc_calls} calls "
+              f"compiled in {total_time:.1f}s. RTC inference is now at full speed.{RESET}")
 
     def parallelize(self, device_mesh: DeviceMesh) -> None:
         ip_mesh = device_mesh["ip"]
