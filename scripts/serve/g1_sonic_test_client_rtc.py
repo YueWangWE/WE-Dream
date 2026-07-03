@@ -361,8 +361,12 @@ def main():
     # commit vs non-commit split: commit steps are mechanically identical to the
     # original non-RTC path (fresh KV), so their L1 should match the baseline; the
     # non-commit steps re-plan from the last committed (stale) KV and rely on guidance.
-    exec_c_p, exec_c_g = [], []    # executed portion, commit steps
-    exec_nc_p, exec_nc_g = [], []  # executed portion, non-commit steps
+    exec_c_p, exec_c_g = [], []    # executed portion (first s), commit steps
+    exec_nc_p, exec_nc_g = [], []  # executed portion (first s), non-commit steps
+    # full-chunk (all 24 offsets) split -> commit-only is the strict apples-to-apples
+    # comparison against the original non-RTC "Overall L1" (which is also full-24).
+    full_c_p, full_c_g = [], []
+    full_nc_p, full_nc_g = [], []
 
     # ---- RTC guidance diagnostics ----
     prev_full = None                       # previous step's full 24-action prediction
@@ -397,6 +401,10 @@ def main():
         logging.info(f"  --> L1 (full chunk, {valid}/{H}): {l1:.6f}")
         all_pred.append(pred_full)
         all_gt.append(gt)
+        if commit:
+            full_c_p.append(pred_full); full_c_g.append(gt)
+        else:
+            full_nc_p.append(pred_full); full_nc_g.append(gt)
 
         # Executed portion: the first s actions we would actually commit this step.
         exec_len = min(s, valid)
@@ -471,6 +479,9 @@ def main():
     # non-commit steps == stale-KV re-plan, guidance-dependent.
     _summ("executed COMMIT-only", exec_c_p, exec_c_g)
     _summ("executed NONCOMMIT-only", exec_nc_p, exec_nc_g)
+    # full-24 commit-only: strict apples-to-apples vs original non-RTC "Overall L1".
+    _summ("full-chunk COMMIT-only", full_c_p, full_c_g)
+    _summ("full-chunk NONCOMMIT-only", full_nc_p, full_nc_g)
 
     # ---- guidance region diagnostics ----
     def _m(chunks):

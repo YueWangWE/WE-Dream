@@ -18,6 +18,8 @@ FP8_T5=${FP8_T5:-0}             # 1 = also fp8-quantize the T5 text encoder (wei
 FP8_EMB=${FP8_EMB:-0}           # 1 = also int8-quantize the T5 token_embedding
 FP8_KV=${FP8_KV:-0}             # 1 = store self-attention KV cache in fp8
 MAX_GPU_GB=${MAX_GPU_GB:-0}     # >0 = cap process GPU mem to N GB
+RTC_STRIDE1=${RTC_STRIDE1:-0}   # 1 = stride-1 KV scheme (1 observed latent/step) instead of Option-C
+INCLUDE_NECK=${INCLUDE_NECK:-1} # 1 = g1_sonic_neck (state45/action80); 0 = no-neck (state43/action78). Must match ckpt + client.
 MODEL_PATH=${MODEL_PATH:-/mnt/beegfs/datasets/psi-brain/boqian_experiment_workspace/dreamzero_g1_sonic_throw_trash_wan/checkpoint-14500}
 
 # ---- cache / offline / cuda-stub env (cluster-specific) ----
@@ -50,6 +52,7 @@ export LD_LIBRARY_PATH="${CUDART_SHIM_DIR}:${LD_LIBRARY_PATH:-}"
 export CUDNN_FRONTEND_CUDART_LIB_NAME=${CUDNN_FRONTEND_CUDART_LIB_NAME:-libcudart.so.12}
 
 export CUDA_VISIBLE_DEVICES=${GPU}
+export RTC_STRIDE1=${RTC_STRIDE1}   # consumed in WanFlowMatchingActionTF.__init__
 
 T5_FLAG=""
 [ "${FP8_T5}" = "1" ] && T5_FLAG="--fp8-text-encoder"
@@ -59,8 +62,10 @@ KV_FLAG=""
 [ "${FP8_KV}" = "1" ] && KV_FLAG="--fp8-kv-cache"
 CAP_FLAG=""
 [ "${MAX_GPU_GB}" != "0" ] && CAP_FLAG="--max-gpu-gb ${MAX_GPU_GB}"
+NECK_FLAG=""
+[ "${INCLUDE_NECK}" = "1" ] && NECK_FLAG="--include-neck"
 
-echo "[run] RTC FP8 server | port=${PORT} gpu=${GPU} fp8_mode=${FP8_MODE} fp8_t5=${FP8_T5} fp8_emb=${FP8_EMB} fp8_kv=${FP8_KV} max_gpu_gb=${MAX_GPU_GB}"
+echo "[run] RTC FP8 server | port=${PORT} gpu=${GPU} fp8_mode=${FP8_MODE} fp8_t5=${FP8_T5} fp8_emb=${FP8_EMB} fp8_kv=${FP8_KV} max_gpu_gb=${MAX_GPU_GB} rtc_stride1=${RTC_STRIDE1} include_neck=${INCLUDE_NECK}"
 echo "[run] model=${MODEL_PATH}"
 
 # Historical resource-allocation detail omitted.
@@ -68,7 +73,7 @@ echo "[run] model=${MODEL_PATH}"
     --port "${PORT}" \
     --host "${BIND_HOST}" \
     --enable-dit-cache \
-    --include-neck \
+    ${NECK_FLAG} \
     --model-path "${MODEL_PATH}" \
     --warmup-mode action_only \
     --fp8 \
