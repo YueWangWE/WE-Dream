@@ -22,6 +22,36 @@ import random
 
 logger = logging.getLogger(__name__)
 
+
+def _patch_triton_sm120() -> None:
+    """Backport triton PR #9734: never emit ``sm_120a`` for consumer Blackwell.
+
+    triton's ``sm_arch_from_capability`` appends an "a" suffix for every
+    capability >= 90. Consumer Blackwell (RTX 5090, sm_120) has no "a" variant,
+    and the "a" arch makes ptxas emit tensor-memory (tcgen05) instructions the
+    hardware lacks -> non-deterministic SIGSEGV inside any triton kernel during
+    ``torch.compile`` warmup. Still shipped broken in triton 3.4 (torch 2.8) and
+    3.6 (torch 2.11), so we monkeypatch at import (idempotent; a no-op once the
+    installed triton carries the fix). Runs before any ``torch.compile``.
+    """
+    try:
+        from triton.backends.nvidia import compiler as _tc
+    except Exception:
+        return
+    orig = getattr(_tc, "sm_arch_from_capability", None)
+    if orig is None or getattr(orig, "_sm120_patched", False) or orig(120) == "sm_120":
+        return
+
+    def sm_arch_from_capability(capability: int):
+        suffix = "a" if capability >= 90 and capability != 120 else ""
+        return f"sm_{capability}{suffix}"
+
+    sm_arch_from_capability._sm120_patched = True
+    _tc.sm_arch_from_capability = sm_arch_from_capability
+
+
+_patch_triton_sm120()
+
 WAN_HF_REPO_ID = "Wan-AI/Wan2.1-I2V-14B-480P"
 
 
