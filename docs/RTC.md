@@ -381,6 +381,24 @@ client 与 server 之间唯一的耦合是**节奏**：server 固定按 `executi
 `[1, min(s, H-s)]`）发给 server 当冻结前缀 —— 让"in-flight 的动作"正好落在被跨 chunk 钉死的
 frozen 段里。初值 `d_init=10`。
 
+### 10.2.1 周期性尖峰预测（KV-wrap flag，双 `d` 估计器）
+
+stride-1 每步只 append 一个 latent，但 `cf` 涨到 `local_attn_size-(nfpb-1)`（=8）时会 **wrap**：
+server 重新 `encode_image`（CLIP anchor）+ 重建 KV cache，比普通步慢一截 —— 这就是日志里每
+~7 步一次的延迟尖峰（6 升 1 尖）。如果把尖峰延迟塞进同一个 deque，会把**每一个**快步的 `d` 也
+抬高（多冻结、白白牺牲响应）；反过来若不抬高，尖峰那步就会"冻结太少"→跨 chunk 抖动。
+
+做法（server 预测、client 分流，opt-in 不破坏旧 client）：
+
+- **server**（`g1_sonic_server_rtc.py` `infer`）：本次前向结束后 `current_start_frame` 恰为**下一次**
+  进入的 `cf`，据此判 `rtc_next_is_wrap = cf ≥ local_attn_size-(nfpb-1)`。当 client 在 obs 里带
+  `rtc_return_meta=True` 时，返回 `{"actions", "rtc_next_is_wrap"}`；否则维持返回裸 ndarray（开环
+  测试 client / 旧 client 不受影响）。
+- **client**（`g1_sonic_client_rtc.py`）：维护两个估计器 `_Q`（普通）/`_Qw`（wrap，初值 `d_max` 保守）
+  → `d_normal`/`d_wrap`。收到 server 的 flag 后记在 `_next_replan_is_wrap`；下次 fire 若命中，就发**更大**
+  的 `d_wrap`，且这一步测得的 `d_real` **只进 `_Qw`**，绝不污染 `_Q`。于是快步的 `d` 保持紧凑，尖峰
+  那步单独按其真实延迟冻结，抖动被吃掉。`_infer` 同时兼容 dict / 裸 ndarray 两种返回。
+
 ### 10.3 neck 有/无两种情况
 
 `--include-neck` 一个开关切全部：相机（ZED neck vs RealSense）、neck pub/sub、obs 的

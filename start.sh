@@ -26,7 +26,7 @@ export TORCHINDUCTOR_CACHE_DIR=$HOME/.cache/dreamzero/inductor
 CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
 # Historical resource-allocation detail omitted.
     scripts/serve/g1_sonic_server_rtc.py \
-    --port 5000 --host 127.0.0.1 --enable-dit-cache \
+    --port 5000 --host 127.0.0.1 --enable-dit-cache --include-neck \
     --model-path ./checkpoints/dz_g1sonic_0422_latentpretrain/checkpoint-6000 \
     --warmup-mode action_only \
     --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding --fp8-kv-cache

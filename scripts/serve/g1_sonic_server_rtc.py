@@ -529,6 +529,10 @@ class G1SonicRoboarenaPolicy:
         action_only, action_attend = self._apply_inference_flags(obs)
         # Extract RTC control params (not model inputs).
         rtc_params = self._extract_rtc_params(obs)
+        # Opt-in: RTC clients that understand the richer response ask for metadata
+        # (e.g. the periodic KV-wrap prediction). When absent we keep returning the
+        # bare action ndarray so legacy clients / the open-loop test client are unaffected.
+        return_meta = bool(obs.pop("rtc_return_meta", False))
         
         # Convert observation format
         converted_obs = self._convert_observation(obs)
@@ -602,7 +606,29 @@ class G1SonicRoboarenaPolicy:
         if self._is_first_call:
             self._is_first_call = False
 
-        return action
+        if not return_meta:
+            return action
+
+        # Predict whether the NEXT re-plan will hit the stride-1 KV-window wrap. On a
+        # wrap step the server re-encodes the CLIP anchor and rebuilds the KV cache
+        # (see _lazy_joint_video_action_rtc_stride1), which is markedly slower -- the
+        # source of the periodic latency spikes the client sees. After this call the
+        # action head's current_start_frame holds the cf the NEXT call will enter with,
+        # and that call wraps iff cf >= local_attn_size - (num_frame_per_block - 1)
+        # (line 1854 in wan_flow_matching_action_tf.py). We hand this flag to the client
+        # so it can pre-size its frozen prefix d for the spike and keep that (slower)
+        # latency out of its fast-path estimator.
+        rtc_next_is_wrap = False
+        if rtc_params["rtc"]:
+            try:
+                ah = self._policy.trained_model.action_head
+                wrap_threshold = ah.model.local_attn_size - (ah.num_frame_per_block - 1)
+                rtc_next_is_wrap = bool(ah.current_start_frame >= wrap_threshold)
+            except Exception as e:
+                logger.warning(f"rtc_next_is_wrap prediction failed: {e}")
+                rtc_next_is_wrap = False
+
+        return {"actions": action, "rtc_next_is_wrap": rtc_next_is_wrap}
 
     # ---- reset ----
 
