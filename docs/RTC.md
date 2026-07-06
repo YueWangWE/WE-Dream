@@ -240,6 +240,20 @@ stride-1 **每步**都做 VAE 编码 + KV 写入（~0.15s/步），而方案 C �
 交替）。平均每步贵 ~30%，真机异步时要计入 inference delay `d`。编译图也略多（`block_start`
 取遍 1..7 而非仅奇数），warmup / 显存略高，但 `warmup_compile_rtc` 会自动覆盖全部变体。
 
+### 加速：prompt（T5）缓存
+
+`_lazy_joint_video_action_rtc_stride1` 原本**每步都重跑一次 umT5-xxl 文本编码**（`encode_prompt`），
+但 prompt 在一条 task 内是固定的，且模型的 cross-attn K/V 在每个 KV 窗口首帧后就被缓存
+（`wan2_1_submodule` 里 `crossattn_cache["is_init"]`：非 init 步直接读缓存、根本不投影 `context`）。
+所以一个 wrap 周期 7 步里，prompt_embs 实际只有 wrap 那步的首帧去噪用得到，其余全是白算。
+
+改法（只动 stride-1，在 `self.language` 判定处）：新增 `self._cached_prompt_embs`，仅当
+**prompt 变了（`language is None` / `not torch.equal`）或缓存为空**时才重编，其余步直接复用。
+对结果**零精度影响**（缓存填进 crossattn 的 K/V 与重算完全一致）。要点：
+* prompt 变 → 重编；reset/warmup 会把 `self.language=None`，下次必走 `language is None` 分支强制重编，旧缓存绝不会被用。
+* `language_changed` 源自广播的 `data["text"]`，各 rank 同步翻转 → 无 collective 错位。
+* `_prepare_text_inputs` 是纯函数、`encode_prompt` 返回新 tensor 下游只读，缓存复用安全。
+
 ---
 
 ## 6. 代码位置
@@ -394,8 +408,9 @@ server 重新 `encode_image`（CLIP anchor）+ 重建 KV cache，比普通步慢
   进入的 `cf`，据此判 `rtc_next_is_wrap = cf ≥ local_attn_size-(nfpb-1)`。当 client 在 obs 里带
   `rtc_return_meta=True` 时，返回 `{"actions", "rtc_next_is_wrap"}`；否则维持返回裸 ndarray（开环
   测试 client / 旧 client 不受影响）。
-- **client**（`g1_sonic_client_rtc.py`）：维护两个估计器 `_Q`（普通）/`_Qw`（wrap，初值 `d_max` 保守）
-  → `d_normal`/`d_wrap`。收到 server 的 flag 后记在 `_next_replan_is_wrap`；下次 fire 若命中，就发**更大**
+- **client**（`g1_sonic_client_rtc.py`）：维护两个估计器 `_Q`（普通，`maxlen=6`）/`_Qw`（wrap，
+  `maxlen=3`，初值 `d_max` 保守）→ `d_normal`/`d_wrap`（各取 `max(deque)` clamp 到 `[1, d_max]`）。
+  收到 server 的 flag 后记在 `_next_replan_is_wrap`；下次 fire 若命中，就发**更大**
   的 `d_wrap`，且这一步测得的 `d_real` **只进 `_Qw`**，绝不污染 `_Q`。于是快步的 `d` 保持紧凑，尖峰
   那步单独按其真实延迟冻结，抖动被吃掉。`_infer` 同时兼容 dict / 裸 ndarray 两种返回。
 

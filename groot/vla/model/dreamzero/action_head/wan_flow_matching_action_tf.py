@@ -247,6 +247,10 @@ class WANPolicyHead(ActionHead):
         self.ys = None
         self.current_start_frame = 0
         self.language = None
+        # Cached text embedding for the stride-1 RTC path. The prompt is fixed for an
+        # episode and the model caches cross-attn K/V after the first forward, so we
+        # only re-run the (heavy) umT5-xxl text encoder when the prompt actually changes.
+        self._cached_prompt_embs = None
         self._history_buffer = []  # [(raw_last_frame, vae_latent), ...] for KV replay
 
         self.ip_rank = 0
@@ -1840,14 +1844,17 @@ class WANPolicyHead(ActionHead):
         #          previous chunk so RTC guidance stays continuous across the reset.
         new_session = False
         kv_wrap = False
+        language_changed = False
         if self.language is None:
             self.language = data["text"]
             self.current_start_frame = 0
             new_session = True
+            language_changed = True
         elif not torch.equal(self.language, data["text"]):
             self.current_start_frame = 0
             self.language = data["text"]
             new_session = True
+            language_changed = True
         elif videos.shape[2] == 1:
             self.current_start_frame = 0
             new_session = True
@@ -1860,8 +1867,20 @@ class WANPolicyHead(ActionHead):
         if new_session:
             self._rtc_prev_action_norm = None
 
-        text_inputs = self._prepare_text_inputs(data, skip_cfg=True)
-        prompt_embs = [self.encode_prompt(text, attention_mask) for text, attention_mask in text_inputs]
+        # Text embedding is a pure function of the (fixed) prompt tokens, and the model
+        # caches the cross-attn K/V after the first forward of each KV window (see
+        # crossattn_cache "is_init" in wan2_1_submodule). Re-encoding every step just
+        # re-runs the umT5-xxl text encoder for an identical result. Cache it and only
+        # re-encode when the prompt actually changes (or on the very first call).
+        # `language_changed` is derived from the broadcast data["text"], so all ranks
+        # take this branch in lockstep -- no collective desync.
+        if language_changed or self._cached_prompt_embs is None:
+            text_inputs = self._prepare_text_inputs(data, skip_cfg=True)
+            self._cached_prompt_embs = [
+                self.encode_prompt(text, attention_mask)
+                for text, attention_mask in text_inputs
+            ]
+        prompt_embs = self._cached_prompt_embs
 
         _, _, num_frames, height, width = videos.shape
         if videos.shape[2] == 4 or videos.shape[2] == 9:
