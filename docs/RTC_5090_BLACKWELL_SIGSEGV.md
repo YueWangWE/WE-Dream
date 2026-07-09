@@ -28,17 +28,7 @@
 | 主机内存 | 62GB RAM + 95GB swap（充足，非瓶颈）|
 | 对照机 | H100（sm_90）—— 同代码全程正常 |
 
-启动命令（`start.sh`，RTC 版）：
-
-```bash
-CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
-python -m torch.distributed.run --standalone --nproc_per_node=1 \
-    scripts/serve/g1_sonic_server_rtc.py \
-    --port 5000 --host 127.0.0.1 --enable-dit-cache \
-    --model-path ./checkpoints/dz_g1sonic_0422_latentpretrain/checkpoint-6000 \
-    --warmup-mode action_only \
-    --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding --fp8-kv-cache
-```
+> 启动命令见文末 **§8.6 最终启动命令**（区分 5090 / H100）。
 
 ## 2. 症状
 
@@ -298,3 +288,41 @@ PY
 # 7) 起服务（内含 ulimit -s / cache 目录 / fp8 全开 / step4 / RTC stride-1）
 bash start.sh
 ```
+
+### 8.6 最终启动命令
+
+#### 5090 / Blackwell —— 必须用新环境 `dreamzero_bw` + 下面这套（`start.sh` 原样）
+
+**那两行 `ulimit -s` / `TORCHINDUCTOR_CACHE_DIR` 是 5090 必需的**（缺 `ulimit` 会在 inductor
+编 VAE 时 SIGSEGV，见 §8.1#2）。triton 补丁由 import 自动打。直接 `conda activate dreamzero_bw && bash start.sh`，`start.sh` 内容即：
+
+```bash
+ulimit -s 1048576                                   # 1GB 栈：inductor 符号形状深递归需要
+export TORCHINDUCTOR_CACHE_DIR=$HOME/.cache/dreamzero/inductor
+
+CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
+python -m torch.distributed.run --standalone --nproc_per_node=1 \
+    scripts/serve/g1_sonic_server_rtc.py \
+    --port 5000 --host 127.0.0.1 --enable-dit-cache --include-neck \
+    --model-path ./checkpoints/dz_g1sonic_0422_latentpretrain/checkpoint-6000 \
+    --warmup-mode action_only \
+    --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding --fp8-kv-cache
+```
+
+#### H100 / sm_90 —— 旧环境 `dreamzero`，**不需要**那两行配置
+
+H100 是 sm_90，不踩 triton `sm_120a`（补丁对 sm_90 是 no-op，留着无害）、也不需要大栈 / 缓存目录。
+`conda activate dreamzero` 后直接跑纯命令即可：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
+python -m torch.distributed.run --standalone --nproc_per_node=1 \
+    scripts/serve/g1_sonic_server_rtc.py \
+    --port 5000 --host 127.0.0.1 --enable-dit-cache --include-neck \
+    --model-path ./checkpoints/dz_g1sonic_0422_latentpretrain/checkpoint-6000 \
+    --warmup-mode action_only \
+    --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding --fp8-kv-cache
+```
+
+> 区别只在最前面那两行:5090 必须加 `ulimit -s 1048576` + `TORCHINDUCTOR_CACHE_DIR`;H100 不用。
+> server 命令本身两台机器完全一样。
