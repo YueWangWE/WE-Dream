@@ -585,16 +585,32 @@ sudo fallocate -l 64G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /sw
 free -h   # Swap 应 ~95Gi。要开机自动挂载再加: echo '/swapfile2 none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-2. **checkpoint 里的组件路径指向训练集群（beegfs）**。`config.json` + `experiment_cfg/conf.yaml` 里
-   VAE / T5 / CLIP / tokenizer 的 `*_pretrained_path` 若是 `/mnt/beegfs/...`，本地不存在会触发去
-   HuggingFace 下载（或失败）。改成本地路径（本仓库已把 base 权重放在 `checkpoints/`）：
+2. **checkpoint 里的组件路径指向训练集群**。`config.json` + `experiment_cfg/conf.yaml` 里
+   VAE / T5 / CLIP / DiT 的 `*_pretrained_path` 指向训练机的绝对路径，本地不存在会触发去
+   HuggingFace 下载（或失败）。改成本地路径（本仓库已把 base 权重放在 `checkpoints/`）。
+
+   **注意前缀因训练 run 而异**，不要照抄某一个：常见的有 `/mnt/beegfs/shared/wam_models`，
+   也有 `/hfm/boqian/liboqian_data/checkpoints`（如 `dreamzero_g1_sonic_0422_2`）。**先看清实际前缀再替换**：
 
 ```bash
-CKPT=./checkpoints/dz_g1neck_pnp_pourwater_latentpretrain/checkpoint-12000
-sed -i 's#/mnt/beegfs/shared/wam_models#'"$(pwd)"'/checkpoints#g' \
+REPO=/mnt/data/weiduo/heng/DreamZero-private
+CKPT=$REPO/checkpoints/dreamzero_g1_sonic_0422_2/checkpoint-13000
+
+# (1) 先看这个 ckpt 里 *_pretrained_path 的真实前缀是什么
+grep -hE '_pretrained_path' "$CKPT/config.json" "$CKPT/experiment_cfg/conf.yaml" | sort -u
+
+# (2) 把真实前缀替换成本地 checkpoints/（下面两条覆盖两种已知前缀，按实际保留需要的一条即可）
+sed -i 's#/mnt/beegfs/shared/wam_models#'"$REPO"'/checkpoints#g;
+        s#/hfm/boqian/liboqian_data/checkpoints#'"$REPO"'/checkpoints#g' \
     "$CKPT/config.json" "$CKPT/experiment_cfg/conf.yaml"
-# 校验：本地确有 checkpoints/Wan2.1-I2V-14B-480P/{Wan2.1_VAE.pth,models_t5_*,models_clip_*} 和 checkpoints/umt5-xxl/
+
+# (3) 校验：替换后路径应落在本地且文件存在
+grep -hE '_pretrained_path' "$CKPT/config.json" | sort -u
+ls checkpoints/Wan2.1-I2V-14B-480P/{Wan2.1_VAE.pth,models_t5_umt5-xxl-enc-bf16.pth,models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth}
 ```
+
+   > 用绝对路径 `$REPO` 而非 `$(pwd)`，避免不在仓库根目录执行时替换出错。`config.json` 里的
+   > `resume_path: ./checkpoints/...` 是相对路径、与 base 权重无关，无需改动。
 
 3. **systemd-oomd 会基于内存压力提前 SIGKILL**（Ubuntu 桌面默认开）。加载换页时压力高，进程会**无
    traceback 地突然消失**。逐 shard assign 把峰值降到 ~86GB 后，实测**不再触发**；若你的机器 RAM 更小
