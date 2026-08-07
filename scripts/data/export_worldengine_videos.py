@@ -148,7 +148,9 @@ def _ffmpeg_obu_to_mp4(
         dec = []  # remux: no decode
         vargs = ["-c", "copy"]
     else:
-        vargs = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, "-crf", str(crf)]
+        # -g 30: x264 默认 keyint=250，超长 episode 在这么大的 GOP 下会让 decord
+        # 随机 seek 时耗尽内部 skip 重试上限并静默返回错帧（训练取帧时命中）。
+        vargs = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, "-crf", str(crf), "-g", "30"]
         if threads and threads > 0:
             vargs += ["-threads", str(threads)]
         if scale_width and scale_width > 0:

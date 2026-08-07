@@ -621,6 +621,9 @@ def _ffmpeg_write_h264(frames_bgr: list[np.ndarray], out: Path, fps: float, h: i
         "-pix_fmt", "yuv420p",
         "-preset", "fast",
         "-crf", "23",
+        # x264 默认 keyint=250。超过约 1.1 万帧的 episode 在这么大的 GOP 下会让
+        # decord 随机 seek 时耗尽内部 skip 重试上限，静默返回错帧（训练取帧时命中）。
+        "-g", "30",
         "-threads", "2",
         "-f", "mp4",  # explicit output format (needed when filename has .tmp suffix)
         str(out),
@@ -695,6 +698,8 @@ def _ffmpeg_write_h264_from_jpegs(
         "-pix_fmt", "yuv420p",
         "-preset", "fast",
         "-crf", "23",
+        # 同 _ffmpeg_write_h264：小 GOP 以避免 decord 在超长 episode 上 seek 失败
+        "-g", "30",
         "-threads", "2",
         "-f", "mp4",
         str(out),
