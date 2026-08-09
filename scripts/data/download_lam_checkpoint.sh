@@ -39,28 +39,30 @@ ENV_PYTHON=${PYTHON:-/mnt/beegfs/scratch/boqianli/envs/dreamzero/bin/python}
 PYTHON=$(command -v python3 2>/dev/null || echo "python3")
 if [[ -x "$ENV_PYTHON" ]]; then PYTHON="$ENV_PYTHON"; fi
 
+# huggingface_hub freezes HF_ENDPOINT / HF_HOME into module constants at import
+# time, so both must be in the environment before python starts -- setting them
+# from inside the script would be a silent no-op.
+_SHARED_CACHE=/mnt/beegfs/shared/huggingface_cache
+if [[ -z "${HF_HOME:-}" && -d "$_SHARED_CACHE" ]]; then
+    export HF_HOME="$_SHARED_CACHE"
+fi
+export HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
+
 echo "Downloading $HF_REPO/$HF_FILE  ->  $DEST_FILE"
-echo "Using Python: $PYTHON"
+echo "Using Python:  $PYTHON"
+echo "HF endpoint:   $HF_ENDPOINT"
 
 "$PYTHON" - <<EOF
-from huggingface_hub import hf_hub_download
-import os, shutil
+import os
+from huggingface_hub import constants, hf_hub_download
 
-token = os.environ.get("HF_TOKEN") or None
-_shared = "/mnt/beegfs/shared/huggingface_cache"
-cache = (os.environ.get("HF_HOME")
-         or (_shared if os.path.isdir(_shared) else os.path.expanduser("~/.cache/huggingface")))
-os.environ.setdefault("HF_HOME", cache)
-# Domestic mirror when the node can't reach huggingface.co directly:
-#   HF_ENDPOINT=https://hf-mirror.com bash scripts/data/download_lam_checkpoint.sh
-os.environ.setdefault("HF_ENDPOINT", os.environ.get("HF_ENDPOINT", "https://huggingface.co"))
-print(f"HF endpoint: {os.environ['HF_ENDPOINT']}")
-
-print(f"HF cache: {os.environ['HF_HOME']}")
+# Print what the library actually resolved, not what we hoped it would use.
+print(f"HF cache:      {constants.HF_HOME}")
+print(f"HF endpoint:   {constants.ENDPOINT}")
 path = hf_hub_download(
     repo_id="$HF_REPO",
     filename="$HF_FILE",
-    token=token,
+    token=os.environ.get("HF_TOKEN") or None,
     local_dir="$DEST_DIR",
 )
 print(f"Downloaded to: {path}")
