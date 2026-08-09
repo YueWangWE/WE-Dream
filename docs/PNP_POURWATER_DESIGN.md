@@ -39,7 +39,7 @@
 | `pickplace_1`, `pickplace_2` | 8 个 pick-place 组合混在一起 | ~81 |
 | `pourwater_1/2/3` | 4 个 pour 组合 + 24 条 reasoning 混在一起 | ~109 |
 
-需要按 §3 的 12 个组合**手动分到子文件夹**,文件夹名 = mapping 的 key。
+需要按 §3.4 **手动分到 17 个子文件夹**,文件夹名 = mapping 的 key。
 
 - **8 个 PnP 组合**(目标←物体,固定用手):
   - 绿碗 ← 葡萄 / 西红柿 (左手)
@@ -202,6 +202,8 @@ Pour:  grasp the {object} and pour the water into the {target}
   - 跨类别(叠加 §6.1):对**盒子**做空间选择而非瓶子
 
 ### L2 原语组合(跨任务,off-diagonal)
+- **L2 判据 = 重组出一条训练没出现过的"新运动轨迹"**。把已知动作套到**新物体**上(轨迹不变、也不难)
+  那是 **L1-B**,不算 L2。例:"横抓薯片再 place" = 新手臂轨迹 = L2;"扔一个新物体" = 同轨迹换物体 = L1-B。
 - **改什么**:抓取原语(grasp 横 / pick up 竖)× 操作原语(place / pour)走训练没有的两格。
 - **强度分级**:
 
@@ -261,15 +263,52 @@ Pour:  grasp the {object} and pour the water into the {target}
 
 ## 7. 落地
 
-1. 按 §3.4 把 episode 分到 12 个 `pp_*` / `pw_*` 文件夹(24 reasoning 并进对应 `pw_*`)。
-2. 用 mapping 跑多任务转换(详见 G1_SONIC_GUIDE.md §Step B-multi):
+1. 按 §3.4 把 episode 分到 **17 个子文件夹**:
+   - 80 条单物体 → 8 个 `pp_*` + 4 个 `pw_*_{容器}`;
+   - 24 条 reasoning,**每条放两份**:名字选择并进对应 `pw_*_{容器}`;front 角的再复制一份进 `pw_spatial_*`。
+2. 跑多任务转换(数据含 neck,用 `INCLUDE_NECK=1`):
 
    ```bash
-   INPUT_ROOT=./data/pnp_pourwater \
-   OUTPUT_ROOT=./data/g1_sonic_lerobot_pnp_pourwater \
-   MAPPING_JSON=./scripts/data/pnp_pourwater_multitask_mapping.json \
-   bash scripts/data/convert_g1_sonic_multitask.sh
+   bash scripts/data/run_convert_pnp_pourwater.sh smoke   # 先冒烟(每子任务 1 条)
+   bash scripts/data/run_convert_pnp_pourwater.sh         # 全量
    ```
 
-   - 是否含 neck:按数据实际字段决定要不要 `INCLUDE_NECK=1`(见 G1_SONIC_GUIDE.md §1)。
-3. L2 / 各层级测试**只在真机**进行,不生成数据集。
+   该脚本已写死 INPUT/OUTPUT/MAPPING + `INCLUDE_NECK=1`,等价于手动跑 `convert_g1_sonic_multitask.sh`
+   (详见 G1_SONIC_GUIDE.md §Step B-multi)。
+3. 训练支持 ZeRO-3 与 FSDP2 后端。
+4. L2 / 各层级测试**只在真机**进行,不生成数据集。
+
+---
+
+## 8. 扩展任务:移动扔垃圾(规划,未采集)
+
+设计为与 pnp_pourwater **共享物体/场景/embodiment**,新增**第 3 个操作原语 `throw`** + **locomotion(转向+走)**。
+
+### 8.1 关键约束 → 方向必须进指令(与"用手"相反)
+- 移动:**抓到垃圾后看不到桶、左右未知** → 方向**不是**视觉可恢复的。按判据(只有指令能定的才进指令),
+  **方向必须进指令**。这和 pnp 的"用手不进指令"相反——区别在于:用手时物体可见(视觉能定),
+  这里桶不可见(视觉定不了)。
+- 这反而是**最干净的指令跟随轴**:同场景翻指令 left↔right → 动作翻转,零捷径。
+- 模板:`{pick up|grasp} the {object} and throw it into the trash can on the {left|right}`
+- 分类:**不靠语义**("哪个是垃圾"模型理解不了),按**名字/位置**点名物体(同 pnp/pour)。
+- 单桶。
+
+### 8.2 让"方向"真正 load-bearing(case-B)
+同物体、同起始摆位,**左桶 / 右桶各录一遍**,指令分别 left/right → 方向与一切视觉线索解耦,只能靠指令。
+避免"物体→方向"的固定绑定(否则模型用物体身份绕过指令)。
+
+### 8.3 L2(轨迹级重组,不是换物体)
+- **L2-1 抓取朝向 × 操作**:throw **只用单一抓取朝向训**(如垃圾物都竖抓)→ `横抓 + throw` 等
+  off-diagonal = 新手臂轨迹 = L2。
+- **L2-2 移动 × {place / pour}**(移动任务独有的大红利):locomotion **只在 throw 训练出现、只配 throw**;
+  pnp/pour 全是原地的。测试时把"移动"接到 place/pour 上(走过去再放/倒)= **新的全身轨迹** = L2,且真难。
+
+### 8.4 采集规则
+- **用手:全部右手,不区分**。手不进指令,固定右手去掉混淆 → 左右差异**只来自转身(locomotion)**,
+  把方向轴干净隔离在走位上;不需要 bimanual。
+- `throw` 只训**垃圾专属物体(与 pnp/pour 不同的一批)** + **单一抓取朝向**(留 L2-1)。
+  用不同物体:既给 throw 自己的 L1-B,又保住 pnp/pour 物体的"动作纯净"。
+- **locomotion 只配 throw,绝不训"移动+place/pour"**(留 L2-2)。
+- pnp/pour 物体**保持只 place / 只 pour(动作纯净,不进 throw 训练)** → 它们正是 **L2-2 的测试素材**:
+  "走过去把葡萄放进碗"里那个葡萄从没被搬动过,所以移动+place 才是新轨迹。**共享物体服务 L2-2,不只 L1-B。**
+- 桶位置/距离变化留 **L1-A**;方向 seed `left/right`,新方向词(`front/behind`、`the far one`)留泛化测试。

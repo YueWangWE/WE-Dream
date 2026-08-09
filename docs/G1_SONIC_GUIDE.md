@@ -52,6 +52,50 @@ data/pour_water/
 └── demonstration_.../
 ```
 
+### 1.1 neck 数据的 sign 约定（SlimeVR / Pico 混采必读）
+
+用 **SlimeVR** 和 **Pico** 两种身体源采集 neck 数据时，`realsense_server.py` 里的
+`NECK_YAW_SIGN` / `NECK_PITCH_SIGN` 设的是**相反**的两套：
+
+| 身体源 | `NECK_YAW_SIGN` | `NECK_PITCH_SIGN` |
+|---|---|---|
+| Pico | `+1` | `-1` |
+| SlimeVR | `-1` | `+1` |
+
+这会导致两种源采的 `actions['neck']` 约定相反，**混采前必须先统一**，否则训练时
+neck 动作自相矛盾。原因在于录制管线里两个字段来源不同：
+
+- `actions['neck']` ← 端口 5570（publisher 原始输出，**sign 之前**）。所以 sign 配置
+  **不影响**它的数值，但 SlimeVR / Pico 的 publisher 坐标系本身相反，导致两源录下来的
+  action 在 **yaw 和 pitch 上都反号**。
+- `states['neck']` ← 端口 5560（电机 present-position readback，**sign 之后**）。两种源
+  都把电机调成「跟着头正确转」，所以 state 的物理朝向**两源本来就一致**。
+
+**判别方法**：同一 episode 内算 `actions['neck']` 与 `states['neck']` 各分量的相关性符号：
+
+| 来源 | `corr(act_yaw, st_yaw)` | `corr(act_pitch, st_pitch)` |
+|---|---|---|
+| Pico | `+` | `-` |
+| SlimeVR | `-` | `+` |
+
+**统一做法（推荐对齐到 Pico 约定）**：
+
+- **SlimeVR 数据**：把 `actions['neck']` 整条向量取负（yaw、pitch **都 ×(−1)**）。
+- **Pico 数据**：不动。
+- **所有 `states['neck']`**：不动（两源已一致）。
+- **推理侧零改动**：部署时 `g1_sonic_client.py` 的 neck action 经端口 5570 进
+  `realsense_server.py`，由其固定 sign（保持 Pico 的 `+1/-1`）驱动电机。训练 action 既已
+  统一到 Pico 约定，部署时**不要改** `realsense_server.py` 的 sign。
+
+> 注意：是否需要取负**只看实际 sign 配置**，不要只看文件夹名。曾出现过文件夹未带
+> `slimevr` 后缀、但数据其实是 SlimeVR 约定的情况（用上面的 corr 判别法复核）。
+
+处理前先备份再原地改 `actions['neck']`，并验证修正后所有数据集统一为
+`corr(act_yaw,st_yaw)>0 且 corr(act_pitch,st_pitch)<0`。例如 `data/0628/` 那批就是按
+文件夹名含 `slimevr` 分组、对 SlimeVR 组的 `actions['neck']` 取负完成统一的
+（备份在 `data/0628/neck_action_backup_slimevr.tar.gz`，已处理目录留有
+`.neck_action_negated` 标记防重复执行）。
+
 ---
 
 ## 2. 脚本清单与职责
