@@ -22,6 +22,7 @@
 #   CHECKERS        parallel existence/size checks.              64
 #   MIN_FREE_TB     abort before a pass if free space < this.    1
 #   MAX_RETRIES     retry passes on non-zero rclone exit.        100
+#   SKIP_PROBE      1 = skip the slow up-front 'rclone size'.    0
 #   RCLONE          path to rclone binary (auto-detected).       which rclone
 #   R2_CRED_FILE    json with access_key_id/secret/endpoint.     ./docs/r2.txt if present
 #
@@ -49,9 +50,9 @@ fi
 
 # ---- rclone binary --------------------------------------------------------
 RCLONE="${RCLONE:-$(command -v rclone 2>/dev/null)}"
-# Fall back to the beegfs copy if this server has it mounted.
-[ -z "${RCLONE}" ] && [ -x /mnt/beegfs/scratch/boqianli/bin/rclone ] \
-    && RCLONE=/mnt/beegfs/scratch/boqianli/bin/rclone
+# Fall back to a per-user install that may not be on PATH (non-login shells).
+[ -z "${RCLONE}" ] && [ -x "$HOME/.local/bin/rclone" ] \
+    && RCLONE="$HOME/.local/bin/rclone"
 if [ -z "${RCLONE}" ] || [ ! -x "${RCLONE}" ]; then
     echo "ERROR: rclone not found. Install it:  curl https://rclone.org/install.sh | sudo bash" >&2
     echo "       or download a static build from https://rclone.org/downloads/ and set RCLONE=/path/to/rclone" >&2
@@ -95,9 +96,15 @@ echo "transfers: ${TRANSFERS}  checkers: ${CHECKERS}"
 echo "free now : $(free_tb) TB   (abort floor ${MIN_FREE_TB} TB)"
 echo "==================================================================="
 
-# Quick reachability + size probe (non-fatal).
-echo "[probe] remote size (this can take a minute on a large prefix)..."
-"${RCLONE}" size "${R2_REMOTE}" 2>/dev/null || echo "  (size probe failed -- continuing anyway)"
+# Reachability + size probe (non-fatal). 'rclone size' has to enumerate every
+# object, which on batch_0605 takes several minutes and looks like a hang before
+# a single byte is transferred -- set SKIP_PROBE=1 to go straight to the copy.
+if [ "${SKIP_PROBE:-0}" = 1 ]; then
+    echo "[probe] skipped (SKIP_PROBE=1)."
+else
+    echo "[probe] remote size (several minutes on a large prefix; SKIP_PROBE=1 to skip)..."
+    "${RCLONE}" size "${R2_REMOTE}" 2>/dev/null || echo "  (size probe failed -- continuing anyway)"
+fi
 
 # ---- resumable retry loop -------------------------------------------------
 attempt=0
