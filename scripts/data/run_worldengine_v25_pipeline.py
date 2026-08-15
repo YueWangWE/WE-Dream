@@ -152,7 +152,12 @@ def main() -> None:
                     "--transfers", str(args.transfers),
                     "--multi-thread-streams", str(args.multi_thread),
                     "--buffer-size", "64M", "--retries", "5", "--low-level-retries", "20",
-                    "--stats", "60s", "--stats-one-line"],
+                    # rclone logs stats at INFO, which the default NOTICE level
+                    # discards -- without this the download log holds nothing but
+                    # the startup banner and a multi-hour batch looks identical to
+                    # a hung one. Raising the stats level (rather than -v) keeps
+                    # the per-file spam out.
+                    "--stats", "60s", "--stats-one-line", "--stats-log-level", "NOTICE"],
                    env=env, log_path=logs / f"batch{bi:05d}_download.log")
 
     pending: dict[int, threading.Thread] = {}
