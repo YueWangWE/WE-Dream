@@ -123,7 +123,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output_keys", default="",
                    help="Optional newline-separated list of distinct OSS keys to download.")
     p.add_argument("--report_json", default="",
-                   help="Funnel report path. Default: <output_jsonl stem>_manifest_report.json")
+                   help="Funnel report path. Default: <output_jsonl stem>_summary.json, "
+                        "which is the name finalize_delivery_new.py globs for step 1.")
     p.add_argument("--assumed_fps", type=float, default=30.0,
                    help="Only used to convert frame counts to hours in the report.")
     return p.parse_args()
@@ -303,7 +304,7 @@ def main() -> None:
         "long_episodes_ge_11000_frames": sum(1 for r in kept if r["num_frames"] >= 11000),
     }
     rp = Path(args.report_json) if args.report_json else out.with_name(
-        out.stem + "_manifest_report.json")
+        out.stem + "_summary.json")
     rp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # --- console ------------------------------------------------------------

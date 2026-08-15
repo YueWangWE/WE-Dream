@@ -29,11 +29,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
+
+# decord aborts with "takes too long to retrieve last few frames" once it burns
+# through this many retries reaching EOF. The default 10240 is below our episode
+# lengths (19% exceed 11000 frames) and is reached under filesystem or CPU
+# contention rather than because anything is wrong with the file -- the same
+# failure the training scripts already guard against (DECORD_EOF_RETRY_MAX
+# =40960/100000 there). Matching them here keeps verification from reporting
+# spurious failures on perfectly good long clips.
+os.environ.setdefault("DECORD_EOF_RETRY_MAX", "40960")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -223,9 +233,13 @@ def main() -> None:
     bad = [r for r in results if not r["ok"]]
     bad_px = [r for r in pixel_results if not r["ok"]]
     report = {
+        # finalize_delivery_new.py treats a report without a `passed` key as a
+        # pure statistics dump and lets it through, so this key is what makes a
+        # failure actually block the delivery gate.
+        "passed": not (bad or bad_px),
         "level": args.level,
         "checked": len(results),
-        "passed": len(results) - len(bad),
+        "num_passed": len(results) - len(bad),
         "failed": len(bad),
         "pixel_checked": len(pixel_results),
         "pixel_failed": len(bad_px),
@@ -247,7 +261,7 @@ def main() -> None:
         Path(args.report_json).write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print(f"\n通过 {report['passed']:,}/{report['checked']:,}")
+    print(f"\n通过 {report['num_passed']:,}/{report['checked']:,}")
     for k, label in (("gop_max", "最大 GOP（须 <=30）"),
                      ("pts_max_err_s", "PTS 与 idx/30 最大偏差（秒）"),
                      ("seek_max_diff", "随机 seek 与顺序读的最大像素差（须 ~0）")):
