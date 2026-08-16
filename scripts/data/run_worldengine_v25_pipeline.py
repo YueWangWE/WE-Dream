@@ -35,6 +35,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -64,13 +65,52 @@ def oss_env(cred_csv: str) -> dict[str, str]:
     return env
 
 
-def run(cmd: list[str], env: dict[str, str] | None = None, log_path: Path | None = None) -> int:
+RC_TIMEOUT = 124  # same convention as coreutils timeout(1)
+
+
+def run(cmd: list[str], env: dict[str, str] | None = None, log_path: Path | None = None,
+        timeout: float | None = None) -> int:
+    """Run a child to completion, killing its whole process group on timeout.
+
+    Every stage here can wedge without dying. Observed twice in the full run:
+    a pool worker blocks on a cachefs read that never returns, the parent's
+    join() waits on it forever, and the node goes silent for 8-9 hours while
+    Slurm still reports RUNNING and nothing lands in any log. A timeout turns
+    that silent stall into an ordinary failed batch that the caller can retry.
+
+    ``subprocess.run(timeout=)`` only kills the direct child, which would leave
+    the ffmpeg grandchildren running -- they keep writing output long after we
+    think the batch is dead. Hence a new session per child and a signal to the
+    entire group.
+    """
+    def _wait(proc: subprocess.Popen) -> int:
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(os.getpgid(proc.pid), sig)
+                except ProcessLookupError:
+                    break
+                try:
+                    proc.wait(timeout=15)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            return RC_TIMEOUT
+
     if log_path:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as f:
             f.write(f"\n$ {' '.join(cmd)}\n")
-            return subprocess.run(cmd, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
-    return subprocess.run(cmd, env=env).returncode
+            f.flush()
+            proc = subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+            rc = _wait(proc)
+            if rc == RC_TIMEOUT:
+                f.write(f"\n[pipeline] killed after {timeout:.0f}s timeout\n")
+            return rc
+    return _wait(subprocess.Popen(cmd, env=env, start_new_session=True))
 
 
 def parse_args() -> argparse.Namespace:
@@ -101,6 +141,13 @@ def parse_args() -> argparse.Namespace:
                    help="mp4 output subdirectories; 235k files in one dir is slow here.")
     p.add_argument("--crf", type=int, default=23)
     p.add_argument("--preset", default="veryfast")
+    # Stages hang rather than crash (see run()). Observed norms per batch:
+    # download 40-60 min, index 1-2 min, export 5-15 min. These caps are
+    # deliberately several times the norm -- a slow batch under contention must
+    # not be killed; the point is only to break out of an infinite wait.
+    p.add_argument("--timeout_download_min", type=float, default=240)
+    p.add_argument("--timeout_index_min", type=float, default=60)
+    p.add_argument("--timeout_export_min", type=float, default=180)
     p.add_argument("--keep_mcaps", action="store_true",
                    help="Do not delete source mcaps after export (needs the full 166 TiB).")
     p.add_argument("--max_batches", type=int, default=0, help="Stop after N batches (smoke test).")
@@ -158,7 +205,8 @@ def main() -> None:
                     # a hung one. Raising the stats level (rather than -v) keeps
                     # the per-file spam out.
                     "--stats", "60s", "--stats-one-line", "--stats-log-level", "NOTICE"],
-                   env=env, log_path=logs / f"batch{bi:05d}_download.log")
+                   env=env, log_path=logs / f"batch{bi:05d}_download.log",
+                   timeout=args.timeout_download_min * 60)
 
     pending: dict[int, threading.Thread] = {}
     dl_rc: dict[int, int] = {}
@@ -245,10 +293,13 @@ def main() -> None:
                   "--manifest", args.manifest, "--mcap_root", str(mcap_root),
                   "--output_dir", str(index_dir), "--keys_file", str(kf),
                   "--num_workers", "32", "--prefix", pre, "--allow_missing"],
-                 log_path=logs / f"batch{bi:05d}_index.log")
+                 log_path=logs / f"batch{bi:05d}_index.log",
+                 timeout=args.timeout_index_min * 60)
         if rc != 0:
-            log(f"batch {bi}: index FAILED, skipping")
-            (state_dir / f"batch{bi:05d}.failed").write_text("index\n")
+            why = "index TIMED OUT" if rc == RC_TIMEOUT else "index FAILED"
+            log(f"batch {bi}: {why}, skipping")
+            (state_dir / f"batch{bi:05d}.failed").write_text(
+                "index-timeout\n" if rc == RC_TIMEOUT else "index\n")
             continue
 
         seg_file = index_dir / f"{pre}segments_validated.jsonl"
@@ -260,10 +311,13 @@ def main() -> None:
                   "--num_workers", str(workers), "--threads", str(args.export_threads),
                   "--scale_width", str(args.scale_width), "--crf", str(args.crf),
                   "--preset", args.preset, "--buckets", str(args.buckets), "--resume"],
-                 log_path=logs / f"batch{bi:05d}_export.log")
+                 log_path=logs / f"batch{bi:05d}_export.log",
+                 timeout=args.timeout_export_min * 60)
         if rc != 0:
-            log(f"batch {bi}: export FAILED, keeping mcaps for inspection")
-            (state_dir / f"batch{bi:05d}.failed").write_text("export\n")
+            why = "export TIMED OUT" if rc == RC_TIMEOUT else "export FAILED"
+            log(f"batch {bi}: {why}, keeping mcaps for inspection")
+            (state_dir / f"batch{bi:05d}.failed").write_text(
+                "export-timeout\n" if rc == RC_TIMEOUT else "export\n")
             continue
 
         # The exporter already verified frame counts per mp4 and only indexed
