@@ -113,6 +113,23 @@ def run(cmd: list[str], env: dict[str, str] | None = None, log_path: Path | None
     return _wait(subprocess.Popen(cmd, env=env, start_new_session=True))
 
 
+def run_stage(name: str, bi: int, cmd: list[str], log_path: Path, timeout: float) -> int:
+    """Run one batch stage, retrying once if it wedges rather than fails.
+
+    The hangs are transient, not data-dependent: a batch that wedged a node for
+    hours went through in about a minute when another job picked it up later.
+    So a wedge should cost one retry, not the batch -- skipping it would leave
+    ~240 segments missing and only a ``.failed`` file to notice it by.
+
+    A genuine non-zero exit is not retried; that one really is the data.
+    """
+    rc = run(cmd, log_path=log_path, timeout=timeout)
+    if rc != RC_TIMEOUT:
+        return rc
+    log(f"batch {bi}: {name} wedged past {timeout / 60:.0f}min, killed it; retrying once")
+    return run(cmd, log_path=log_path, timeout=timeout)
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Batched streaming pipeline for the v25 delivery.",
@@ -289,14 +306,14 @@ def main() -> None:
 
         kf = state_dir / f"batch{bi:05d}_keys.txt"
         pre = f"node{args.node_id:03d}_batch{bi:05d}_"
-        rc = run([sys.executable, str(HERE / "index_worldengine_v25.py"),
-                  "--manifest", args.manifest, "--mcap_root", str(mcap_root),
-                  "--output_dir", str(index_dir), "--keys_file", str(kf),
-                  "--num_workers", "32", "--prefix", pre, "--allow_missing"],
-                 log_path=logs / f"batch{bi:05d}_index.log",
-                 timeout=args.timeout_index_min * 60)
+        rc = run_stage("index", bi,
+                       [sys.executable, str(HERE / "index_worldengine_v25.py"),
+                        "--manifest", args.manifest, "--mcap_root", str(mcap_root),
+                        "--output_dir", str(index_dir), "--keys_file", str(kf),
+                        "--num_workers", "32", "--prefix", pre, "--allow_missing"],
+                       logs / f"batch{bi:05d}_index.log", args.timeout_index_min * 60)
         if rc != 0:
-            why = "index TIMED OUT" if rc == RC_TIMEOUT else "index FAILED"
+            why = "index TIMED OUT twice" if rc == RC_TIMEOUT else "index FAILED"
             log(f"batch {bi}: {why}, skipping")
             (state_dir / f"batch{bi:05d}.failed").write_text(
                 "index-timeout\n" if rc == RC_TIMEOUT else "index\n")
@@ -304,17 +321,17 @@ def main() -> None:
 
         seg_file = index_dir / f"{pre}segments_validated.jsonl"
         workers = args.export_workers or max((os.cpu_count() or 8) // args.export_threads, 1)
-        rc = run([sys.executable, str(HERE / "export_worldengine_v25_segments.py"),
-                  "--segments_jsonl", str(seg_file), "--mcap_root", str(mcap_root),
-                  "--output_dir", args.output_dir,
-                  "--output_index_jsonl", str(index_dir / f"{pre}mp4_index.jsonl"),
-                  "--num_workers", str(workers), "--threads", str(args.export_threads),
-                  "--scale_width", str(args.scale_width), "--crf", str(args.crf),
-                  "--preset", args.preset, "--buckets", str(args.buckets), "--resume"],
-                 log_path=logs / f"batch{bi:05d}_export.log",
-                 timeout=args.timeout_export_min * 60)
+        rc = run_stage("export", bi,
+                       [sys.executable, str(HERE / "export_worldengine_v25_segments.py"),
+                        "--segments_jsonl", str(seg_file), "--mcap_root", str(mcap_root),
+                        "--output_dir", args.output_dir,
+                        "--output_index_jsonl", str(index_dir / f"{pre}mp4_index.jsonl"),
+                        "--num_workers", str(workers), "--threads", str(args.export_threads),
+                        "--scale_width", str(args.scale_width), "--crf", str(args.crf),
+                        "--preset", args.preset, "--buckets", str(args.buckets), "--resume"],
+                       logs / f"batch{bi:05d}_export.log", args.timeout_export_min * 60)
         if rc != 0:
-            why = "export TIMED OUT" if rc == RC_TIMEOUT else "export FAILED"
+            why = "export TIMED OUT twice" if rc == RC_TIMEOUT else "export FAILED"
             log(f"batch {bi}: {why}, keeping mcaps for inspection")
             (state_dir / f"batch{bi:05d}.failed").write_text(
                 "export-timeout\n" if rc == RC_TIMEOUT else "export\n")
