@@ -70,8 +70,24 @@ for d in sorted((work / "state").glob("node*")):
     newest = max(newest, last)
 
 # --- 物理主机与 CPU 负载（卡死判据的另一半）-----------------------------------
-hostname, load = {}, {}
+hostname, load, total_by_node, finished = {}, {}, {}, set()
 if job:
+    # 每节点的总批数只有作业自己知道（取决于分片），从它的启动行里取。
+    # 少了这个就会把**干完活的节点**判成卡死：它不再写文件、负载归零，
+    # 和真卡死一模一样。跑到收尾阶段会满屏误报。
+    slog = Path(f"/mnt/cachefs/boqianli/slurm_logs/we25_pipe-{job}.out")
+    if slog.exists():
+        import re
+        try:
+            for ln in slog.read_text(errors="replace").splitlines():
+                m = re.search(r"node (\d+)/\d+:.*?(\d+) batches", ln)
+                if m:
+                    total_by_node[f"node{int(m.group(1)):03d}"] = int(m.group(2))
+                m = re.search(r"node (\d+) finished", ln)
+                if m:
+                    finished.add(f"node{int(m.group(1)):03d}")
+        except OSError:
+            pass
     hl = sh(["scontrol", "show", "hostnames",
              sh(["squeue", "-j", job, "-h", "-o", "%N"]).strip()]).split()
     for i, h in enumerate(hl):
@@ -109,15 +125,20 @@ if recent:
     print(f"速率  {rate:.1f} 批/小时{C['d']}(近1h){C['0']}   剩余 {left} 批"
           f"   {C['y']}ETA ≈ {left / rate:.1f} 小时{C['0']}")
 
-print(f"\n{'节点':<8}{'主机':<11}{'完成':>5}{'最后写入':>11}{'负载':>8}  状态")
+print(f"\n{'节点':<8}{'主机':<11}{'完成':>7}{'最后写入':>11}{'负载':>8}  状态")
 stuck = []
 for name, (n_done, last, _segs) in nodes.items():
     h = hostname.get(name, "-")
     ld = load.get(h)
     quiet = (now - last) / 60 if last else 9e9
     ago = f"{quiet:.0f}分钟前" if quiet < 90 else f"{quiet/60:.1f}小时前"
+    tot = total_by_node.get(name)
+    n_txt = f"{n_done}/{tot}" if tot else str(n_done)
     if h == "-":                      # 不在当前作业里（历史遗留目录）
         tag, col = "不在本作业", C["d"]
+    elif name in finished or (tot and n_done >= tot):
+        # 干完了就会安静下来，负载也归零 —— 这不是卡死。
+        tag, col = "✓ 收工", C["g"]
     elif quiet > stale_min and (ld is not None and ld < 1.0):
         tag, col = "⚠ 卡死", C["r"]
         stuck.append((name, h, quiet))
@@ -126,7 +147,7 @@ for name, (n_done, last, _segs) in nodes.items():
     else:
         tag, col = "OK", C["g"]
     lds = f"{ld:.1f}" if ld is not None else "-"
-    print(f"{col}{name:<8}{h:<11}{n_done:>5}{ago:>11}{lds:>8}  {tag}{C['0']}")
+    print(f"{col}{name:<8}{h:<11}{n_txt:>7}{ago:>11}{lds:>8}  {tag}{C['0']}")
 
 # --- 需要人工处理的东西 -------------------------------------------------------
 failed = list((work / "state").glob("node*/*.failed"))
