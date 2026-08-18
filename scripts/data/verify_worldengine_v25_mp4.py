@@ -190,7 +190,16 @@ def parse_args() -> argparse.Namespace:
                         "sampling misses it easily.")
     p.add_argument("--probes", type=int, default=12, help="Random seek probes per episode.")
     p.add_argument("--num_workers", type=int, default=16)
-    p.add_argument("--threads", type=int, default=2, help="decord threads per episode.")
+    p.add_argument("--threads", type=int, default=0,
+                   help="decord threads per episode. 0 = decord's own default, which "
+                        "is what the training dataloader uses (it passes no "
+                        "video_backend_kwargs). Do not lower this: decord aborts a "
+                        "seek's frame-skip after a fixed number of unproductive "
+                        "attempts and hands back whatever frame it stopped on, so "
+                        "starving the decoder of threads manufactures wrong frames "
+                        "that training would never see. Measured on the same 2,000 "
+                        "episodes: threads=1 -> 1983 pass, 2 -> 1995, 8 and 0 -> "
+                        "2000 pass with max pixel diff 0.0.")
     p.add_argument("--report_json", default="")
     p.add_argument("--seed", type=int, default=0)
     return p.parse_args()
