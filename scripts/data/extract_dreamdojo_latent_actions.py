@@ -118,6 +118,14 @@ def parse_args() -> argparse.Namespace:
         "Skips episodes already present in the output file.",
     )
     parser.add_argument(
+        "--drop_corrupt_parts",
+        action="store_true",
+        help="Delete unreadable part files instead of refusing to merge. A part is "
+        "written whole after each episode, so a truncated one can only come from "
+        "the process being killed mid-write, and --resume already redid that "
+        "episode into a later part. Safe once a full resume pass has completed.",
+    )
+    parser.add_argument(
         "--stride",
         type=int,
         default=None,
@@ -656,6 +664,46 @@ def main() -> None:
                 src = str(ep_df[src_col].iloc[0])
                 yield ep_uid, src, n, stride
 
+    def _merge_parts() -> None:
+        """Concatenate the per-episode part files into the final shard parquet.
+
+        A part is written whole at each episode boundary, so an unreadable one can
+        only be a process killed mid-write -- and --resume, which skips parts it
+        cannot read, has already redone that episode into a later part. Dropping
+        it therefore loses nothing, but do it loudly: bailing out here with a
+        clear message beats writing a silently short shard parquet that Step 4
+        would happily consume.
+        """
+        part_files = sorted(parts_dir.glob("part_*.parquet"))
+        if not part_files:
+            return
+        tables: list[Any] = []
+        corrupt: list[Path] = []
+        for pf in part_files:
+            try:
+                tables.append(pq.read_table(pf))
+            except Exception as exc:  # noqa: BLE001
+                corrupt.append(pf)
+                print(f"[merge] unreadable part {pf.name}: {type(exc).__name__}: {exc}")
+        if corrupt:
+            if not args.drop_corrupt_parts:
+                raise RuntimeError(
+                    f"{len(corrupt)} unreadable part file(s) under {parts_dir}. "
+                    f"They are leftovers from an interrupted run and their episodes "
+                    f"have been redone; re-run this shard with --resume "
+                    f"--drop_corrupt_parts to clear them and merge."
+                )
+            for pf in corrupt:
+                pf.unlink()
+                print(f"[merge] dropped truncated part {pf.name}")
+        if not tables:
+            return
+        merged = pa.concat_tables(tables)
+        pq.write_table(merged, str(out_pq))
+        n_eps = len(merged.column("episode_uid").unique())
+        print(f"[merge] {len(tables)} parts -> {out_pq} "
+              f"({merged.num_rows:,} rows, {n_eps:,} episodes)")
+
     # Count episodes for progress bar (lightweight: just count, don't store).
     print("[stage] counting episodes...")
     total_eps = 0
@@ -664,7 +712,11 @@ def main() -> None:
     if total_eps == 0:
         print("[extract_dreamdojo_latent_actions] no episodes to process.")
         if done_eps:
-            print("[resume] all episodes already extracted.")
+            # Still merge: a resumed run whose last episode finished just before
+            # the process died would otherwise never produce the shard parquet,
+            # leaving the work stranded in parts/ forever.
+            print("[resume] all episodes already extracted; merging parts.")
+            _merge_parts()
         return
     print(f"[stage] {total_eps} episodes to process")
 
@@ -807,13 +859,7 @@ def main() -> None:
         _flush_parquet()
 
     _flush_parquet()
-
-    # Merge all part files into final output.
-    part_files = sorted(parts_dir.glob("part_*.parquet"))
-    if part_files:
-        tables = [pq.read_table(f) for f in part_files]
-        pq.write_table(pa.concat_tables(tables), str(out_pq))
-        del tables
+    _merge_parts()
 
     # Optional JSONL output.
     if args.save_jsonl:
