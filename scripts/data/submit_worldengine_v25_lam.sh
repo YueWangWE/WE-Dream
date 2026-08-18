@@ -11,6 +11,12 @@
 # writing its own shard_<id>.parquet into the shared SHARD_DIR. --resume skips
 # episodes already in a shard's output, so restarts are idempotent.
 #
+# Safe to stop and continue later, including on another machine, as long as
+# NUM_SHARDS is unchanged (see below) and shard_<id>_parts/ comes along: a part
+# file is written whole at each episode boundary, so nothing half-done is ever
+# mistaken for finished. --drop_corrupt_parts clears the one part that a kill
+# can truncate; --resume has already redone that episode by then.
+#
 # ⚠ NUM_SHARDS = NUM_NODES x GPUS_PER_NODE is baked into the episode->shard
 # assignment. Changing either after a partial run re-shuffles every episode and
 # invalidates the work done so far. Decide before starting.
@@ -102,7 +108,7 @@ PIDS=()
         --device cuda:0 \
         --batch_size "${BATCH_SIZE}" \
         --shard_idx "${SID}" --num_shards "${NUM_SHARDS}" \
-        --resume \
+        --resume --drop_corrupt_parts \
         --output_parquet "${SHARD_DIR}/shard_${SID}.parquet" \
         > "${SHARD_DIR}/shard_${SID}.log" 2>&1 &
     PIDS+=($!)
