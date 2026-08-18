@@ -92,10 +92,17 @@ fsdp2:
   reduce_dtype: bf16
   cpu_offload: false
   reshard_after_forward: true
-  grad_clip_norm: 1.0
   enable_gradient_accumulation: true
   gradient_checkpointing: true
   gradient_checkpointing_use_reentrant: true
+  # Each rank writes only its own shard: no all-gather, no single-writer
+  # bottleneck, and the checkpoint can be reloaded on a different GPU count.
+  sharded_checkpoint: true
+  # Also emit HuggingFace safetensors on every save. Needs a full all-gather,
+  # so leave it off and use scripts/tools/export_fsdp2_dcp_to_hf.py instead.
+  save_hf_safetensors: false
+# Gradient clipping is training_args.max_grad_norm (HF default 1.0), applied by
+# torch.nn.utils.clip_grad_norm_, which is DTensor-aware.
 
 # === RLinf Acceleration Patches ===
 enable_rlinf_patches: true

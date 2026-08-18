@@ -719,8 +719,9 @@ class BaseExperiment(ABC):
             reduce_dtype=fsdp2_cfg.get("reduce_dtype", "bf16"),
             cpu_offload=fsdp2_cfg.get("cpu_offload", False),
             reshard_after_forward=fsdp2_cfg.get("reshard_after_forward", True),
-            grad_clip_norm=fsdp2_cfg.get("grad_clip_norm", 1.0),
             enable_gradient_accumulation=fsdp2_cfg.get("enable_gradient_accumulation", True),
+            sharded_checkpoint=fsdp2_cfg.get("sharded_checkpoint", True),
+            save_hf_safetensors=fsdp2_cfg.get("save_hf_safetensors", False),
         )
 
         world_size = dist.get_world_size() if dist.is_initialized() else 1

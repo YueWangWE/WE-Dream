@@ -6,7 +6,7 @@ system so it works with HuggingFace Trainer.
 
 import logging
 from contextlib import nullcontext
-from typing import ContextManager, Optional, Union
+from typing import ContextManager, Optional
 
 import torch
 import torch.distributed as dist
@@ -19,9 +19,7 @@ from groot.vla.training.fsdp_utils import (
     MixedPrecisionPolicy,
     OffloadPolicy,
     apply_fsdp2_to_model,
-    clip_grad_by_total_norm_,
     create_device_mesh,
-    get_grad_norm,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,16 +35,23 @@ DTYPE_MAP = {
 
 
 class FSDP2Strategy:
-    """Encapsulates FSDP2 wrap, grad-sync, and grad-clip logic.
+    """Encapsulates FSDP2 wrapping, gradient sync, and checkpoint policy.
 
     Args:
         param_dtype: Parameter precision ("bf16", "fp32", …).
         reduce_dtype: Gradient reduce precision.
         cpu_offload: Whether to offload params/grads to CPU.
         reshard_after_forward: Whether to reshard after forward.
-        grad_clip_norm: Max gradient norm (0 = disabled).
         enable_gradient_accumulation: If True, use ``set_requires_gradient_sync``
             to skip reduce-scatter on non-final micro-batches.
+        sharded_checkpoint: Write DCP sharded checkpoints, where every rank
+            stores only what it owns, instead of all-gathering the full state
+            onto rank 0.
+        save_hf_safetensors: Also export HuggingFace-format safetensors on every
+            save.  Requires a full all-gather, so it roughly triples save time.
+
+    Gradient clipping is handled by HuggingFace Trainer via
+    ``torch.nn.utils.clip_grad_norm_``, which already understands DTensor.
     """
 
     def __init__(
@@ -55,15 +60,17 @@ class FSDP2Strategy:
         reduce_dtype: str = "bf16",
         cpu_offload: bool = False,
         reshard_after_forward: bool = True,
-        grad_clip_norm: float = 1.0,
         enable_gradient_accumulation: bool = True,
+        sharded_checkpoint: bool = True,
+        save_hf_safetensors: bool = False,
     ):
         self.param_dtype = DTYPE_MAP[param_dtype]
         self.reduce_dtype = DTYPE_MAP[reduce_dtype]
         self.cpu_offload = cpu_offload
         self.reshard_after_forward = reshard_after_forward
-        self.grad_clip_norm = grad_clip_norm
         self.enable_gradient_accumulation = enable_gradient_accumulation
+        self.sharded_checkpoint = sharded_checkpoint
+        self.save_hf_safetensors = save_hf_safetensors
         self._dp_group: Optional[dist.ProcessGroup] = None
 
     def setup(self, world_size: int) -> DeviceMesh:
@@ -107,21 +114,3 @@ class FSDP2Strategy:
             return nullcontext()
         model.set_requires_gradient_sync(is_last_micro_batch)
         return nullcontext()
-
-    def clip_grad_norm_(
-        self, model: FSDPModule, norm_type: float = 2.0
-    ) -> float:
-        """Clip gradients and return pre-clip total norm."""
-        if self.grad_clip_norm <= 0:
-            return 0.0
-        total_norm = get_grad_norm(
-            list(model.parameters()),
-            dp_group=self._dp_group,
-            norm_type=norm_type,
-        )
-        clip_grad_by_total_norm_(
-            list(model.parameters()),
-            max_grad_norm=self.grad_clip_norm,
-            total_norm=total_norm,
-        )
-        return total_norm

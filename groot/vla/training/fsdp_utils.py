@@ -1,21 +1,22 @@
 """FSDP2 utilities adapted from RLinf (rlinf/hybrid_engines/fsdp/).
 
-Provides device mesh creation, model wrapping (apply_fsdp2_to_model),
-gradient norm calculation, and gradient clipping — all without RLinf
-Worker/Cluster/config dependencies.
+Provides device mesh creation, model wrapping (``apply_fsdp2_to_model``) and
+sharded checkpoint I/O built on ``torch.distributed.checkpoint``.
+
+Gradient clipping is deliberately *not* implemented here: HuggingFace Trainer
+routes it through ``accelerator.clip_grad_norm_`` →
+``torch.nn.utils.clip_grad_norm_``, which is DTensor-aware and performs the
+cross-rank reduction itself.  A second implementation would only risk
+diverging from the one that actually runs.
 """
 
-import functools
 import logging
-import warnings
-from typing import Iterable, Optional, Union
+import os
+from typing import Iterable, Optional
 
 import torch
-import torch.distributed as dist
 from packaging import version
 from torch.distributed.device_mesh import DeviceMesh, init_device_mesh
-from torch.distributed.fsdp.wrap import transformer_auto_wrap_policy
-from torch.optim import Optimizer
 from transformers.trainer_pt_utils import get_module_class_from_name
 
 logger = logging.getLogger(__name__)
@@ -45,11 +46,6 @@ else:
     raise ImportError(
         f"FSDP2 requires PyTorch >= 2.4, got {torch.__version__}"
     )
-
-try:
-    from torch.distributed.tensor import DTensor
-except ImportError:
-    from torch.distributed._tensor import DTensor
 
 
 # ---------------------------------------------------------------------------
@@ -147,77 +143,7 @@ def apply_fsdp2_to_model(
 
 
 # ---------------------------------------------------------------------------
-# Gradient norm & clipping
-# ---------------------------------------------------------------------------
-
-def _to_local_if_dtensor(tensor):
-    with torch.no_grad():
-        return tensor.to_local() if isinstance(tensor, DTensor) else tensor
-
-
-@torch.no_grad()
-def get_grad_norm(
-    parameters,
-    dp_group: Optional[dist.ProcessGroup] = None,
-    norm_type: float = 2.0,
-    dtype: torch.dtype = torch.float32,
-) -> float:
-    """Compute total gradient norm across all FSDP ranks."""
-    if isinstance(parameters, (torch.Tensor, DTensor)):
-        parameters = [parameters]
-
-    grads = [
-        _to_local_if_dtensor(p.grad.detach()).to(dtype)
-        for p in parameters
-        if p.grad is not None
-    ]
-    if not grads:
-        return 0.0
-
-    norm_type = float(norm_type)
-    if norm_type == float("inf"):
-        total_norm = max(g.abs().max().item() for g in grads)
-        t = torch.tensor([total_norm], dtype=torch.float, device="cuda")
-        if dp_group is not None:
-            dist.all_reduce(t, op=dist.ReduceOp.MAX, group=dp_group)
-        return t[0].item()
-
-    total_norm = sum(torch.norm(g, norm_type) ** norm_type for g in grads)
-    if not isinstance(total_norm, torch.Tensor):
-        total_norm = torch.tensor(float(total_norm), dtype=torch.float, device=grads[0].device)
-    else:
-        total_norm = total_norm.to(device=grads[0].device)
-
-    if dp_group is not None:
-        dist.all_reduce(total_norm, op=dist.ReduceOp.SUM, group=dp_group)
-
-    return float(total_norm.item() ** (1.0 / norm_type))
-
-
-@torch.no_grad()
-def clip_grad_by_total_norm_(
-    parameters,
-    max_grad_norm: float,
-    total_norm: float,
-    dtype: torch.dtype = torch.float32,
-) -> None:
-    """Clip gradients by pre-computed total norm (works on DTensor shards)."""
-    if isinstance(parameters, (torch.Tensor, DTensor)):
-        parameters = [parameters]
-
-    grads = [
-        _to_local_if_dtensor(p.grad.detach()).to(dtype)
-        for p in parameters
-        if p.grad is not None
-    ]
-    clip_coeff = max_grad_norm / (total_norm + 1e-6)
-    if clip_coeff < 1.0:
-        for g in grads:
-            g.mul_(clip_coeff)
-
-
-# ---------------------------------------------------------------------------
-# Full state dict extraction (for checkpoint export)
+# Full state dict extraction (for HuggingFace-format export)
 # ---------------------------------------------------------------------------
 
 @torch.no_grad()
@@ -227,6 +153,9 @@ def get_fsdp2_full_state_dict(model: torch.nn.Module, offload_to_cpu: bool = Tru
     Uses the DCP (Distributed Checkpoint) API which is the correct interface
     for FSDP2 (``fully_shard``).  This is a **collective** operation — all
     ranks must call it.  Each rank receives the full state dict.
+
+    All-gathering ~90 GB of parameters is slow; prefer the sharded helpers
+    below for periodic checkpoints and reserve this for the final export.
     """
     from torch.distributed.checkpoint.state_dict import (
         StateDictOptions,
@@ -235,3 +164,75 @@ def get_fsdp2_full_state_dict(model: torch.nn.Module, offload_to_cpu: bool = Tru
 
     opts = StateDictOptions(full_state_dict=True, cpu_offload=offload_to_cpu)
     return get_model_state_dict(model=model, options=opts)
+
+
+# ---------------------------------------------------------------------------
+# Sharded checkpoint I/O
+# ---------------------------------------------------------------------------
+#
+# Every rank writes only the shard it already owns, so there is no all-gather
+# and no single-writer bottleneck.  The resulting checkpoint is resharding-
+# aware: it can be loaded back on a different number of GPUs.
+
+MODEL_DCP_DIR = "model_dcp"
+OPTIM_DCP_DIR = "optim_dcp"
+
+
+def has_sharded_checkpoint(checkpoint_dir: str, subdir: str) -> bool:
+    """True if *checkpoint_dir* holds a readable DCP checkpoint under *subdir*."""
+    path = os.path.join(checkpoint_dir, subdir)
+    return os.path.isfile(os.path.join(path, ".metadata"))
+
+
+@torch.no_grad()
+def save_sharded_model(model: torch.nn.Module, checkpoint_dir: str) -> str:
+    """Write the model's own shards to ``<checkpoint_dir>/model_dcp``."""
+    import torch.distributed.checkpoint as dcp
+    from torch.distributed.checkpoint.state_dict import get_model_state_dict
+
+    path = os.path.join(checkpoint_dir, MODEL_DCP_DIR)
+    dcp.save({"model": get_model_state_dict(model)}, checkpoint_id=path)
+    return path
+
+
+@torch.no_grad()
+def load_sharded_model(model: torch.nn.Module, checkpoint_dir: str) -> None:
+    """Load ``<checkpoint_dir>/model_dcp`` back into an FSDP2-wrapped model."""
+    import torch.distributed.checkpoint as dcp
+    from torch.distributed.checkpoint.state_dict import (
+        get_model_state_dict,
+        set_model_state_dict,
+    )
+
+    state_dict = get_model_state_dict(model)
+    dcp.load({"model": state_dict}, checkpoint_id=os.path.join(checkpoint_dir, MODEL_DCP_DIR))
+    set_model_state_dict(model, state_dict)
+
+
+@torch.no_grad()
+def save_sharded_optimizer(
+    model: torch.nn.Module, optimizer: torch.optim.Optimizer, checkpoint_dir: str
+) -> str:
+    """Write the optimizer's own shards to ``<checkpoint_dir>/optim_dcp``."""
+    import torch.distributed.checkpoint as dcp
+    from torch.distributed.checkpoint.state_dict import get_optimizer_state_dict
+
+    path = os.path.join(checkpoint_dir, OPTIM_DCP_DIR)
+    dcp.save({"optim": get_optimizer_state_dict(model, optimizer)}, checkpoint_id=path)
+    return path
+
+
+@torch.no_grad()
+def load_sharded_optimizer(
+    model: torch.nn.Module, optimizer: torch.optim.Optimizer, checkpoint_dir: str
+) -> None:
+    """Load ``<checkpoint_dir>/optim_dcp`` back into the optimizer."""
+    import torch.distributed.checkpoint as dcp
+    from torch.distributed.checkpoint.state_dict import (
+        get_optimizer_state_dict,
+        set_optimizer_state_dict,
+    )
+
+    state_dict = get_optimizer_state_dict(model, optimizer)
+    dcp.load({"optim": state_dict}, checkpoint_id=os.path.join(checkpoint_dir, OPTIM_DCP_DIR))
+    set_optimizer_state_dict(model, optimizer, state_dict)
