@@ -30,6 +30,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--token", default=os.environ.get("MODELSCOPE_API_TOKEN"))
     p.add_argument("--revision", default="master")
     p.add_argument("--report", default=None, help="Write missing/mismatch paths here.")
+    p.add_argument(
+        "--ignore",
+        nargs="*",
+        default=[".gitattributes", "README.md"],
+        help="Remote paths to skip; the hub generates these and they carry no data.",
+    )
     return p.parse_args()
 
 
@@ -79,6 +85,12 @@ def main() -> None:
 
     entries = remote_entries(api, args)
     print(f"remote blobs : {len(entries)}")
+
+    ignored = set(args.ignore or ())
+    skipped = sum(1 for e in entries if e["path"] in ignored)
+    entries = [e for e in entries if e["path"] not in ignored]
+    if skipped:
+        print(f"ignored      : {skipped} hub-generated file(s)")
 
     missing, mismatch, unsized = [], [], 0
     for e in entries:

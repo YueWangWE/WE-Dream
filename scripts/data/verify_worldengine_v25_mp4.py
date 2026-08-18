@@ -10,9 +10,10 @@ Levels, cheapest first:
 
 ``fast``    container frame count, GOP bound, PTS == idx/30.
             Runs on every episode; ~50 ms each.
-``seek``    additionally reads frames at random indices through decord and
-            compares each against the same index read sequentially. This is the
-            check that catches the seek bug.
+``seek``    additionally reads frames at scattered indices the way the
+            dataloader does (one ``get_batch``) and compares each against a fresh
+            reader's single-frame read. This is the check that catches the seek
+            bug.
 ``pixel``   additionally re-decodes the source mcap, exports a full-length
             reference and confirms segment frame ``j`` really is source frame
             ``start+j``. Only meaningful while the mcaps are still on disk, so
@@ -87,7 +88,16 @@ def check_one(task: dict[str, Any]) -> dict[str, Any]:
             bad(f"GOP {gop} > {MAX_GOP}; decord may silently misread long clips")
 
         if task["level"] in ("seek", "pixel") and n > 2:
-            # Sequential read is the ground truth: no seeking involved.
+            # Training issues one get_batch of scattered indices, so that is the
+            # path under test. The referee is a fresh reader per index, which with
+            # GOP <= 30 decodes at most 30 frames from the nearest keyframe.
+            #
+            # Deliberately not vr.seek(0) + vr[idx]: that path is broken inside
+            # decord regardless of the file. It burns a hardcoded 10000-attempt
+            # skip limit and returns a neighbouring frame, and ffmpeg adjudication
+            # showed it disagreeing with ffmpeg on frames where get_batch matched
+            # ffmpeg bit-for-bit. Nothing here reads that way -- the dataloader
+            # uses get_batch, LAM decodes sequentially through OpenCV.
             rng = random.Random(hash(rec["episode_uid"]) & 0xFFFFFFFF)
             probes = sorted(set(
                 [0, n // 2, n - 1] + [rng.randrange(n) for _ in range(task["probes"])]
@@ -95,14 +105,15 @@ def check_one(task: dict[str, Any]) -> dict[str, Any]:
             seq = vr.get_batch(probes).asnumpy().astype(np.int16)
             worst = 0.0
             for k, idx in enumerate(probes):
-                vr.seek(0)
-                one = vr[idx].asnumpy().astype(np.int16)
+                ref = decord.VideoReader(rec["mp4_path"], num_threads=task["threads"])
+                one = ref.get_batch([idx]).asnumpy()[0].astype(np.int16)
+                del ref
                 d = float(np.abs(one - seq[k]).mean())
                 worst = max(worst, d)
             out["seek_max_diff"] = round(worst, 3)
             if worst > PIXEL_TOL:
-                bad(f"random seek returns a different frame than batch read "
-                    f"(max pixel diff {worst:.1f}) -- the decord seek bug")
+                bad(f"batched get_batch disagrees with a fresh single-frame read "
+                    f"(max pixel diff {worst:.1f})")
         del vr
     except Exception as exc:  # noqa: BLE001
         bad(f"{type(exc).__name__}: {exc}")
