@@ -31,6 +31,19 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def hash_file(path: Path) -> tuple[str, int]:
+    h = hashlib.sha256()
+    n = 0
+    with path.open("rb") as fh:
+        while True:
+            buf = fh.read(CHUNK)
+            if not buf:
+                break
+            h.update(buf)
+            n += len(buf)
+    return h.hexdigest(), n
+
+
 def load_manifest(path: Path) -> dict[str, tuple[str, int]]:
     expected: dict[str, tuple[str, int]] = {}
     with path.open() as fh:
@@ -93,7 +106,6 @@ def main() -> None:
             if done % 25 == 0 or done == len(tars):
                 print(f"  {done}/{len(tars)} shards hashed", flush=True)
 
-    missing = [p for p in manifest if p not in seen]
     extra = [p for p in seen if p not in manifest]
     corrupt = [
         p
@@ -101,7 +113,22 @@ def main() -> None:
         if p in manifest and (manifest[p][0] != d or manifest[p][1] != s)
     ]
 
+    # Not every manifest entry lives in a tar: the `meta/*` files ship loose
+    # alongside the shards. Hash those off disk rather than calling them missing.
+    missing: list[str] = []
+    loose = 0
+    for p in (p for p in manifest if p not in seen):
+        f = root / p
+        if not f.is_file():
+            missing.append(p)
+            continue
+        if hash_file(f) != manifest[p]:
+            corrupt.append(p)
+        else:
+            loose += 1
+
     print(f"members hashed   : {len(seen)}")
+    print(f"loose files ok   : {loose}")
     print(f"unreadable tars  : {len(bad_tars)}")
     print(f"missing members  : {len(missing)}")
     print(f"checksum bad     : {len(corrupt)}")

@@ -58,8 +58,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${MODELSCOPE_API_TOKEN:-}" ]]; then
-    echo "FATAL: export MODELSCOPE_API_TOKEN first (the repos are private)." >&2
-    exit 2
+    # A previous `modelscope login` leaves a reusable session behind, which is
+    # how Slurm jobs authenticate without the token entering the environment.
+    CRED="${MODELSCOPE_CREDENTIALS_PATH:-$HOME/.modelscope/credentials}/session"
+    if [[ ! -s "$CRED" ]]; then
+        echo "FATAL: the repos are private -- either export MODELSCOPE_API_TOKEN" >&2
+        echo "       or run 'modelscope login' once to create $CRED" >&2
+        exit 2
+    fi
+    echo "auth: saved ModelScope session ($CRED)"
 fi
 
 selected() {  # $1=name
