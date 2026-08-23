@@ -130,9 +130,50 @@ class VLAExperiment(BaseExperiment):
                 print("No initial actions to dump")
 
 
+def _allow_numpy_rng_unpickling() -> None:
+    """Let a resume read its own rng_state_*.pth under torch >= 2.6.
+
+    Trainer._load_rng_state hardcodes torch.load(weights_only=True), so the numpy RNG
+    state it wrote cannot be unpickled unless numpy's array reconstructor is on the
+    allowlist. There is no way to pass extra globals through that call, so it has to be
+    registered process-wide beforehand.
+
+    The allowlist is keyed by f"{obj.__module__}.{obj.__name__}". Checkpoints pickled
+    under numpy 2.x name `numpy._core.multiarray`, but numpy 1.26 ships `numpy/_core/`
+    only as a forwarding shim whose objects still report `numpy.core.multiarray` — so
+    registering the function plainly does not match, and the qualified name has to be
+    pinned with the (obj, name) tuple form. Both spellings are registered so either
+    numpy generation can read either vintage of checkpoint.
+    """
+    import importlib
+
+    entries: list = [np.ndarray, np.dtype]
+    for path in ("numpy._core.multiarray", "numpy.core.multiarray"):
+        try:
+            reconstruct = importlib.import_module(path)._reconstruct
+        except (ImportError, AttributeError):
+            continue
+        entries.append((reconstruct, f"{path}._reconstruct"))
+
+    # numpy >= 2 pickles an array's dtype as a dedicated class; the MT19937 state is
+    # uint32, so UInt32DType is the one required here. These are inert type
+    # descriptors, so allowlisting the whole family costs nothing.
+    dtypes_mod = getattr(np, "dtypes", None)
+    if dtypes_mod is not None:
+        entries.extend(
+            getattr(dtypes_mod, name)
+            for name in dir(dtypes_mod)
+            if name.endswith("DType") and isinstance(getattr(dtypes_mod, name), type)
+        )
+
+    torch.serialization.add_safe_globals(entries)
+
+
 @hydra.main(config_path="../configs", config_name="conf", version_base=None)
 def main(cfg):
     cfg = apply_action_overrides(cfg)
+
+    _allow_numpy_rng_unpickling()
 
     training_backend = cfg.get("training_backend", "deepspeed")
 
