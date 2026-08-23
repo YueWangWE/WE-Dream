@@ -3,11 +3,15 @@
 #
 # Per dataset the stages are, in this order:
 #   download -> snapshot -> manifest -> flatten -> unpack -> ready
+# plus, with --deep:  -> roundtrip -> e2e
 # The order matters twice over:
 #   * `snapshot` compares against remote paths, so it must run before `flatten`
 #     strips the nesting layer.
 #   * `manifest` hashes members *inside* the tars, so it must run before
 #     `unpack` deletes them. Reverse the two and the checksums are gone.
+# The --deep stages go last on purpose: `roundtrip` maps local paths back to
+# remote ones (so it wants the flattening done) and compares tar members against
+# already-unpacked files.
 #
 # Each stage drops a marker in <dir>/.restore_state, so a re-run resumes where
 # it stopped. Any stage failing aborts that dataset; use --keep-going to move
@@ -17,6 +21,7 @@
 #   export MODELSCOPE_API_TOKEN=...
 #   scripts/data/restore_datasets.sh [--dest DIR] [--only NAME]... [--list]
 #                                    [--redo STAGE] [--keep-going] [--dry-run]
+#                                    [--deep]
 
 set -uo pipefail
 
@@ -27,17 +32,17 @@ export MODELSCOPE_ENDPOINT="${MODELSCOPE_ENDPOINT:-https://www.modelscope.ai}"
 # The CLI reads endpoint/token from the environment only; there are no flags.
 MS_HOST="${MODELSCOPE_ENDPOINT#https://}"
 
-# name | repo_id | nesting_dir ("-" = none) | download workers | has MANIFEST
+# name | repo_id | nesting_dir ("-" = none) | download workers | has MANIFEST | remote layout
 DATASETS=(
-"egoverse_mecka_bimanual_360_handaction|Boqian_Li/Psi_Brain_Egoverse_dataset_mecka_bimanual_360|EgoVerse_hand_pretrain_lerobot_mecka_bimanual_360|64|no"
-"egoverse_aria_scale_480_handaction|Boqian_Li/Psi_Brain_Egoverse_dataset_aria_scale_480_fixed_reencode|-|64|no"
-"egodex_handaction|Boqian_Li/Psi_Brain_Egodex_dataset|Egodex_hand_pretrain_lerobot|8|no"
-"egoverse_360_latentaction|Boqian_Li/Psi_Brain_Egoverse_360_latentaction|-|64|no"
-"egoverse_480_latentaction|Boqian_Li/Psi_Brain_Egoverse_480_latentaction_fixed_reencode|-|64|no"
-"egodex_latentaction|Boqian_Li/Psi_Brain_Egodex_latentaction|-|8|yes"
+"egoverse_mecka_bimanual_360_handaction|Boqian_Li/Psi_Brain_Egoverse_dataset_mecka_bimanual_360|EgoVerse_hand_pretrain_lerobot_mecka_bimanual_360|64|no|loose"
+"egoverse_aria_scale_480_handaction|Boqian_Li/Psi_Brain_Egoverse_dataset_aria_scale_480_fixed_reencode|-|64|no|loose"
+"egodex_handaction|Boqian_Li/Psi_Brain_Egodex_dataset|Egodex_hand_pretrain_lerobot|8|no|tar"
+"egoverse_360_latentaction|Boqian_Li/Psi_Brain_Egoverse_360_latentaction|-|64|no|loose"
+"egoverse_480_latentaction|Boqian_Li/Psi_Brain_Egoverse_480_latentaction_fixed_reencode|-|64|no|loose"
+"egodex_latentaction|Boqian_Li/Psi_Brain_Egodex_latentaction|-|8|yes|tar"
 )
 
-ONLY=(); REDO=(); KEEP_GOING=0; DRY_RUN=0
+ONLY=(); REDO=(); KEEP_GOING=0; DRY_RUN=0; DEEP=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dest)       DEST_ROOT="$2"; shift 2 ;;
@@ -45,10 +50,11 @@ while [[ $# -gt 0 ]]; do
         --redo)       REDO+=("$2"); shift 2 ;;
         --keep-going) KEEP_GOING=1; shift ;;
         --dry-run)    DRY_RUN=1; shift ;;
+        --deep)       DEEP=1; shift ;;
         --list)
             printf '%-42s %s\n' "LOCAL NAME" "MODELSCOPE REPO"
             for spec in "${DATASETS[@]}"; do
-                IFS='|' read -r n r _ _ _ <<< "$spec"
+                IFS='|' read -r n r _ _ _ _ <<< "$spec"
                 printf '%-42s %s\n' "$n" "$r"
             done
             exit 0 ;;
@@ -91,7 +97,7 @@ done
 FAILED=()
 
 for spec in "${DATASETS[@]}"; do
-    IFS='|' read -r NAME REPO NEST WORKERS HAS_MANIFEST <<< "$spec"
+    IFS='|' read -r NAME REPO NEST WORKERS HAS_MANIFEST LAYOUT <<< "$spec"
     selected "$NAME" || continue
 
     DIR="$DEST_ROOT/$NAME"
@@ -104,7 +110,7 @@ for spec in "${DATASETS[@]}"; do
     echo "=============================================================="
 
     if [[ $DRY_RUN -eq 1 ]]; then
-        echo "  dry-run: nesting=$NEST workers=$WORKERS manifest=$HAS_MANIFEST"
+        echo "  dry-run: nesting=$NEST workers=$WORKERS manifest=$HAS_MANIFEST layout=$LAYOUT deep=$DEEP"
         continue
     fi
 
@@ -174,12 +180,32 @@ for spec in "${DATASETS[@]}"; do
         "$PYTHON" "$REPO_DIR/scripts/data/verify_dataset_ready.py" "$DIR"
     }
 
+    do_roundtrip() {
+        # `snapshot` only compares sizes; this re-downloads a sample and compares
+        # bytes, which is the only check that can catch in-transit corruption on
+        # the five datasets that ship without a MANIFEST.
+        local args=(--files 10 --decode 12)
+        [[ "$LAYOUT" == "tar" ]] && args+=(--layout tar --shards 1)
+        [[ "$NEST" != "-" ]] && args+=(--strip-prefix "$NEST")
+        # modelscope's tqdm overwrites our result lines with \r otherwise.
+        TQDM_DISABLE=1 "$PYTHON" \
+            "$REPO_DIR/scripts/data/verify_roundtrip_sample.py" "$REPO" "$DIR" "${args[@]}"
+    }
+
+    do_e2e() {
+        "$PYTHON" "$REPO_DIR/scripts/data/verify_dataloader_e2e.py" "$DIR" --samples 4
+    }
+
     run download do_download
     run snapshot do_snapshot
     run manifest do_manifest
     run flatten  do_flatten
     run unpack   do_unpack
     run ready    do_ready
+    if [[ $DEEP -eq 1 ]]; then
+        run roundtrip do_roundtrip
+        run e2e       do_e2e
+    fi
 
     if [[ $stage_failed -eq 1 ]]; then
         FAILED+=("$NAME")
