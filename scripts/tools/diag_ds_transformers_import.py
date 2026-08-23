@@ -22,6 +22,29 @@ import sys
 import traceback
 
 
+def install_import_tracer(target):
+    """Report the first import of `target` and who triggered it.
+
+    A meta_path finder that returns None is a no-op for resolution, so this only
+    observes; it does not change which module gets loaded.
+    """
+    seen = []
+
+    class Tracer:
+        def find_spec(self, name, path=None, target=None):
+            if name == "deepspeed" and not seen:
+                seen.append(name)
+                print(f"=== first import of {name!r}, triggered by: ===", flush=True)
+                for frame in traceback.extract_stack()[:-1]:
+                    if "importlib" in frame.filename or "frozen" in frame.filename:
+                        continue
+                    print(f"    {frame.filename}:{frame.lineno}  {frame.line}", flush=True)
+                print("=== end ===", flush=True)
+            return None
+
+    sys.meta_path.insert(0, Tracer())
+
+
 def probe(label, fn):
     print(f"--- {label} ---", flush=True)
     try:
@@ -43,6 +66,12 @@ def main():
         "ops imports before hybrid_engine reaches back into transformers, which may break "
         "the cycle without touching the environment.",
     )
+    ap.add_argument(
+        "--trace",
+        action="store_true",
+        help="Print the stack that first pulls in deepspeed, to identify which transformers "
+        "or accelerate module starts the cycle.",
+    )
     args = ap.parse_args()
 
     for pkg in ("transformers", "deepspeed", "accelerate", "torch"):
@@ -53,6 +82,11 @@ def main():
             print(f"  {pkg:14s} {version(pkg)}")
         except Exception:
             print(f"  {pkg:14s} {'installed' if spec else 'NOT INSTALLED'}")
+
+    # Installed after the version probe above, whose own find_spec calls would
+    # otherwise be reported as the first import.
+    if args.trace:
+        install_import_tracer("deepspeed")
 
     ok = True
     if args.preimport_deepspeed:
