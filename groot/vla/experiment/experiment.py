@@ -3,6 +3,14 @@ import os
 import time
 from typing import Optional
 
+# Must precede any transformers import, including the indirect one below via
+# groot.vla.experiment.base. transformers.modeling_utils pulls in accelerate's deepspeed
+# helpers, which import deepspeed, whose runtime.hybrid_engine reaches back into
+# transformers.models.opt while modeling_utils is still half-initialised. The lazy-import
+# wrapper raises that as a RuntimeError, which slips past hybrid_engine's
+# `except (ImportError, AttributeError)` and kills the process. Letting deepspeed's own
+# __init__ run first makes that reach-back resolve cleanly.
+import deepspeed  # noqa: F401
 import hydra
 import numpy as np
 from omegaconf import DictConfig
