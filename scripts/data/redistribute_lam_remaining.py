@@ -120,6 +120,34 @@ def _done_episodes(shard_dir: Path, shard_id: int) -> set[str]:
     return done
 
 
+def _redist_done_episodes(shard_dir: Path) -> set[str]:
+    """episode_uids a previous redistribute round already extracted.
+
+    _done_episodes only reads shard_<n>_parts/, where the original static-shard
+    run wrote. Work done by an earlier redistribute round lives in
+    redist_shards/ instead, and is invisible there -- so re-running this script
+    to change the worker count (e.g. when nodes are added mid-run) would hand
+    that work out a second time.
+    """
+    import pyarrow.dataset as ds  # type: ignore
+    import pyarrow.parquet as pq  # type: ignore
+
+    done: set[str] = set()
+    redist_dir = shard_dir / "redist_shards"
+    if not redist_dir.is_dir():
+        return done
+    for parts_dir in sorted(redist_dir.glob("redist_*_parts")):
+        if any(parts_dir.glob("part_*.parquet")):
+            table = ds.dataset(str(parts_dir), format="parquet").to_table(
+                columns=["episode_uid"]
+            )
+            done.update(table.column("episode_uid").to_pylist())
+    for final_pq in sorted(redist_dir.glob("redist_*.parquet")):
+        t = pq.read_table(final_pq, columns=["episode_uid"])
+        done.update(t.column("episode_uid").to_pylist())
+    return done
+
+
 def main() -> None:
     args = parse_args()
     index_jsonl = Path(args.index_jsonl)
@@ -138,14 +166,20 @@ def main() -> None:
         index_jsonl, args.frame_source, args.min_frames, args.num_shards, target_shards
     )
 
+    redist_done = _redist_done_episodes(shard_dir)
+    if redist_done:
+        print(f"[redistribute] earlier redistribute round already did "
+              f"{len(redist_done):,} episodes; excluding them")
+        print("")
+
     pool: list[str] = []
     seen: set[str] = set()
     for s in sorted(target_shards):
-        done = _done_episodes(shard_dir, s)
+        done = _done_episodes(shard_dir, s) | redist_done
         a = assigned[s]
         remaining = [e for e in a if e not in done]
         print(
-            f"  shard{s}: assigned={len(a)}  done={len(done)}  "
+            f"  shard{s}: assigned={len(a)}  done={len(done & set(a))}  "
             f"remaining={len(remaining)}"
         )
         for e in remaining:

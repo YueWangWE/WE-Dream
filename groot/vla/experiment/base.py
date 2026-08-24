@@ -98,6 +98,32 @@ class LossLoggerCallback(TrainerCallback):
                 f.write(json.dumps(entry) + "\n")
 
 
+class ResumeScheduleOverrideCallback(TrainerCallback):
+    """Re-apply the command line's logging/eval/save cadence after a resume.
+
+    DefaultFlowCallback decides when to save from `state.save_steps`, not
+    `args.save_steps`. Trainer sets those on the state via compute_steps(args, ...),
+    but then a resume replaces the entire TrainerState with the one stored in the
+    checkpoint — so a checkpoint written with save_steps=100 keeps saving every 100
+    steps regardless of what was passed on the command line.
+
+    on_train_begin runs after that replacement, so recomputing here restores the
+    intended cadence. compute_steps is reused rather than assigning the fields
+    directly because it also resolves ratio-valued arguments.
+    """
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        fields = ("logging_steps", "eval_steps", "save_steps")
+        before = {f: getattr(state, f, None) for f in fields}
+        state.compute_steps(args, state.max_steps)
+        for f in fields:
+            now = getattr(state, f, None)
+            # print, not logging: conf.yaml sets hydra/job_logging=disabled, which strips
+            # the root logger's handlers.
+            if before[f] != now and state.is_world_process_zero:
+                print(f"[resume] {f} from checkpoint was {before[f]}, restoring {now} from args")
+
+
 class CheckpointFormatCallback(TrainerCallback):
     """This callback format checkpoint to make them standalone. For now, it copies all config
     files to /checkpoint-{step}/experiment_cfg/:
@@ -966,6 +992,8 @@ class BaseExperiment(ABC):
 
         loss_log_path = str(Path(training_args.output_dir) / "loss_log.jsonl")
         trainer.add_callback(LossLoggerCallback(output_path=loss_log_path))
+
+        trainer.add_callback(ResumeScheduleOverrideCallback())
 
         # Add profiling callback (local profiling only, no S3 upload)
         # Local: {output_dir}/profiling/rank_{id}/*.pt.trace.json
