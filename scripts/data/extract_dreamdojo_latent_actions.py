@@ -735,7 +735,13 @@ def main() -> None:
         ]
     )
     parts_dir.mkdir(parents=True, exist_ok=True)
-    part_counter = len(list(parts_dir.glob("part_*.parquet")))
+    # Resume past the highest existing index rather than counting files: a
+    # --drop_corrupt_parts run unlinks a part from the middle, and a count would
+    # then point at a live file and overwrite it. The same dir is also reused
+    # across redistribute rounds, so it routinely starts non-empty.
+    _existing = [int(p.stem[5:]) for p in parts_dir.glob("part_*.parquet")
+                 if p.stem[5:].isdigit()]
+    part_counter = max(_existing) + 1 if _existing else 0
     total_written = 0
     pq_buffer: list[dict[str, Any]] = []
 

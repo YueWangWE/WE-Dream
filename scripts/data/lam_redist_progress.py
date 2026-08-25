@@ -8,7 +8,11 @@ for that layout.
 
     scripts/data/lam_redist_progress.py                 # ~90 s (samples twice)
     watch -n 600 scripts/data/lam_redist_progress.py
-    JOB=362 SAMPLE_SEC=120 scripts/data/lam_redist_progress.py
+    JOB=423 SAMPLE_SEC=120 scripts/data/lam_redist_progress.py   # 只看某个作业
+
+Workers are matched by job *name*, so a node resumed under a new array id still
+shows up. Counting 100k+ part files twice takes ~80 s on cachefs on top of
+SAMPLE_SEC, so `watch -n 30` effectively refreshes every ~3-4 min, not 30 s.
 
 Re-splitting the backlog after changing the worker allocation
 means ROUND_BASE must be reset to the redist part count at that moment, or this
@@ -34,7 +38,12 @@ SHARD_DIR = Path(os.environ.get(
     "/mnt/cachefs/boqianli/projects/psi-brain/code/DreamZero-private"
     "/data/worldengine_v25/manifests/lam_shards",
 ))
-JOB = os.environ.get("JOB", "362")
+# Select by job name, not job id: resuming a node that died (see
+# ALLOW_PARTIAL_ARRAY in submit_worldengine_v25_lam_redist.sh) puts it under a
+# fresh array id, so a hardcoded id silently under-reports RUNNING and drops
+# that node from the list. Set JOB=<id[,id]> to narrow it back down.
+JOB_NAME = os.environ.get("JOB_NAME", "we25_redist")
+JOB = os.environ.get("JOB", "")
 SAMPLE_SEC = int(os.environ.get("SAMPLE_SEC", "90"))
 SLURM_LOGS = Path(os.environ.get("SLURM_LOGS", "/mnt/cachefs/boqianli/slurm_logs"))
 # Episodes finished before any redistribute round, living in shard_<id>_parts/.
@@ -44,6 +53,8 @@ PRIOR_DONE = int(os.environ.get("PRIOR_DONE", "55522"))
 # rounds), so without subtracting them this round reads as instantly 25% done.
 ROUND_BASE = int(os.environ.get("ROUND_BASE", "35499"))
 TOTAL_EP = int(os.environ.get("TOTAL_EP", "235174"))
+# Minutes of log silence after which a worker counts as dead rather than slow.
+STALE_MIN = float(os.environ.get("STALE_MIN", "20"))
 # Mean num_frames over the episodes still to do. Measured, not estimated: the
 # 35,499 episodes the 112-worker round produced hold 354,360,826 rows.
 AVG_FRAMES = int(os.environ.get("AVG_FRAMES", "9982"))
@@ -56,10 +67,13 @@ LINE_RE = re.compile(
 )
 
 
+SELECT = ["-j", JOB] if JOB else ["--name", JOB_NAME]
+
+
 def sq(*args: str) -> str:
     try:
-        return subprocess.run(["squeue", *args], capture_output=True, text=True,
-                              timeout=30).stdout.strip()
+        return subprocess.run(["squeue", *SELECT, *args], capture_output=True,
+                              text=True, timeout=30).stdout.strip()
     except Exception:  # noqa: BLE001
         return ""
 
@@ -77,16 +91,26 @@ def count_parts() -> int:
     return n
 
 
-def worker_lines() -> dict[int, tuple[int, int, float, int]]:
-    """{worker: (done, total, sec_per_ep, tqdm_eta_min)} from each log's last line."""
+def worker_lines() -> tuple[dict[int, tuple[int, int, float, int]],
+                            dict[int, tuple[float, int, int]]]:
+    """({alive: (done, total, s/ep, eta_min)}, {dead: (idle_min, done, total)}).
+
+    A worker whose node dies leaves its log frozen mid-progress, and its last
+    tqdm line keeps reporting whatever ETA it had at that moment -- which then
+    pins the "slowest worker" figure forever. Split them out by log mtime: an
+    episode takes 2-3 min, so nothing alive stays silent for STALE_MIN.
+    """
     out: dict[int, tuple[int, int, float, int]] = {}
+    dead: dict[int, tuple[float, int, int]] = {}
     if not OUT_DIR.is_dir():
-        return out
+        return out, dead
+    now = time.time()
     for lp in OUT_DIR.glob("redist_*.log"):
         stem = lp.stem[len("redist_"):]
         if not stem.isdigit():
             continue
         try:
+            idle_min = (now - lp.stat().st_mtime) / 60.0
             with lp.open("rb") as fh:
                 fh.seek(0, os.SEEK_END)
                 fh.seek(max(0, fh.tell() - 4000))
@@ -98,22 +122,43 @@ def worker_lines() -> dict[int, tuple[int, int, float, int]]:
             got = LINE_RE.search(chunk)
             if got:
                 m = got
-        if m:
+        if not m:
+            continue
+        if idle_min > STALE_MIN:
+            dead[int(stem)] = (idle_min, int(m.group(1)), int(m.group(2)))
+        else:
             out[int(stem)] = (int(m.group(1)), int(m.group(2)),
                               float(m.group(4)),
                               int(m.group(5)) * 60 + int(m.group(6)))
-    return out
+    return out, dead
 
 
 def fmt_h(minutes: float) -> str:
     return f"{minutes / 60:.0f} h"
 
 
+def _secs(t: str) -> int:
+    """squeue %M ([days-]HH:MM:SS or MM:SS) to seconds; 0 if unparsable."""
+    try:
+        days, _, rest = t.rpartition("-")
+        parts = [int(x) for x in rest.split(":")]
+        while len(parts) < 3:
+            parts.insert(0, 0)
+        return (int(days or 0) * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def main() -> int:
-    running = len([x for x in sq("-j", JOB, "-h", "-t", "RUNNING").splitlines() if x])
-    pending = len([x for x in sq("-j", JOB, "-h", "-t", "PENDING").splitlines() if x])
-    elapsed = (sq("-j", JOB, "-h", "-t", "RUNNING", "-o", "%M").splitlines() or ["n/a"])[0]
-    nodes = " ".join(sorted(set(sq("-j", JOB, "-h", "-t", "RUNNING", "-o", "%N").split())))
+    running = len([x for x in sq("-h", "-t", "RUNNING").splitlines() if x])
+    pending = len([x for x in sq("-h", "-t", "PENDING").splitlines() if x])
+    times = [x for x in sq("-h", "-t", "RUNNING", "-o", "%M").split() if x]
+    elapsed = max(times, key=_secs) if times else "n/a"
+    nodes = " ".join(sorted(set(sq("-h", "-t", "RUNNING", "-o", "%N").split())))
+    # Resumed nodes live under their own array id; show every one in play.
+    ids = sorted({x.split("_")[0] for x in
+                  sq("-h", "-t", "RUNNING", "-o", "%i").split() if x})
+    label = JOB if JOB else ",".join(ids) if ids else JOB_NAME
 
     n_lists = len(list(LIST_DIR.glob("list_*.txt"))) if LIST_DIR.is_dir() else 0
     round_total = 0
@@ -122,7 +167,7 @@ def main() -> int:
             with lp.open() as fh:
                 round_total += sum(1 for line in fh if line.strip())
 
-    print(f"job {JOB}   RUNNING {running}   PENDING {pending}   已跑 {elapsed}")
+    print(f"job {label}   RUNNING {running}   PENDING {pending}   已跑 {elapsed}")
     if nodes:
         print(f"  节点: {nodes}")
 
@@ -134,7 +179,7 @@ def main() -> int:
     dp = p1 - p0
 
     merged = len(list(OUT_DIR.glob("redist_*.parquet"))) if OUT_DIR.is_dir() else 0
-    wl = worker_lines()
+    wl, dead = worker_lines()
 
     print("-" * 64)
     # p1 counts every part in redist_shards/, including whatever earlier rounds
@@ -174,16 +219,26 @@ def main() -> int:
         tail = "  ".join(
             f"#{k}({v[3] / 60:.0f}h,{v[0]}/{v[1]})" for k, v in etas[:5]
         )
-        print(f"       拖尾 {tail}")
-        if len(wl) != n_lists:
-            print(f"       ⚠ 只有 {len(wl)}/{n_lists} 个 worker 在打进度行")
+        print(f"       拖尾 {tail}   (仅统计存活的 {len(wl)} 个)")
+    if dead:
+        ks = sorted(dead)
+        span = f"#{ks[0]}~#{ks[-1]}" if len(ks) > 3 else " ".join(f"#{k}" for k in ks)
+        backlog = sum(tot - done for _, done, tot in dead.values())
+        quiet = min(v[0] for v in dead.values())
+        print(f"停滞   {len(dead)} 个 worker 已静默 >{quiet:.0f} 分钟："
+              f"{span}   欠 {backlog:,} 个 episode")
+        print(f"       这些不在上面的木桶里。已落盘部分安全，重跑时 --resume 会跳过；"
+              f"补跑见 ALLOW_PARTIAL_ARRAY=1")
+    elif wl and len(wl) != n_lists:
+        print(f"       ⚠ 只有 {len(wl)}/{n_lists} 个 worker 在打进度行")
     print("-" * 64)
 
     # A worker that dies leaves no redist_<k>.parquet, and merge_lam_final.py then
     # silently falls back to its parts dir -- so surface failures loudly here.
     fails = 0
     try:
-        sa = subprocess.run(["sacct", "-j", JOB, "--format=JobID,State", "-n"],
+        sa = subprocess.run(["sacct", "-j", JOB or ",".join(ids),
+                             "--format=JobID,State", "-n"],
                             capture_output=True, text=True, timeout=30).stdout
         fails = len(re.findall(r"FAILED|TIMEOUT|OUT_OF_ME|CANCELLED", sa, re.I))
     except Exception:  # noqa: BLE001

@@ -105,10 +105,20 @@ fi
 
 # A stale array length would leave part of the backlog with no worker assigned,
 # and the run would look successful while silently dropping those episodes.
+# Re-running only the nodes that died is the one legitimate exception: NUM_NODES
+# still describes the full run (it sets TOTAL_WORKERS, hence which list files
+# exist), while the array covers a subset. That has to be stated explicitly,
+# because it is indistinguishable from the mistake above.
 if [[ -n "${SLURM_ARRAY_TASK_COUNT:-}" && "${SLURM_ARRAY_TASK_COUNT}" != "${NUM_NODES}" ]]; then
+    if [[ "${ALLOW_PARTIAL_ARRAY:-0}" != "1" ]]; then
 # Historical resource-allocation detail omitted.
 # Historical resource-allocation detail omitted.
-    exit 1
+        echo "To resume specific nodes after a crash, keep NUM_NODES=${NUM_NODES} and"
+# Historical resource-allocation detail omitted.
+        exit 1
+    fi
+    echo "[node ${NODE_ID}] partial re-run: array covers ${SLURM_ARRAY_TASK_COUNT}" \
+         "task(s) of the ${NUM_NODES}-node run; --resume skips finished episodes"
 fi
 
 # The lists were generated for an exact worker count. Using a different one here
