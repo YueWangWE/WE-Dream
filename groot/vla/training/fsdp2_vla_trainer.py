@@ -61,8 +61,12 @@ class FSDP2VLATrainer(VLATrainer):
     Key overrides:
     1. ``_wrap_model`` — skip Accelerate re-wrapping
     2. ``training_step`` — FSDP2 grad sync for gradient accumulation
-    3. Grad clipping — use FSDP2-aware cross-rank norm
-    4. ``save_model`` — FSDP2 state dict export
+    3. ``save_model`` / ``_load_from_checkpoint`` — sharded state dict I/O
+
+    Gradient clipping is left to HuggingFace Trainer.  It reaches
+    ``torch.nn.utils.clip_grad_norm_``, whose ``_foreach_norm`` is dispatched by
+    DTensor to a ``_NormPartial`` placement, so the norm really is reduced
+    across ranks and every rank applies the same coefficient.
     """
 
     def __init__(self, fsdp2_strategy: FSDP2Strategy, **kwargs):
@@ -75,6 +79,17 @@ class FSDP2VLATrainer(VLATrainer):
             model.model_parallel = True
         super().__init__(**kwargs)
         self.add_callback(_FSDP2GradSyncCallback(self.fsdp2_strategy))
+
+        # training_step calls loss.backward() directly rather than
+        # accelerator.backward(), which is the only place Accelerate applies the
+        # fp16 GradScaler. Unscaled fp16 gradients underflow to zero without
+        # raising anything, so refuse fp16 instead of training a dead model.
+        if getattr(self.args, "fp16", False):
+            raise ValueError(
+                "FSDP2VLATrainer does not support fp16: training_step bypasses "
+                "Accelerate's GradScaler, so fp16 gradients would silently "
+                "underflow to zero. Use bf16=true instead."
+            )
 
         # Patch accelerator.prepare_model to skip DTensor/DDP check for
         # FSDP2 models — Accelerate doesn't know the model is already
