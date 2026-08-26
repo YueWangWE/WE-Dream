@@ -5,19 +5,24 @@
 #   sbatch scripts/data/submit_worldengine_v25_subset_step45.sh 8kh
 #   sbatch scripts/data/submit_worldengine_v25_subset_step45.sh 18kh
 #
-# One subset per node, never several per node: Step 4's peak RSS is ~0.9 TB and
-# the nodes have 2 TB, so two of these together would swap or OOM.
+# One subset per node, never several per node: even at the reduced batch below,
+# Step 4's peak RSS is a few hundred GB on top of a 286 GB scan, and two of these
+# sharing a node would swap or OOM.
 #
-# Why --manifest_episode_batch 20000 rather than the 5000 the doc gives for the
-# full run: that number assumed --latent_file pointing at a directory of 160
-# shards, where a batch reopens all 160 files and small batches multiply that
-# cost. We pass the single merged parquet instead, which takes a different code
-# path -- _load_latent_table() streams the whole 307 GB file through
-# iter_batches for EVERY batch, filtering at the Arrow level. Measured on a
-# 2000-episode trial: 12 min and ~338 GB of that scan alone, independent of how
-# much the batch keeps. So here small batches are the expensive choice, and the
-# only ceiling on going bigger is the retained rows (~9k frames per episode,
-# materialised as Python lists). 20000 balances the two.
+# On --manifest_episode_batch. The doc's 5000 assumed --latent_file pointing at
+# a directory of 160 shards, where every batch reopens all 160 files so small
+# batches multiply that cost. We pass the single merged parquet instead, which
+# takes a different code path -- _load_latent_table() streams the whole 307 GB
+# file through iter_batches for EVERY batch, filtering at the Arrow level.
+# Measured on a 2000-episode trial: 12 min per scan regardless of how much the
+# batch keeps. That pushes toward large batches.
+#
+# The ceiling is memory, and 20000 was over it: all three subsets were OOM-killed
+# at a 937 GB peak RSS. v25 averages ~9982 frames per episode, so 20000 episodes
+# is ~200M retained rows, and to_pylist() turns each 32-dim latent into a Python
+# list (~1 KB), before the DataFrame copy and the merge. Nodes report 2 TB but
+# only ~1.75 TB is free, and the 286 GB scan plus 86 GB of writeback leaves the
+# rest in page/dirty cache. 8000 keeps the peak near 400 GB.
 #
 # Step 5 is in the same job on purpose: it must re-run per subset (stats.json is
 # content-dependent) and there is nothing to decide in between. `set -e` means a
@@ -31,7 +36,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --exclusive
 # Historical resource-allocation detail omitted.
-#SBATCH --time=24:00:00
+#SBATCH --time=72:00:00
 #SBATCH --output=/mnt/cachefs/boqianli/slurm_logs/we25_sub45-%j.log
 
 set -euo pipefail
@@ -47,7 +52,13 @@ PY=/mnt/cachefs/boqianli/miniforge3/envs/dreamzero/bin/python
 SUBSET="data/worldengine_v25/index/subsets/subset_${TAG}.jsonl"
 LATENT="data/worldengine_v25/manifests/dreamdojo_latent_actions.parquet"
 OUT="data/we25_${TAG}_lerobot"
-BATCH="${MANIFEST_EPISODE_BATCH:-20000}"
+BATCH="${MANIFEST_EPISODE_BATCH:-8000}"
+# --resume, not --overwrite: --overwrite rmtree's the output, throwing away every
+# episode a previous attempt finished. Resume keys off parquet+video both
+# existing per episode and drops any half-written pair, so re-running after a
+# crash is safe. episode_idx comes from the index JSONL position (uid_to_idx), so
+# it is identical across runs even though the batch size changed.
+MODE="${STEP4_MODE:---resume}"
 
 # GEAR spills one temp bin per latent dim to compute quantiles: ~500 GB for the
 # 18kh subset. /tmp is 700 GB and shared, so pointing there could take the node
@@ -66,7 +77,8 @@ echo "=============================================================="
 echo " subset      ${TAG}"
 echo " node        $(hostname)   $(nproc) cores   $(free -g | awk '/^Mem:/{print $2}') GB"
 echo " episodes    $(wc -l < "${SUBSET}")"
-echo " batch       ${BATCH}"
+echo " batch       ${BATCH}   mode ${MODE}"
+echo " 已有        $(find "${OUT}/data" -name 'episode_*.parquet' 2>/dev/null | wc -l) 条 parquet"
 echo " TMPDIR      ${TMPDIR}  ($(df -h "${TMPDIR}" | tail -1 | awk '{print $4}') free)"
 echo " started     $(date '+%F %T')"
 echo "=============================================================="
@@ -85,7 +97,7 @@ echo "### Step 4 — convert to LeRobot ($(date '+%T'))"
   --fps          30 \
   --state_dim    1 \
   --chunk_size   1000 \
-  --overwrite \
+  "${MODE}" \
   --manifest_episode_batch "${BATCH}"
 
 echo
@@ -133,6 +145,17 @@ echo "### Step 5 — GEAR ($(date '+%T'))"
   --action-keys    '{"latent":[0,32]}' \
   --task-key       annotation.task \
   --force true
+
+echo
+echo "### reconcile — 用实际文件校正 info.json ($(date '+%T'))"
+# A --resume run leaves info.json's total_frames too high: the fast-skip branch
+# accumulates the pre-join manifest count N, while the write path uses the
+# post-join N-1 (LAM yields N-1 latents from N frames). Nothing downstream reads
+# total_frames -- not the dataloader, not verify_dataset_ready, not the Step 6
+# consistency check -- but it does land in the delivery report, so make it true.
+# Recomputes from episodes.jsonl, which GEAR just rebuilt from actual parquet
+# row counts. Idempotent, and splits is train-only either way (train_ratio=1.0).
+"${PY}" scripts/data/reconcile_lerobot_info.py --root "${OUT}" --video_key front
 
 echo
 echo "### Step 5 gate — meta 完整性 ($(date '+%T'))"

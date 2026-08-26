@@ -140,6 +140,10 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         processed_item = "A single-view video shows that " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.HAND_PRETRAIN_EGOVERSE_480.value]:
                         processed_item = "A single-view video shows that a human " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_WORLDENGINE.value]:
+                        # No "a human": WorldEngine captions already start with
+                        # "The person ...", same reason egoverse_360 omits it.
+                        processed_item = "A single-view video shows that " + processed_item.lower()
                     else:
                         raise ValueError(f"Embodiment ID {elem['embodiment_id']} not supported.")
                     output_values.append(processed_item)  
@@ -186,6 +190,10 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         item = "A single-view video shows that " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.HAND_PRETRAIN_EGOVERSE_480.value]:
                         item = "A single-view video shows that a human " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_WORLDENGINE.value]:
+                        # No "a human": WorldEngine captions already start with
+                        # "The person ...", same reason egoverse_360 omits it.
+                        item = "A single-view video shows that " + str(item).lower()
                     else:
                         raise ValueError(f"Embodiment ID {elem['embodiment_id']} not supported.")
                     output_values.append(item)

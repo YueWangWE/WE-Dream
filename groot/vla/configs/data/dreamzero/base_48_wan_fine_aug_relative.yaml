@@ -811,6 +811,7 @@ modality_configs:
   dream_pretrain_egoverse: ${modality_config_dream_pretrain}
   dream_pretrain_egoverse_360: ${modality_config_dream_pretrain}
   dream_pretrain_egoverse_480: ${modality_config_dream_pretrain}
+  dream_pretrain_worldengine: ${modality_config_dream_pretrain}
   hand_pretrain_egodex: ${modality_config_hand_pretrain}
   hand_pretrain_egoverse_360: ${modality_config_hand_pretrain}
   hand_pretrain_egoverse_480: ${modality_config_hand_pretrain}
@@ -832,6 +833,7 @@ transforms:
   dream_pretrain_egoverse: ${transform_dream_pretrain}
   dream_pretrain_egoverse_360: ${transform_dream_pretrain}
   dream_pretrain_egoverse_480: ${transform_dream_pretrain}
+  dream_pretrain_worldengine: ${transform_dream_pretrain}
   hand_pretrain_egodex: ${transform_hand_pretrain}
   hand_pretrain_egoverse_360: ${transform_hand_pretrain}
   hand_pretrain_egoverse_480: ${transform_hand_pretrain}
@@ -853,6 +855,7 @@ metadata_versions:
   dream_pretrain_egoverse: '0221'
   dream_pretrain_egoverse_360: '0221'
   dream_pretrain_egoverse_480: '0221'
+  dream_pretrain_worldengine: '0221'
   hand_pretrain_egodex: '0221'
   hand_pretrain_egoverse_360: '0221'
   hand_pretrain_egoverse_480: '0221'
@@ -872,6 +875,7 @@ fps:
   dream_pretrain_egoverse: 30
   dream_pretrain_egoverse_360: 30
   dream_pretrain_egoverse_480: 30
+  dream_pretrain_worldengine: 30
   hand_pretrain_egodex: 30
   hand_pretrain_egoverse_360: 30
   hand_pretrain_egoverse_480: 30

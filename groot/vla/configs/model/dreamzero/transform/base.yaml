@@ -61,3 +61,6 @@ embodiment_tag_to_projector_index:
   hand_pretrain_egodex: 41
   hand_pretrain_egoverse_360: 42 # for special prefix prompt! mecka doesn't need "a human" prefix
   hand_pretrain_egoverse_480: 43
+  # WorldEngine v25 task text already starts with "The person ...", so like
+  # mecka/egoverse_360 it must NOT get the "a human" prefix -- hence its own index.
+  dream_pretrain_worldengine: 44
