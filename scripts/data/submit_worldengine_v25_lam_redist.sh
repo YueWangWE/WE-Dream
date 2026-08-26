@@ -4,7 +4,8 @@
 #
 # Historical resource-allocation detail omitted.
 # already done, living in shard_<n>_parts/. The node count has since changed
-# twice (20 -> 14 -> 17), and no such count divides 160 evenly, so
+# repeatedly (20 -> 14 -> 17 -> 16, the last one because fluence4 went out for
+# maintenance), and no such count divides 160 evenly, so
 # submit_worldengine_v25_lam.sh cannot be reused: its NUM_SHARDS would follow
 # the node count and md5(uid) % NUM_SHARDS reshuffles every episode,
 # invalidating everything already finished.
@@ -25,7 +26,10 @@
 #     --index_jsonl data/worldengine_v25/index/mp4_index.jsonl \
 #     --shard_dir   data/worldengine_v25/manifests/lam_shards \
 #     --num_shards 160 --incomplete_shards $(seq -s, 0 159) \
-#     --total_workers 136 --frame_source mp4 --min_frames 50
+#     --total_workers 128 --frame_source mp4 --min_frames 50
+#
+# Narrowing the width also leaves stale list_<k>.txt above the new range; delete
+# them, or a later reader mistakes them for live work.
 #
 # Historical resource-allocation detail omitted.
 #   sbatch scripts/data/submit_worldengine_v25_lam_redist.sh
@@ -34,10 +38,15 @@
 #   scripts/data/lam_redist_progress.py
 #
 # Worker k keeps writing to redist_<k>_parts/ across rounds, so a re-split at a
-# smaller width never orphans data: the surviving workers' merges pick up the
-# older parts too. Only widening past a previous round leaves the extra
-# redist_<k>.parquet from that round, which merge_lam_final.py still reads as
-# long as --total_workers covers the highest k ever used.
+# smaller width never orphans data -- but only if the merge is told about the
+# Historical resource-allocation detail omitted.
+# hold 6,979 episodes that no current worker will ever touch again. They are
+# reachable only when --total_workers covers the highest k ever used.
+#
+# So: --total_workers here tracks the CURRENT width, while --total_workers at
+# merge time must be the MAXIMUM width across all rounds. Passing the current
+# 128 to the merge silently drops those 6,979 episodes -- silently, because
+# every other check still passes.
 #
 # When all workers finish, the latents live in two places (finished shards never
 # merged, because no shard ever completed under the 160 split), so Step 4 must
@@ -45,7 +54,7 @@
 #   python scripts/data/merge_lam_final.py \
 #     --shard_dir      data/worldengine_v25/manifests/lam_shards \
 #     --output_parquet data/worldengine_v25/manifests/dreamdojo_latent_actions.parquet \
-#     --num_shards 160 --total_workers 136
+#     --num_shards 160 --total_workers 136   # 136 = max width, NOT the current 128
 #
 #SBATCH --job-name=we25_redist
 #SBATCH --partition=gpu
@@ -53,6 +62,7 @@
 # Historical resource-allocation detail omitted.
 #SBATCH --gres=gpu:8
 #SBATCH --exclusive
+# Historical resource-allocation detail omitted.
 #SBATCH --time=96:00:00
 #SBATCH --output=/mnt/cachefs/boqianli/slurm_logs/we25_redist-%A_%a.log
 

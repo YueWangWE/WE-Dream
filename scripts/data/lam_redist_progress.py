@@ -14,9 +14,8 @@ Workers are matched by job *name*, so a node resumed under a new array id still
 shows up. Counting 100k+ part files twice takes ~80 s on cachefs on top of
 SAMPLE_SEC, so `watch -n 30` effectively refreshes every ~3-4 min, not 30 s.
 
-Re-splitting the backlog after changing the worker allocation
-means ROUND_BASE must be reset to the redist part count at that moment, or this
-round's percentage starts wherever the previous one ended.
+Re-splitting the backlog after changing the worker allocation means ROUND_BASE must be reset to the redist part count at that moment, or
+this round's percentage starts wherever the previous one ended.
 
 Rate comes from counting part files twice, not from the rows= field: each log
 line carries that worker's *cumulative* row count, so summing matches inflates
@@ -48,10 +47,10 @@ SAMPLE_SEC = int(os.environ.get("SAMPLE_SEC", "90"))
 SLURM_LOGS = Path(os.environ.get("SLURM_LOGS", "/mnt/cachefs/boqianli/slurm_logs"))
 # Episodes finished before any redistribute round, living in shard_<id>_parts/.
 PRIOR_DONE = int(os.environ.get("PRIOR_DONE", "55522"))
-# Parts already in redist_shards/ when *this* round started. The 112-worker
-# round left 35,499 there, and they stay (worker k keeps its parts dir across
-# rounds), so without subtracting them this round reads as instantly 25% done.
-ROUND_BASE = int(os.environ.get("ROUND_BASE", "35499"))
+# Parts already in redist_shards/ when *this* round started. Worker k keeps its
+# parts dir across rounds, so these stay put; without subtracting them the round
+# reads as instantly ~85% done. The 112- and 136-worker rounds left 154,055.
+ROUND_BASE = int(os.environ.get("ROUND_BASE", "154055"))
 TOTAL_EP = int(os.environ.get("TOTAL_EP", "235174"))
 # Minutes of log silence after which a worker counts as dead rather than slow.
 STALE_MIN = float(os.environ.get("STALE_MIN", "20"))
@@ -104,10 +103,17 @@ def worker_lines() -> tuple[dict[int, tuple[int, int, float, int]],
     dead: dict[int, tuple[float, int, int]] = {}
     if not OUT_DIR.is_dir():
         return out, dead
+    # Narrowing the width (136 -> 128 when fluence4 went out for maintenance)
+    # leaves the retired workers' logs behind, frozen at their last line. They
+    # are not stalled -- their backlog was handed to the surviving workers by
+    # the re-split -- so counting them would invent a permanent phantom debt.
+    width = len(list(LIST_DIR.glob("list_*.txt"))) if LIST_DIR.is_dir() else 0
     now = time.time()
     for lp in OUT_DIR.glob("redist_*.log"):
         stem = lp.stem[len("redist_"):]
         if not stem.isdigit():
+            continue
+        if width and int(stem) >= width:
             continue
         try:
             idle_min = (now - lp.stat().st_mtime) / 60.0
