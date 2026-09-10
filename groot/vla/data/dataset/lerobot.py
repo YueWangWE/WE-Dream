@@ -217,7 +217,13 @@ class LeRobotSingleDataset(Dataset):
         self._lerobot_relative_horizon_stats_meta = self._get_lerobot_relative_horizon_stats_meta() if self.relative_action_per_horizon else {}
         self._metadata = self._get_metadata()
         self._step_filter = self._get_step_filter()
-        self._all_steps = self._get_all_steps()
+        # all_steps materialises one Python tuple per step (~89 bytes each), which on
+        # an 18k-hour mixture is 178 GiB per rank and gets the node OOM-killed. The
+        # sharded iterable path never indexes it, so build it on first access. The
+        # step COUNT still has to be exact and eager: __len__ feeds
+        # LeRobotMixtureDataset's balance_dataset_weights.
+        self._all_steps: list[tuple[int, int]] | None = None
+        self._num_steps = self._get_num_steps()
         self._modality_keys = self._get_modality_keys()
         self._delta_indices = self._get_delta_indices()
         self._max_delta_index = self._get_max_delta_index()
@@ -286,6 +292,8 @@ class LeRobotSingleDataset(Dataset):
                 ("traj_2", 0), ("traj_2", 1), ("traj_2", 2), ("traj_2", 3)
             ]
         """
+        if self._all_steps is None:
+            self._all_steps = self._get_all_steps()
         return self._all_steps
 
     @property
@@ -1192,6 +1200,26 @@ class LeRobotSingleDataset(Dataset):
                 all_steps.append((trajectory_id, base_index))
         return all_steps
 
+    def _get_num_steps(self) -> int:
+        """Count what all_steps would contain, without materialising it.
+
+        Must stay exactly equal to len(self._get_all_steps()): __len__ feeds
+        LeRobotMixtureDataset.balance_dataset_weights, so any drift here would
+        silently change the dataset mixing ratios.
+        """
+        discarded_episode_indices = []
+        if self.discard_bad_trajectories:
+            discarded_episode_indices = self._lerobot_info_meta.get("discarded_episode_indices", [])
+        discarded = set(discarded_episode_indices)
+
+        return int(
+            sum(
+                len(self.step_filter[trajectory_id])
+                for trajectory_id in self.trajectory_ids
+                if trajectory_id not in discarded
+            )
+        )
+
     def _get_modality_keys(self) -> dict:
         """Get the modality keys for the dataset.
 
@@ -1297,7 +1325,7 @@ class LeRobotSingleDataset(Dataset):
         Returns:
             int: the total number of data points in the dataset.
         """
-        return len(self.all_steps)
+        return self._num_steps
 
     def __str__(self) -> str:
         """Get the description of the dataset."""
