@@ -2312,7 +2312,10 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                     use_reentrant=False,
                 )
             else:
-                x = block(x, **kwargs)
+                # Blocks return (hidden_states, kv_cache) in both branches.
+                # Validation bypasses the checkpoint wrapper that unpacks it.
+                x, updated_kv_cache = block(x, **kwargs)
+                assert updated_kv_cache is None
 
         if clean_x is not None:
             x = x[:, clean_x.shape[1]:]

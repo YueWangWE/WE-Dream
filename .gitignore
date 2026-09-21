@@ -262,3 +262,5 @@ baselines/FastWAM/docs/tmp/
 .hf_upload_stage2
 r2.txt
 rtc_viz/
+
+reports/
