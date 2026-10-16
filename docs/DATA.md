@@ -10,7 +10,7 @@
 | EgoVerse 360p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_360_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_mecka_bimanual_360_handaction) |
 | EgoVerse 480p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_480_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_aria_scale_480_handaction) |
 
-The latent-action and hand-action variants above are processed, ready-to-train versions of **EgoDex and EgoVerse** for reproducing the public-data pretraining recipes. EgoVerse is stored in separate 360p and 480p roots. Action-free pretraining uses the processed latent-action roots' video and language fields. EgoVerse latent data includes robot videos; hand-action data excludes embodiments without hand tracking.
+The latent-action and hand-action variants above are processed, ready-to-train versions of **EgoDex and EgoVerse** for reproducing the public-data pretraining recipes. EgoVerse is stored in separate 360p and 480p roots. Action-free pretraining uses the processed latent-action roots' video and language fields.
 
 Raw human-data conversion, filtering and full preprocessing pipelines are outside this release. We provide a [minimal LAM extraction example](LATENT_ACTION.md) and a [hand-action definition with coordinate conventions](HAND_ACTION.md) as references. EgoWE is an in-house dataset and is not distributed; the public-data pretraining recipes do not require it.
 
@@ -99,27 +99,15 @@ Latent-action and hand-action roots are separate processed datasets; their episo
 
 The dataset tags above are format identifiers and must match processed metadata. They are separate from package/environment names. Human dummy state is zero; the released timebase is 30 Hz. Training preprocesses video to 320×176. Do not change only the FPS label to simulate resampling.
 
-## Read a processed sample
+## Read a processed sample (optional)
 
 ```bash
 python examples/read_prepared_dataset.py --root data/pretrain/egodex_latentaction
 python examples/read_prepared_dataset.py --root data/g1_sonic_lerobot_we-dream-release --state-dim 45 --action-dim 80
 ```
 
-This standalone inspection tool reads metadata and up to eight rows from one parquet episode, without constructing the model. Training launchers do not call this tool: training uses `groot/vla/data/dataset/lerobot_sharded.py`, with logical modality slicing and transforms configured under `groot/vla/configs/data/we_dream/`.
+Quickly check one episode's metadata and state/action dimensions without loading a model.
 
-## Normalization and sampling
-
-Nonconstant state/action dimensions use q99 normalization:
-
-```text
-normalized = clip(2 * (x - q01) / (q99 - q01) - 1, -1, 1)
-```
-
-Deployment must use the finetuned checkpoint's saved metadata for inverse normalization. `use_global_metadata=false` selects metadata from the datasets actually loaded; it does not mean separate statistics per task. Roots sharing an embodiment tag share merged bounds (`q01=min(root q01)`, `q99=max(root q99)`), not exact pooled quantiles. Different tags have separate metadata.
-
-The generic GEAR converter scans all parquet files for statistics. Declaring train/validation splits alone does **not** make those statistics train-only. For held-out validation, compute normalization statistics from the training subset and reuse them on validation. The provided G1 example treats its input as an already selected training set.
-
-Shuffle episode/index order **before assigning final LeRobot episode IDs** to mix nearby tasks and recording sessions inside resident shards. Runtime random shard/anchor sampling is a separate operation and does not fix highly clustered episode numbering. Preserve the shuffle seed and remap metadata, parquet and video consistently; the [G1 workflow](G1_FINETUNE.md) records this mapping.
+## Language prompts
 
 EgoDex and EgoVerse 480 prompts receive an `a human` prefix; EgoVerse 360 already contains a subject and does not. `<DREAM>`, `<LAPA>` and `<COTRAIN>` are routing markers in the transform, not text to add manually to dataset annotations.

@@ -70,7 +70,7 @@ python scripts/data/merge_lerobot_multitask.py \
   --ordering stratified --seed 42 --video-mode copy --quantile-mode mixture-minmax
 ```
 
-The existing merge utility already supports stratified/random episode ordering before renumbering and preserves parquet/video correspondence. `mixture-minmax` preserves multi-root normalization bounds; `global` recomputes quantiles over the merged data. Split train/validation before computing statistics; see [Data](DATA.md).
+The existing merge utility already supports stratified/random episode ordering before renumbering and preserves parquet/video correspondence. `mixture-minmax` preserves multi-root normalization bounds; `global` recomputes quantiles over the merged data.
 
 ## Finetune
 
@@ -95,6 +95,6 @@ Only the defaults that differ from pretraining are listed here. See [command syn
 | `G1_DATA_ROOT` | `data/g1_sonic_lerobot_we-dream-release` |
 | `OUTPUT_DIR` | `checkpoints/we-dream-g1` |
 
-The G1 recipe uses one merged dataset with weight 1 and `balance_dataset_weights=false`.
+The G1 recipe uses one merged dataset with weight 1 and `balance_dataset_weights=false`. `use_global_metadata=false` reads that root's `meta/stats.json`; all G1 tasks in the merged root share these statistics. Finetuning uses G1 statistics rather than the pretraining data's statistics, and deployment loads the saved finetuning metadata. See [pretraining parameters](PRETRAIN.md#recipe-parameters) for the shared metadata option.
 
 **Author review required:** verify every launcher parameter and the downstream checkpoint choice. **Deployment review required:** conversion pads 672×376 images to 672×384, whereas the RTC neck client currently resizes to 672×384, while the ordinary client forwards the original image. These differences are recorded and deliberately left unchanged pending the deployment team's check.

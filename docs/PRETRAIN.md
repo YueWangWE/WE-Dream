@@ -119,6 +119,7 @@ Other recipe settings can be overridden with the Hydra keys below:
 | `action_horizon` / `num_action_per_block` | `24` / `24` | Action sequence and block lengths |
 | `num_frame_per_block` / `num_state_per_block` | `2` / `1` | Video latents and states per block |
 | `max_chunk_size` / `frame_seqlen` | `4` / `220` | Maximum chunks and tokens per video latent |
+| `use_global_metadata` | `false` | Read `meta/stats.json` and `meta/modality.json` from each dataset root |
 | `dataset_shard_sampling_rate` | `0.1` | Fraction of anchors sampled from a resident shard |
 | `+train_dataset.dataset_kwargs.num_steps_per_shard` | `10000` | Data time steps per shard; approximately 1,000 sampled anchors |
 | `dataloader_num_workers` / `dataloader_pin_memory` | `1` / `false` | Data-loading workers per process and pinned memory |
@@ -126,5 +127,7 @@ Other recipe settings can be overridden with the Hydra keys below:
 | `training_patches.compile_mode` | FSDP2: `reduce-overhead`; ZeRO-3: `default` | Compilation mode |
 
 The three dataset roots use `dataset_weight=1.0` with length-based balancing. Action-free training reads the latent datasets' video/language fields and disables action supervision. Language dropout is zero.
+
+**Normalization statistics:** all three recipes use `use_global_metadata=false`. EgoDex, EgoVerse 360p and EgoVerse 480p have distinct `embodiment_tag` values, so each uses its own normalization bounds. Roots with the same tag share merged bounds. `true` instead loads per-tag presets from `groot/vla/data/metadata/<tag>/<metadata_version>/`; these presets are not included in this release.
 
 > **Scaling up:** For larger datasets and more nodes (e.g., 19 × 8 GPUs, global batch 608), start from `LEARNING_RATE=6e-5`, `dataset_shard_sampling_rate=0.05`, and `training_patches.compile_attention=false`. If communication memory is limiting, also try `NCCL_ALGO=Ring` and `NCCL_BUFFSIZE=1048576` (1 MiB); throughput depends on hardware. Keep `num_steps_per_shard=10000`.
