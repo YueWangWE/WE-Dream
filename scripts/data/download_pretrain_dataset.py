@@ -220,20 +220,34 @@ def run(args, api):
     print(f"Ready: {root} ({count:,} episodes)")
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dataset", choices=DATASETS)
+    parser.add_argument("dataset", choices=["all", *DATASETS])
     parser.add_argument("--data-root", default="data/pretrain", help="Parent directory (default: data/pretrain)")
-    parser.add_argument("--workers", type=int, default=8, help="Parallel loose-file downloads (default: 8)")
+    parser.add_argument(
+        "--workers", type=int, default=os.environ.get("MAX_WORKERS", "128"),
+        help="Parallel loose-file downloads (default: MAX_WORKERS or 128)",
+    )
     parser.add_argument("--endpoint", default=os.environ.get("MODELSCOPE_ENDPOINT", "https://modelscope.ai"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.workers < 1:
-        parser.error("--workers must be positive")
+        parser.error("--workers / MAX_WORKERS must be positive")
+    return args
+
+
+def run_selected(args, api):
+    names = DATASETS if args.dataset == "all" else [args.dataset]
+    for name in names:
+        run(argparse.Namespace(**{**vars(args), "dataset": name}), api)
+
+
+def main():
+    args = parse_args()
     try:
         from modelscope_hub import HubApi
     except ImportError:
-        parser.exit(1, "Install the download dependency: python -m pip install modelscope-hub==0.4.6\n")
-    run(args, HubApi(endpoint=args.endpoint, token=os.environ.get("MODELSCOPE_API_TOKEN")))
+        raise SystemExit("Install the download dependency: python -m pip install modelscope-hub==0.4.6") from None
+    run_selected(args, HubApi(endpoint=args.endpoint, token=os.environ.get("MODELSCOPE_API_TOKEN")))
 
 
 if __name__ == "__main__":

@@ -26,43 +26,26 @@ export MODELSCOPE_API_TOKEN
 
 Each command below downloads a verified snapshot, checks SHA256, and produces the default training directory. EgoDex tar chunks are unpacked and removed one at a time; interrupted downloads can be resumed by rerunning the same command. EgoVerse files are downloaded directly. Both 480p releases include the video seek fix.
 
-**EgoDex — latent actions**
-
 ```bash
-python scripts/data/download_pretrain_dataset.py egodex_latentaction
+# Download all six datasets
+python scripts/data/download_pretrain_dataset.py all
+
+# Download one dataset
+python scripts/data/download_pretrain_dataset.py <dataset>
 ```
 
-**EgoVerse 360p — latent actions**
+Replace `<dataset>` with one of:
 
-```bash
-python scripts/data/download_pretrain_dataset.py egoverse_360_latentaction
+```text
+egodex_latentaction
+egoverse_360_latentaction
+egoverse_480_latentaction
+egodex_handaction
+egoverse_mecka_bimanual_360_handaction
+egoverse_aria_scale_480_handaction
 ```
 
-**EgoVerse 480p — latent actions**
-
-```bash
-python scripts/data/download_pretrain_dataset.py egoverse_480_latentaction
-```
-
-**EgoDex — hand actions**
-
-```bash
-python scripts/data/download_pretrain_dataset.py egodex_handaction
-```
-
-**EgoVerse MECKA 360p — hand actions**
-
-```bash
-python scripts/data/download_pretrain_dataset.py egoverse_mecka_bimanual_360_handaction
-```
-
-**EgoVerse Aria/Scale 480p — hand actions**
-
-```bash
-python scripts/data/download_pretrain_dataset.py egoverse_aria_scale_480_handaction
-```
-
-Optional: `--data-root data/pretrain` changes the parent directory; `--workers 8` sets loose-file download concurrency. If you change the parent, use the same `DATA_ROOT` when training. These repositories are hosted on ModelScope.ai; use the `.ai` links and endpoint above.
+`MAX_WORKERS` defaults to **128** concurrent loose-file downloads; `--workers` overrides it. `--data-root` defaults to `data/pretrain`; if changed, use the same `DATA_ROOT` when training. Use the ModelScope.ai links above; the downloader defaults to the `.ai` endpoint.
 
 ### G1 real-robot data
 

@@ -1,15 +1,18 @@
 """Offline download/extraction checks, including interruption and file safety."""
 
 from argparse import Namespace
+from contextlib import redirect_stderr
 import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("dataset_download", ROOT / "scripts/data/download_pretrain_dataset.py")
@@ -85,6 +88,51 @@ class DatasetDownloadTests(unittest.TestCase):
                 hub.downloads.clear()
                 download.run(args, hub)
                 self.assertFalse(any(path.endswith(".tar") for path in hub.downloads))
+
+    def test_all_command_produces_six_separate_training_roots(self):
+        info = {
+            "total_episodes": 1, "chunks_size": 1000,
+            "features": {"observation.images.front": {"dtype": "video"}},
+            "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+            "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+        }
+        hub = FakeHub({
+            "meta/info.json": json.dumps(info).encode(),
+            "meta/episodes.jsonl": b'{"episode_index": 0}\n',
+            "data/chunk-000/episode_000000.parquet": b"parquet",
+            "videos/chunk-000/observation.images.front/episode_000000.mp4": b"mp4",
+        })
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(os.environ, {}, clear=True):
+            args = download.parse_args(["all", "--data-root", temporary])
+            download.run_selected(args, hub)
+            self.assertEqual(args.dataset, "all")
+            self.assertEqual({p.name for p in Path(temporary).iterdir()}, set(download.DATASETS))
+            for name, revision in download.DATASETS.items():
+                root = Path(temporary) / name
+                state = json.loads((root / ".download/release.json").read_text())
+                self.assertEqual(state["repo_id"], "Boqian_Li/" + name)
+                self.assertEqual(state["revision"], revision)
+                self.assertEqual(download.validate_layout(root), 1)
+
+    def test_worker_defaults_and_override_precedence(self):
+        cases = [({}, [], 128), ({"MAX_WORKERS": "64"}, [], 64),
+                 ({"MAX_WORKERS": "64"}, ["--workers", "16"], 16),
+                 ({"MAX_WORKERS": "invalid"}, ["--workers", "8"], 8)]
+        for environment, flags, expected in cases:
+            with self.subTest(environment=environment, flags=flags):
+                with mock.patch.dict(os.environ, environment, clear=True):
+                    args = download.parse_args(["egodex_latentaction", *flags])
+                self.assertEqual(args.workers, expected)
+
+    def test_invalid_worker_count_fails_before_downloading(self):
+        cases = [({}, ["--workers", "0"]), ({}, ["--workers", "-1"]),
+                 ({"MAX_WORKERS": "0"}, []), ({"MAX_WORKERS": "invalid"}, [])]
+        for environment, flags in cases:
+            with self.subTest(environment=environment, flags=flags):
+                with mock.patch.dict(os.environ, environment, clear=True), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        download.parse_args(["all", *flags])
+                self.assertEqual(raised.exception.code, 2)
 
     def test_failed_download_does_not_report_ready_and_can_resume(self):
         payload = {"meta/info.json": b"{}", "data/episode.parquet": b"parquet"}
