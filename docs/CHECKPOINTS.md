@@ -42,14 +42,34 @@ checkpoints/
 
 ## WE-Dream pretrained models
 
-The following models are planned for release; download links are placeholders. **2k, 5k and 10k refer to hours of human-video pretraining data, not optimizer steps.** The 2k setup uses EgoDex and EgoVerse. The 5k and 10k latent-action models additionally use EgoWE, whose data is not distributed.
+All four models are saved at **step 50,000** and provided as safetensors, ready for finetuning. **2k, 5k and 10k refer to hours of human-video pretraining data, not optimizer steps.** The 2k setup uses EgoDex and EgoVerse. The 5k and 10k latent-action models additionally use EgoWE, whose data is not distributed.
 
 | Pretraining target | Human-video scale | Download | Local destination |
 |---|---|---|---|
-| Hand action | 2k hours | **TODO: checkpoint link** | `checkpoints/we-dream-hand-2k/` |
-| Latent action | 2k hours | **TODO: checkpoint link** | `checkpoints/we-dream-latent-2k/` |
-| Latent action | 5k hours | **TODO: checkpoint link** | `checkpoints/we-dream-latent-5k/` |
-| Latent action | 10k hours | **TODO: checkpoint link** | `checkpoints/we-dream-latent-10k/` |
+| Hand action | 2k hours | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-hand-2k) | `checkpoints/we-dream-hand-2k/` |
+| Latent action | 2k hours | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-2k) | `checkpoints/we-dream-latent-2k/` |
+| Latent action | 5k hours | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-5k) | `checkpoints/we-dream-latent-5k/` |
+| Latent action | 10k hours | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-10k) | `checkpoints/we-dream-latent-10k/` |
+
+### Download
+
+Sign in to **ModelScope.ai** and request access from the model links above; requests are approved automatically. Use a token from the same account ([access tokens](https://modelscope.ai/my/myaccesstoken)).
+
+```bash
+python -m pip install modelscope-hub==0.4.6
+read -rsp "ModelScope.ai token: " MODELSCOPE_API_TOKEN
+export MODELSCOPE_API_TOKEN
+
+# Download all four models
+python scripts/tools/download_pretrained_checkpoint.py all
+
+# Download one model
+python scripts/tools/download_pretrained_checkpoint.py <checkpoint>
+```
+
+Replace `<checkpoint>` with `we-dream-hand-2k`, `we-dream-latent-2k`, `we-dream-latent-5k`, or `we-dream-latent-10k`.
+
+The script downloads a verified snapshot directly into the paths above, checks SHA256 and shard completeness, and resumes interrupted downloads when rerun. `MAX_WORKERS` defaults to **128**; `--workers` overrides it. `--checkpoint-root` defaults to `checkpoints`. The 2k latent model is about **46 GB**; each other model is about **92 GB**, preserving the original exported precision.
 
 Select one model as `PRETRAINED_MODEL_PATH` for [G1 finetuning](G1_FINETUNE.md#finetune) or for a [new embodiment](NEW_EMBODIMENT.md).
 

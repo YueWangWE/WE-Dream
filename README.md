@@ -4,7 +4,7 @@ Human-video pretraining, routed video/action modeling, and whole-body robot fine
 
 The release includes three pretraining recipes (latent action, hand action, action-free), G1 SONIC finetuning with neck control, and quantized/RTC inference. Training uses H100-class GPUs; the default deployment recipe uses one RTX 5090 with RTC and quantization.
 
-**Paper:** link to be added. **Release status:** pretraining datasets are available on ModelScope. G1 data and WE-Dream checkpoint links are pending.
+**Paper:** link to be added. **Release status:** pretraining datasets and the four pretrained models are available on ModelScope. G1 data and G1-finetuned checkpoint links are pending.
 
 ## Get started
 
@@ -44,7 +44,7 @@ MODEL_PATH=checkpoints/we-dream-g1-latent-2k \
 |---|---|
 | H100 training and RTX 5090 deployment environments | [Environment](docs/ENVIRONMENT.md) |
 | Base model files, WE-Dream checkpoint downloads and conversion | [Checkpoints](docs/CHECKPOINTS.md) |
-| Processed-data downloads, layout, readers and normalization | [Data](docs/DATA.md) |
+| Processed-data downloads, layout and sample reader | [Data](docs/DATA.md) |
 | Latent-action, hand-action and action-free pretraining | [Pretraining](docs/PRETRAIN.md) |
 | G1 processed-data quick start, format and finetuning | [G1 finetuning](docs/G1_FINETUNE.md) |
 | Model, routed attention, inference modes and acceleration | [Model](docs/MODEL.md) |
@@ -66,4 +66,4 @@ The implementation derives from *World Action Models Are Zero-shot Policies*, Wa
 python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, LAM pair encoding, RTC request settings and dataset download/extraction safety. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.
+The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, LAM pair encoding, RTC request settings, dataset download/extraction safety and checkpoint download integrity. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.

@@ -4,13 +4,13 @@
 
 - [ ] Personally check **every training launcher parameter**, including backend, allocation, LR/warmup/decay, effective batch, data weights, frame/action sampling, shard settings, checkpoint initialization and save/resume behavior. Pretraining saves every 2,000 steps by agreement; G1 keeps its distinct 20k / 1e-5 / 0.05 / 1e-5 recipe.
 - [ ] Check all server/client commands and parameter descriptions, including ordinary versus RTC mode, solver evaluations, quantization switches, cache scheme, guidance and delay.
-- [ ] Confirm the remaining checkpoint and G1 processed-data download URLs and access terms. Include the public G1 SONIC processed example with videos, parquet episodes and GEAR metadata, and validate its documented reader and finetuning commands. Ensure the hand-data release uses the final per-source wrist corrections and Aria fingertip ordering.
-- [ ] Package the four pretrained models (2k-hour hand action; 2k/5k/10k-hour latent action) and their four G1-finetuned counterparts as exported safetensors with complete configuration/normalization metadata. Confirm the exact selected training steps and use portable component paths in the published configurations.
+- [ ] Confirm the G1-finetuned checkpoint and G1 processed-data download URLs and access terms. Include the public G1 SONIC processed example with videos, parquet episodes and GEAR metadata, and validate its documented reader and finetuning commands. Ensure the hand-data release uses the final per-source wrist corrections and Aria fingertip ordering.
+- [ ] Package the four G1-finetuned models as exported safetensors with complete configuration/normalization metadata. Confirm the selected training steps and use portable component paths.
 - [ ] Remove machine-specific source paths from the published G1 data copy. The inspected example has an absolute source path in `meta/merge_manifest.json` (`input_root`); this provenance field is not required for training.
-- [ ] Replace the temporary GitHub repository links in all six ModelScope dataset READMEs with the official lab repository URL when it is available.
+- [ ] Replace the temporary GitHub repository links in all six ModelScope dataset READMEs and all four pretrained-model READMEs with the official lab repository URL when it is available.
 - [ ] Confirm the final project license/NOTICE and complete upstream license inventory with the lab. The Apache-2.0 text for marked upstream files is included under `LICENSES/`; source copyright notices remain intact.
 - [ ] Confirm whether any paper-only configurations should be published later. The public-data/2k scripts default to 4×8 GPUs as a configurable launch setting; the draft paper's G1 step count differs from the explicitly selected 20k script. The release scripts follow the selected code.
-- [ ] Validate a real historical checkpoint after namespace migration, plus one training/resume/export cycle, ordinary/RTC open-loop runs and RTX 5090 startup on the final environment.
+- [ ] Complete one training/resume/export cycle, ordinary/RTC open-loop runs and RTX 5090 startup on the final environment.
 
 ## Deployment-team checks
 
@@ -45,6 +45,8 @@
 - With the real `LAM_400k.ckpt`, the minimal example and original extraction wrapper produced identical float32 outputs on the same three input pairs (one each from EgoDex and EgoVerse 360p/480p). The documented example CLI also ran successfully on a real pair, using CPU.
 - Re-extracted three adjacent pairs from one processed EgoDex episode: maximum absolute difference from stored labels was `2.66e-6`. Re-extracted three pairs each from processed EgoVerse 360p/480p MP4s: maximum differences were `0.167`/`0.267`. Their labels were extracted before lossy MP4 encoding; the original zarr path is unavailable for a comparison using the original frames, so exact label reproduction has not been verified for EgoVerse. These are small sample checks, not dataset-wide validation.
 - The six processed EgoDex/EgoVerse datasets match their ModelScope releases across all 1,525,629 training files, including metadata, parquet and video contents. Repository renaming and layout cleanup preserve every payload hash. Downloads pin the verified revisions; real archive and loose-file downloads, extraction and resume checks pass. G1 format/reader validation remains a sample check.
+- All four step-50,000 model releases match their selected safetensors sources byte for byte. The downloader passed real metadata downloads for every model and an uncached 2k latent weight-shard download; the remaining identical local shards passed cached-file SHA256 and index checks. All 16 dataset/checkpoint downloader tests pass.
+- The four pretrained checkpoints have matching safetensors indices, tensor schemas and loadable transforms/normalization metadata. The selected 2k hand and 2k latent checkpoints also pass a full load through the current model loader after namespace migration, with all 2,146 tensors and no missing or unexpected keys.
 - Ordinary/RTC client and open-loop help commands load; ordinary server help loads. Package wheel includes the YAML/ZeRO configuration files and excludes the local baseline.
 - Public-source private-path/credential-pattern scan and documentation link checks pass.
 
