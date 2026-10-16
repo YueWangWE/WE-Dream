@@ -6,16 +6,16 @@ owns, which keeps ``save_steps`` cheap.  Inference and ``pretrained_model_path``
 still expect ``model-*.safetensors`` + ``model.safetensors.index.json``, so run
 this once on whichever checkpoint you actually want to use.
 
-Runs in a single process on the login node — no GPUs, no torchrun.
+Runs in a single process on a host with sufficient RAM — no GPUs or torchrun required.
 
 Usage:
     python scripts/tools/export_fsdp2_dcp_to_hf.py \
-        --checkpoint-dir checkpoints/dreamzero_hand_pretrain_fsdp2/checkpoint-50000
+        --checkpoint-dir checkpoints/we_dream_hand_pretrain_fsdp2/checkpoint-50000
 
     # write elsewhere and keep bf16 to halve the size
     python scripts/tools/export_fsdp2_dcp_to_hf.py \
         --checkpoint-dir .../checkpoint-50000 \
-        --output-dir /tmp/export --dtype bf16
+        --output-dir checkpoints/exported --dtype bf16
 """
 
 import argparse
@@ -134,6 +134,11 @@ def main():
             src = os.path.join(ckpt_dir, name)
             if os.path.isfile(src):
                 shutil.copy2(src, os.path.join(out_dir, name))
+
+    if out_dir != ckpt_dir:
+        src_cfg = os.path.join(ckpt_dir, "experiment_cfg")
+        if os.path.isdir(src_cfg):
+            shutil.copytree(src_cfg, os.path.join(out_dir, "experiment_cfg"), dirs_exist_ok=True)
 
     if not os.path.isfile(os.path.join(out_dir, "config.json")):
         print("  WARNING: no config.json — from_pretrained will not work on this directory")

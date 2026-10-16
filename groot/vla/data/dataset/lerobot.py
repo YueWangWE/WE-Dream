@@ -40,8 +40,8 @@ LE_ROBOT_DETAILED_GLOBAL_INSTRUCTION_FILENAME = "meta/episodes_detail_global_ins
 INITIAL_ACTIONS_FILENAME = "meta/initial_actions.npz"
 METADATA_DIR = Path(importlib.import_module("groot.vla.data").__file__).parent / "metadata"  # type: ignore
 STEP_FILTER_FILENAME = "meta/step_filter.jsonl"
-LEROBOT_RELATIVE_STATS_FILE_NAME = "meta/relative_stats_dreamzero.json"
-LEROBOT_RELATIVE_HORIZON_STATS_FILE_NAME = "meta/relative_horizon_stats_dreamzero.json"
+LEROBOT_RELATIVE_STATS_FILE_NAME = "meta/relative_stats_we_dream.json"
+LEROBOT_RELATIVE_HORIZON_STATS_FILE_NAME = "meta/relative_horizon_stats_we_dream.json"
 
 # Special language keys that load from metadata files instead of parquet columns
 METADATA_LANG_KEYS = ["detailed_global_instruction_medium", "detailed_global_instruction_concise"]
@@ -153,11 +153,11 @@ class LeRobotSingleDataset(Dataset):
             transforms (ComposedModalityTransform): The transforms to apply to the dataset.
             embodiment_tag (EmbodimentTag): Overload the embodiment tag for the dataset. e.g. define it as "new_embodiment"
             relative_action (bool): Whether to use relative action stats for normalization. If True, will load or calculate
-                relative action stats from relative_stats_dreamzero.json. If the file doesn't exist, stats will be calculated.
+                relative action stats from relative_stats_we_dream.json. If the file doesn't exist, stats will be calculated.
             relative_action_keys (list[str] | None): List of action keys to apply relative action to (e.g., ['joint_position']).
                 If None and relative_action is True, applies to all action keys except those containing 'gripper'.
             relative_action_per_horizon (bool): Whether to use per-horizon relative action stats. If True, will load or calculate
-                separate stats for each action horizon index from relative_horizon_stats_dreamzero.json.
+                separate stats for each action horizon index from relative_horizon_stats_we_dream.json.
         """
         # first check if the path directory exists
         if not Path(dataset_path).exists():
@@ -192,7 +192,7 @@ class LeRobotSingleDataset(Dataset):
             self.use_global_metadata = True
         self._lerobot_modality_meta = self._get_lerobot_modality_meta()
         self._lerobot_info_meta = self._get_lerobot_info_meta()
-        # Notice: We also include discarded trajectories in stats for larger state coverage, for questions please ask @Fengyuan Hu @Yuqi Xie
+        # Stored statistics may include discarded trajectories for broader state coverage.
         self._lerobot_stats_meta = self._get_lerobot_stats_meta()
         
         # Initialize trajectory info and chunk size early (needed for relative stats calculation)

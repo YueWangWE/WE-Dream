@@ -177,12 +177,12 @@ def main(cfg):
 
     training_backend = cfg.get("training_backend", "deepspeed")
 
-    # --- Apply RLinf runtime patches ---
-    enable_rlinf_patches = cfg.get("enable_rlinf_patches", True)
-    if enable_rlinf_patches:
-        from groot.vla.model.dreamzero.patch.apply_patches import apply_training_patches
+    # --- Apply training runtime patches ---
+    enable_training_patches = cfg.get("enable_training_patches", True)
+    if enable_training_patches:
+        from groot.vla.model.we_dream.patch.apply_patches import apply_training_patches
 
-        patch_cfg = cfg.get("rlinf_patches", {})
+        patch_cfg = cfg.get("training_patches", {})
 
         compile_attention = patch_cfg.get("compile_attention", False)
         compile_mode = patch_cfg.get("compile_mode", "default")

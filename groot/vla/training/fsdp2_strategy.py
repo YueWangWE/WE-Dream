@@ -1,4 +1,4 @@
-"""FSDP2 strategy for DreamZero VLA training.
+"""FSDP2 strategy for WEDream VLA training.
 
 Adapted from RLinf's FSDP2Strategy — decoupled from the RLinf Worker/Config
 system so it works with HuggingFace Trainer.

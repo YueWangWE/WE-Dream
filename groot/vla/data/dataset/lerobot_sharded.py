@@ -663,7 +663,7 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
                 # Record the true number of valid chunks BEFORE padding so that the
                 # model can later mask out the padded (fake) chunks in the loss.
                 num_valid_chunks = (len(sampled_indices) - 1) // 8
-                assert num_valid_chunks >= 1, "from boqian: At least 9 frames were sampled"
+                assert num_valid_chunks >= 1, "At least 9 frames must be sampled"
                 pad_count = target_frames - len(sampled_indices)
                 sampled_indices = np.concatenate([
                     sampled_indices,
@@ -680,7 +680,7 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
                 self._num_valid_chunks[first_idx] = self.max_chunk_size
             elif len(sampled_indices) == 0:
                 cprint("=== Warning! len(sampled_indices) == 0, may caused by short video ===", color="yellow")
-                assert False, "from boqian: check here, must at least 1valid chunk -> 9 frames"
+                assert False, "Expected at least one valid chunk (9 frames)"
                 # self._current_num_chunks[first_idx] = self.max_chunk_size
                 # self._num_valid_chunks[first_idx] = 0
             else:

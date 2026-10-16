@@ -318,7 +318,7 @@ class EmbodimentTag(Enum):
 
     G1_HEAD_SINGLE = "g1_head_single"
     """
-    The Unitree G1 dataset with single head camera view for DreamZero training.
+    The Unitree G1 dataset with single head camera view for WEDream training.
     """
 
     G1_SONIC = "g1_sonic"

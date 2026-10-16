@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 g1_sonic_client_rtc.py
-Real-robot Real-Time Chunking (RTC) client for the DreamZero g1_sonic RTC server
-(DreamZero-private/scripts/serve/g1_sonic_server_rtc.py).
+Real-robot Real-Time Chunking (RTC) client for the WEDream g1_sonic RTC server
+(scripts/serve/g1_sonic_server_rtc.py).
 
 Usage:
     python g1_sonic_client_rtc.py --policy-host localhost --policy-port 5000 \
@@ -74,6 +74,10 @@ from collections import deque
 import cv2
 import numpy as np
 
+# RTC neck-camera target, documented by the existing capture path.
+# Keep separate from the ordinary client, which forwards the original image.
+POLICY_IMAGE_RESOLUTION = (672, 384)
+
 # Import all hardware / protocol helpers from the proven non-RTC client so the
 # neck vs no-neck I/O, ZMQ wire formats, FSQ quantization and the websocket
 # policy client stay byte-for-byte identical and never drift. Importing this
@@ -88,7 +92,6 @@ from g1_sonic_client import (
     fsq_quantize,
     _mujoco29_to_isaaclab29,
     ENCODER_MODEL,
-    POLICY_IMAGE_RESOLUTION,
     CAMERA_KEY,
     FREQ_POLICY,
     ACTION_HORIZON,
@@ -681,7 +684,7 @@ def main():
     parser.add_argument("--neck-pub-host", type=str, default=DEFAULT_NECK_PUB_HOST)
     parser.add_argument("--neck-pub-port", type=int, default=DEFAULT_NECK_PUB_PORT)
     parser.add_argument("--neck-state-zmq", type=str, default=DEFAULT_NECK_STATE_ZMQ)
-    parser.add_argument("--include-neck", action="store_true",
+    parser.add_argument("--include-neck", action=argparse.BooleanOptionalAction, default=True,
                         help="g1_sonic_neck variant: action 80-dim (hand14+neck2+token64), "
                              "state +observation/neck(2), ZED neck camera + neck pub/sub. "
                              "Server must be launched with the same --include-neck flag.")

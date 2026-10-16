@@ -1,0 +1,50 @@
+# Release review checklist
+
+## Author decisions and checks
+
+- [ ] Personally check **every training launcher parameter**, including backend, allocation, LR/warmup/decay, effective batch, data weights, frame/action sampling, shard settings, checkpoint initialization and save/resume behavior. Pretraining saves every 2,000 steps by agreement; G1 keeps its distinct 20k / 1e-5 / 0.05 / 1e-5 recipe.
+- [ ] Check all server/client commands and parameter descriptions, including ordinary versus RTC mode, solver evaluations, quantization switches, cache scheme, guidance and delay.
+- [ ] Confirm checkpoint and processed-data download URLs, dataset revisions and access terms; placeholders are still present. Include the public G1 SONIC processed example with videos, parquet episodes and GEAR metadata, and validate its documented reader and finetuning commands. Ensure the hand-data release uses the final per-source wrist corrections and Aria fingertip ordering.
+- [ ] Package the four pretrained models (2k-hour hand action; 2k/5k/10k-hour latent action) and their four G1-finetuned counterparts as exported safetensors with complete configuration/normalization metadata. Confirm the exact selected training steps and use portable component paths in the published configurations.
+- [ ] Remove machine-specific source paths from the published G1 data copy. The inspected example has an absolute source path in `meta/merge_manifest.json` (`input_root`); this provenance field is not required for training.
+- [ ] Confirm the final project license/NOTICE and complete upstream license inventory with the lab. The Apache-2.0 text for marked upstream files is included under `LICENSES/`; source copyright notices remain intact.
+- [ ] Confirm whether any paper-only configurations should be published later. The public-data/2k scripts default to 4×8 GPUs as a configurable launch setting; the draft paper's G1 step count differs from the explicitly selected 20k script. The release scripts follow the selected code.
+- [ ] Validate a real historical checkpoint after namespace migration, plus one training/resume/export cycle, ordinary/RTC open-loop runs and RTX 5090 startup on the final environment.
+
+## Deployment-team checks
+
+<span style="color:red">🔴 TODO — deployment team: complete the [hardware guide](HARDWARE.md), including camera, measured-state, SONIC/WBC, encoder and neck-motor startup commands, installation/version requirements, topic formats and stop procedure.</span>
+
+- [ ] **Image preprocessing difference:** G1 conversion pads 672×376 to 672×384; the RTC neck client resizes to 672×384, while the ordinary client forwards the original image. The author requested recording this difference and leaving the behavior unchanged until the deployment team checks it.
+- [ ] Verify the final camera choice and multipart wire format. Current neck mode consumes the ZED ego stream via a four-part camera response; the old guide's RealSense/TODO description is stale.
+- [ ] Verify neck state and command channels: current code reads measured `[yaw,pitch]` on port 5560 and sends commands on a separate 5570 publisher. The old guide says commands are not published and mentions a WBC fallback field; that no longer matches code.
+- [ ] Confirm Pico/SlimeVR action signs, radian units, state/action order, dataset time alignment and the motor-side sign settings. The paper's prose order “pitch/yaw” must not override code's serialized `[yaw,pitch]` order without checking.
+- [ ] Check control-rate adaptation: the policy actions are 30 Hz; the downstream SONIC/WBC execution rate and interpolation are supplied by the deployment stack.
+
+## Resolved during preparation
+
+- EgoDex is the author-confirmed reference for the processed hand data. The documented EgoVerse wrist correction matrices match the source scripts; final representation, missing-hand zeros and position-outlier handling are defined in [Hand action](HAND_ACTION.md). The author also confirmed the local wrist-axis directions against processed EgoDex, MECKA, Aria and Scale examples.
+
+- Use the final neck-enabled interface (45-D state, 80-D action).
+- RTC always requests action-only; it needs no additional `--action-only` flag.
+- RTC uses `stride1` at both ends, with server `RTC_STRIDE1=1`.
+- The three LAM pipelines share adjacent-frame pairing, RGB crop/resize/normalization, checkpoint and encoder output; source readers and scheduling differ.
+- Training acceleration patches are already connected to startup. FSDP2 enables compiled attention; ZeRO-3 does not.
+
+## Validation performed during preparation
+
+- Eight recipe/backend combinations compose successfully; the real training module's configuration preview loads.
+- The four standalone training scripts preserve the recipe arguments, with one argument per line. Both backend configurations and a simulated Slurm spool-copy/self-launch pass. Runtime patch options use `training_patches`; compiler caches use a node-local `WE_DREAM_CACHE_DIR`.
+- On H100s, the hand, latent-action and action-free scripts completed short FSDP2 training checks with finite loss and gradient norms, using real dataset samples and the default model/sampling settings.
+- H100 hand pretraining passed a short ZeRO-3 training check. Compiled FSDP2 can run out of memory with limited GPU resources; see the backend guidance in [Pretraining](PRETRAIN.md).
+- FSDP2 logs materialize the global gradient norm before printing it. Numerical checks confirm unchanged gradient clipping and consistent norm logging across processes.
+- Hand-label checks confirm the six wrist correction matrices, zero-preserving rotations and camera-frame, component-wise `>2.0 m` outlier rule. The current action transform retains zero-filled labels in the loss mask.
+- All 11 model YAML class targets import under the renamed namespace; missing optional Transformer Engine falls back to FA2.
+- CPU integration checks exercise synthetic G1 parquet/video/metadata alignment, episode shuffle/merge, LAM pair loading/encoding, RTC action-only requests and DCP export including normalization metadata.
+- With the real `LAM_400k.ckpt`, the minimal example and original extraction wrapper produced identical float32 outputs on the same three input pairs (one each from EgoDex and EgoVerse 360p/480p). The documented example CLI also ran successfully on a real pair, using CPU.
+- Re-extracted three adjacent pairs from one processed EgoDex episode: maximum absolute difference from stored labels was `2.66e-6`. Re-extracted three pairs each from processed EgoVerse 360p/480p MP4s: maximum differences were `0.167`/`0.267`. Their labels were extracted before lossy MP4 encoding; the original zarr path is unavailable for a comparison using the original frames, so exact label reproduction has not been verified for EgoVerse. These are small sample checks, not dataset-wide validation.
+- Inspected the six processed EgoDex/EgoVerse roots and the G1 sample: required metadata, modality slices and state/action dimensions agree with the recipes. Read sample parquet rows and decoded one video frame from each dataset. This is a sample check, not a full dataset scan.
+- Ordinary/RTC client and open-loop help commands load; ordinary server help loads. Package wheel includes the YAML/ZeRO configuration files and excludes the local baseline.
+- Public-source private-path/credential-pattern scan and documentation link checks pass.
+
+The independent release checkout contains no real datasets or model weights. Long training runs, a complete checkpoint save/resume/export cycle, real checkpoint replay, a fresh installation on RTX 5090 and robot operation remain to be validated. Short training checks do not establish convergence.

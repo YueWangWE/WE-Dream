@@ -32,7 +32,7 @@ from eval_utils.policy_client import WebsocketClientPolicy
 
 # Frame schedule constants
 # RELATIVE_OFFSETS = [3, 6, 9, 12, 15, 18, 21, 24]  # 8 frames
-RELATIVE_OFFSETS = [1, 8, 16, 24] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame!
+RELATIVE_OFFSETS = [1, 8, 16, 24] # The temporal encoder expects 4 or 9 observed frames, not 8.
                                   # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
@@ -95,7 +95,7 @@ def main():
                         help="Send zero images instead of real video")
     parser.add_argument("--action-only", action="store_true",
                         help="Enable action-only inference (skip video denoising for faster speed)")
-    parser.add_argument("--include-neck", action="store_true",
+    parser.add_argument("--include-neck", action=argparse.BooleanOptionalAction, default=True,
                         help="Use g1_sonic_neck variant (state 45 / action 80, with neck channel). "
                              "Server must be launched with --include-neck and a matching checkpoint.")
     args = parser.parse_args()

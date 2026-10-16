@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 import gymnasium as gym
 from hydra.utils import instantiate
+from groot.vla.utils.config_compat import normalize_model_targets
 import numpy as np
 from omegaconf import OmegaConf
 from tianshou.data import Batch
@@ -239,7 +240,9 @@ class GrootSimPolicy(BaseGrootSimPolicy):
 
         exp_cfg_dir = model_dir / "experiment_cfg"
         train_cfg_path = exp_cfg_dir / "conf.yaml"
-        train_cfg = OmegaConf.load(train_cfg_path)
+        train_cfg = OmegaConf.create(normalize_model_targets(
+            OmegaConf.to_container(OmegaConf.load(train_cfg_path), resolve=False)
+        ))
         self.train_cfg = train_cfg
         self.lazy_load = lazy_load
 
@@ -328,7 +331,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         self.quantize_text_encoder = quantize_text_encoder
         self.quantize_token_embedding = quantize_token_embedding
         if (quantize or quantize_text_encoder or quantize_token_embedding) and not lazy_load:
-            from groot.vla.model.dreamzero.modules.fp8_quantization import (
+            from groot.vla.model.we_dream.modules.fp8_quantization import (
                 quantize_dit_streaming,
                 quantize_embedding_int8,
             )

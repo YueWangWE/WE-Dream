@@ -1,13 +1,13 @@
 """
-Convert a standard LeRobot v2 dataset to the GEAR/DreamZero training format.
+Convert a standard LeRobot v2 dataset to the GEAR/WEDream training format.
 
 This script takes a dataset collected with LeRobot v2 and generates/augments the
-metadata files required by DreamZero's training pipeline:
+metadata files required by WEDream's training pipeline:
 
   - meta/modality.json    (state/action/video/annotation key mapping)
   - meta/embodiment.json  (embodiment tag for the training pipeline)
   - meta/stats.json       (dataset-level statistics: mean, std, min, max, q01, q99)
-  - meta/relative_stats_dreamzero.json  (relative action statistics)
+  - meta/relative_stats_we_dream.json  (relative action statistics)
   - meta/tasks.jsonl      (task descriptions)
   - meta/episodes.jsonl   (episode-level metadata)
 
@@ -15,11 +15,11 @@ The script does NOT modify parquet files or videos -- it only creates metadata.
 
 Usage:
   # Auto-detect state/action structure, default embodiment tag 'xdof':
-  python scripts/data/convert_lerobot_to_gear.py --dataset-path ./Dataset/my_robot_data
+  python scripts/data/convert_lerobot_to_gear.py --dataset-path data/my_robot_data
 
   # Explicit modality mapping via JSON:
   python scripts/data/convert_lerobot_to_gear.py \\
-      --dataset-path ./Dataset/my_robot_data \\
+      --dataset-path data/my_robot_data \\
       --embodiment-tag xdof \\
       --state-keys '{"joint_pos": [0, 6], "gripper_pos": [6, 7]}' \\
       --action-keys '{"joint_pos": [0, 6], "gripper_pos": [6, 7]}' \\
@@ -28,8 +28,8 @@ Usage:
 
   # Copy to a new output directory instead of modifying in-place:
   python scripts/data/convert_lerobot_to_gear.py \\
-      --dataset-path ./Dataset/my_robot_data \\
-      --output-path ./Dataset/my_robot_data_gear
+      --dataset-path data/my_robot_data \\
+      --output-path data/my_robot_data_gear
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ def build_modality_json(
     task_key: str | None,
     non_absolute_feature_keys: list[str] | None,
 ) -> dict:
-    """Build the modality.json structure expected by GEAR/DreamZero."""
+    """Build the modality.json structure expected by GEAR/WEDream."""
     features = detected["features"]
     modality: dict = {"state": {}, "action": {}, "video": {}, "annotation": {}}
 
@@ -509,7 +509,7 @@ def validate_dataset(dataset_path: Path, info: dict, modality: dict) -> list[str
 
     # Check at least one video key exists
     if not modality["video"]:
-        warnings.append("No video features detected -- DreamZero requires at least one camera view")
+        warnings.append("No video features detected -- WEDream requires at least one camera view")
 
     # Check state/action exist
     if not modality["state"]:
@@ -534,7 +534,7 @@ def validate_dataset(dataset_path: Path, info: dict, modality: dict) -> list[str
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Convert a LeRobot v2 dataset to GEAR/DreamZero training format.",
+        description="Convert a LeRobot v2 dataset to GEAR/WEDream training format.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
@@ -690,11 +690,11 @@ def main():
     else:
         log.info("  stats.json, tasks.jsonl, episodes.jsonl already exist, skipping")
 
-    # 6. Compute relative_stats_dreamzero.json
-    rel_stats_path = meta_dir / "relative_stats_dreamzero.json"
+    # 6. Compute relative_stats_we_dream.json
+    rel_stats_path = meta_dir / "relative_stats_we_dream.json"
     if args.relative_action_keys:
         if rel_stats_path.exists() and not args.force:
-            log.info("  relative_stats_dreamzero.json already exists, skipping")
+            log.info("  relative_stats_we_dream.json already exists, skipping")
         else:
             log.info("  Computing relative action statistics for keys: %s", args.relative_action_keys)
             rel_stats = compute_relative_stats(
@@ -704,7 +704,7 @@ def main():
             if rel_stats:
                 with open(rel_stats_path, "w") as f:
                     json.dump(rel_stats, f, indent=4)
-                log.info("  Wrote relative_stats_dreamzero.json (%d keys)", len(rel_stats))
+                log.info("  Wrote relative_stats_we_dream.json (%d keys)", len(rel_stats))
             else:
                 log.warning("  No relative stats computed (check key names match between state and action)")
     else:
@@ -732,7 +732,7 @@ def main():
         print(f"  Relative action keys: {args.relative_action_keys}")
     print("=" * 60)
     print("\nNext steps:")
-    print("  1. Create a YAML data config in groot/vla/configs/data/dreamzero/")
+    print("  1. Create a YAML data config in groot/vla/configs/data/we_dream/")
     print("  2. Add modality configs to base_48_wan_fine_aug_relative.yaml")
     print("  3. Create a training script in scripts/train/")
     print("  See docs/CUSTOM_EMBODIMENT_TRAINING.md for the full guide.")

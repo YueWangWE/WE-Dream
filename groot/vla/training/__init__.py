@@ -1,1 +1,1 @@
-"""FSDP2-based training backend for DreamZero VLA."""
+"""FSDP2-based training backend for WEDream VLA."""

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Convert G1 Sonic JSON+JPG episodes to LeRobot-like layout expected by DreamZero tools.
+Convert G1 Sonic JSON+JPG episodes to LeRobot-like layout expected by WEDream tools.
 
 Input layout (per episode):
   demonstration_<timestamp>/episode_<N>/
@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 from pathlib import Path
 import shutil
 from typing import Any
@@ -101,6 +102,8 @@ def parse_args() -> argparse.Namespace:
         help="Include states.neck (2) and actions.neck (2). State becomes 45 dims, action 80 dims. "
              "Use this for datasets that contain the neck field (e.g. data/throw_trash).",
     )
+    parser.add_argument("--shuffle-seed", type=int, default=None,
+                        help="Shuffle episodes before assigning IDs; record the order in meta/episode_order.json.")
     return parser.parse_args()
 
 
@@ -316,6 +319,9 @@ def main() -> None:
     if args.max_episodes is not None:
         episode_dirs = episode_dirs[: args.max_episodes]
 
+    if args.shuffle_seed is not None:
+        random.Random(args.shuffle_seed).shuffle(episode_dirs)
+
     task_text = args.task_text
     if task_text is None:
         task_text = input_dir.name.replace("_", " ")
@@ -328,6 +334,14 @@ def main() -> None:
         shutil.rmtree(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     (output_root / "meta").mkdir(parents=True, exist_ok=True)
+
+    (output_root / "meta/episode_order.json").write_text(json.dumps({
+        "shuffle_seed": args.shuffle_seed,
+        "episodes": [
+            {"episode_index": i, "source": str(ep.relative_to(input_dir))}
+            for i, ep in enumerate(episode_dirs)
+        ],
+    }, indent=2) + "\n")
 
     state_dim = STATE_DIM_NECK if args.include_neck else STATE_DIM
     action_dim = ACTION_DIM_NECK if args.include_neck else ACTION_DIM

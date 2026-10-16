@@ -156,7 +156,7 @@ class FSDP2VLATrainer(VLATrainer):
             # Required for torch.compile(mode="reduce-overhead") + gradient
             # checkpointing: tells PyTorch when CUDA Graph outputs from the
             # previous step can be reclaimed. Without this, gradient checkpointing
-            # replays hit stale graph outputs. (cf. RLinf DreamZeroPolicy.sft_forward)
+            # replays hit stale graph outputs. (cf. RLinf WEDreamPolicy.sft_forward)
             if hasattr(torch.compiler, "cudagraph_mark_step_begin"):
                 torch.compiler.cudagraph_mark_step_begin()
 
@@ -215,6 +215,17 @@ class FSDP2VLATrainer(VLATrainer):
                     raise ForceRestart(f"Exceeded time limit {self.restart_max_seconds} seconds")
 
         return loss.detach()
+
+    def _maybe_log_save_evaluate(self, tr_loss, grad_norm, *args, **kwargs):
+        # clip_grad_norm_ clips correctly, but returns a partial DTensor norm.
+        # Materialize the global scalar before Trainer logs it with .item().
+        if (
+            self.control.should_log
+            and self.state.global_step > self._globalstep_last_logged
+            and hasattr(grad_norm, "full_tensor")
+        ):
+            grad_norm = grad_norm.full_tensor()
+        return super()._maybe_log_save_evaluate(tr_loss, grad_norm, *args, **kwargs)
 
     # ------------------------------------------------------------------
     # 3. Load model weights from checkpoint (FSDP2-compatible)

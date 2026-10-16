@@ -8,8 +8,8 @@ loaded through the DCP ``set_*_state_dict`` APIs).
 
 Usage:
     python scripts/tools/convert_deepspeed_ckpt_for_fsdp2.py \
-        --ds-ckpt-dir checkpoints/dreamzero_hand_pretrain/checkpoint-STEP \
-        --output-dir checkpoints/dreamzero_hand_pretrain_fsdp2/checkpoint-STEP
+        --ds-ckpt-dir checkpoints/we_dream_hand_pretrain/checkpoint-STEP \
+        --output-dir checkpoints/we_dream_hand_pretrain_fsdp2/checkpoint-STEP
 
 ZeRO-3 partitioning
 -------------------

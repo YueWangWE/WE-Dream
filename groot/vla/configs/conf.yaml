@@ -1,7 +1,7 @@
 defaults:
   - _self_  # all below configs will override this conf.yaml
-  - model: dreamzero/vla
-  - data: dreamzero/droid_horizon_relative
+  - model: we_dream/vla
+  - data: we_dream/latent_pretrain_relative_multi
   - override hydra/hydra_logging: disabled  # disable hydra logging
   - override hydra/job_logging: disabled  # disable hydra job logging
 
@@ -69,7 +69,7 @@ save_strategy: steps
 save_steps: 500
 eval_strategy: "no"  # there has to be a double quote; otherwise a bare `no` will be interpreted as False
 save_total_limit: 8
-report_to: wandb
+report_to: none
 seed: 42
 do_eval: false
 gradient_checkpointing: false
@@ -83,8 +83,8 @@ pretrained_model_path: null
 only_tune_projectors: false
 
 # === Training Backend ===
-# "deepspeed" (default, ZeRO-3) or "fsdp2" (FSDP2 via RLinf-adapted code)
-training_backend: deepspeed
+# FSDP2 by default; the G1 finetuning launcher selects ZeRO-3.
+training_backend: fsdp2
 
 # === FSDP2 config (only used when training_backend=fsdp2) ===
 fsdp2:
@@ -104,9 +104,9 @@ fsdp2:
 # Gradient clipping is training_args.max_grad_norm (HF default 1.0), applied by
 # torch.nn.utils.clip_grad_norm_, which is DTensor-aware.
 
-# === RLinf Acceleration Patches ===
-enable_rlinf_patches: true
-rlinf_patches:
+# === Training Acceleration Patches ===
+enable_training_patches: true
+training_patches:
   vae_batch: true
   compile_attention: false       # disabled under ZeRO-3 (compile cost > gain); enable with FSDP2
   compile_mode: default          # "default" for ZeRO-3, "reduce-overhead" for FSDP2

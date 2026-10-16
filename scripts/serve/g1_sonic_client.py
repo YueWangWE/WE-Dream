@@ -20,14 +20,23 @@ import numpy as np
 import zmq
 import msgpack
 
-_GROOT_ROOT = os.path.expanduser("~/hsc/GR00T-WholeBodyControl")
+_GROOT_ROOT = os.environ.get("SONIC_ROOT", "external/sonic")
 sys.path.insert(0, _GROOT_ROOT)
 
-from gear_sonic.utils.teleop.zmq.zmq_planner_sender import (
-    build_command_message,
-    pack_pose_message,
-)
-from encoder_client import EncoderClient
+def _load_sonic_protocol():
+    try:
+        from gear_sonic.utils.teleop.zmq.zmq_planner_sender import build_command_message, pack_pose_message
+    except ImportError as exc:
+        raise RuntimeError("Install the SONIC control stack and set SONIC_ROOT; see docs/DEPLOYMENT.md.") from exc
+    return build_command_message, pack_pose_message
+
+
+def _load_encoder_class():
+    try:
+        from encoder_client import EncoderClient
+    except ImportError as exc:
+        raise RuntimeError("The deployment stack must provide encoder_client; see docs/DEPLOYMENT.md.") from exc
+    return EncoderClient
 
 # Joint order conversion: WBC publishes in Mujoco order, encoder expects IsaacLab order
 _MUJOCO_TO_ISAACLAB_DOF = np.array(
@@ -52,10 +61,10 @@ except ImportError:
 # ──────────────────────────────────────────────────────────────────────────────
 
 # Encoder model path
-ENCODER_MODEL = os.path.join(_GROOT_ROOT, "gear_sonic_deploy/policy/release/model_encoder.onnx")
+ENCODER_MODEL = os.environ.get("SONIC_ENCODER_MODEL", os.path.join(_GROOT_ROOT, "gear_sonic_deploy/policy/release/model_encoder.onnx"))
 
 # RealSense camera configuration
-REALSENSE_HOST = "192.168.123.164"
+REALSENSE_HOST = "127.0.0.1"
 REALSENSE_PORT = 5558
 
 # WBC state subscriber configuration
@@ -74,7 +83,7 @@ DEFAULT_NECK_PUB_PORT = 5570
 
 # Neck state subscriber (ZMQ SUB ← realsense_server.py on the robot, port 5560)
 # JSON `[yaw_rad, pitch_rad]` of the Dynamixel present-position read each tick.
-DEFAULT_NECK_STATE_ZMQ = "tcp://192.168.123.164:5560"
+DEFAULT_NECK_STATE_ZMQ = "tcp://127.0.0.1:5560"
 
 # Policy server configuration
 DEFAULT_POLICY_HOST = "localhost"
@@ -91,10 +100,10 @@ CAMERA_KEY = "observation/head"
 FSQ_MIN = -0.625
 FSQ_MAX = 0.625
 FSQ_STEP = 0.0625  # = 1/16
-FSQ_LEVELS = 21 
+FSQ_LEVELS = 21
 
 # Action configuration
-RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1] # from boqian: must be 4 frames or 9 frames, shoudn't be 8 frame! 
+RELATIVE_OFFSETS = [-23 - 1, -16 - 1, -8 - 1, 0 - 1] # The temporal encoder expects 4 or 9 observed frames, not 8.
                                                      # Or the lazy_joint_video_action function won't use "if videos.shape[2] == 4 or videos.shape[2] == 9:" and update the "first frame observation" as the latest condition!
 ACTION_HORIZON = 24
 
@@ -151,7 +160,7 @@ class ZedNeckCamera:
     """ZED ego camera client for the neck-mounted ZED (--include-neck mode).
 
     Connects to realsense_server.py running with `--zed-only --enable-neck-motor`
-    (the neck-mounted ZED on the robot, bound at tcp://192.168.123.164:5558).
+    (the neck-mounted ZED on the robot, bound at tcp://127.0.0.1:5558).
     The server reply is a 4-part multipart message:
       [ego_rgb_jpeg, ego_stereo_jpeg, left_wrist_jpeg, right_wrist_jpeg]
     Only ego_rgb (slot 0) is consumed here — the receive pattern mirrors
@@ -278,6 +287,7 @@ class TokenPublisher:
     """ZMQ publisher for token-only streaming (Protocol v4)."""
 
     def __init__(self, host="*", port=5556, topic="pose", include_neck=False):
+        self._build_command_message, self._pack_pose_message = _load_sonic_protocol()
         self._context = zmq.Context()
         self._socket = self._context.socket(zmq.PUB)
         self._socket.bind(f"tcp://{host}:{port}")
@@ -291,7 +301,7 @@ class TokenPublisher:
         self._token_start = HAND_DIM + (NECK_DIM if include_neck else 0)
 
     def send_command(self, start=False, stop=False, planner=False):
-        msg = build_command_message(start=start, stop=stop, planner=planner)
+        msg = self._build_command_message(start=start, stop=stop, planner=planner)
         self._socket.send(msg)
         print(f"[TokenPublisher] Command: start={start} stop={stop} planner={planner}")
 
@@ -317,7 +327,7 @@ class TokenPublisher:
         if body_quat_w is not None:
             pose_data["body_quat_w"] = np.asarray(body_quat_w, dtype=np.float32).reshape(1, 4)
 
-        msg = pack_pose_message(pose_data, topic=self._topic, version=4)
+        msg = self._pack_pose_message(pose_data, topic=self._topic, version=4)
         self._socket.send(msg)
         self._frame_index += 1
 
@@ -582,7 +592,7 @@ class TokenPolicyClient:
             self._neck_state_reader = None
         self._policy_client = PolicyClientManager(host=policy_host, port=policy_port, prompt=prompt,
                                                   action_only=action_only, include_neck=include_neck)
-        self._encoder = EncoderClient(ENCODER_MODEL, mode=0)
+        self._encoder = _load_encoder_class()(ENCODER_MODEL, mode=0)
 
         # Threading components
         self._running = threading.Event()
@@ -633,7 +643,7 @@ class TokenPolicyClient:
         Capture current observation and query policy server.
         Returns np.ndarray of shape (N, action_dim), or None on failure.
         """
-        
+
         with self.image_buffer_lock:
             selected = [self.image_buffer[i].copy() for i in frame_indices]  # (T, H, W, 3)
         selected = np.stack(selected, axis=0) # (T, H, W, 3) or (1, H, W, 3)
@@ -679,7 +689,7 @@ class TokenPolicyClient:
                 break
             print("[VLA] robot state is empty, waiting for robot state to be updated...")
 
-        
+
         step = 0 # step counter
         while self._running.is_set():
             self._sequence_done_event.wait()
@@ -695,7 +705,7 @@ class TokenPolicyClient:
                     with self.image_buffer_lock:
                         len_image_buffer = len(self.image_buffer)
                     assert len_image_buffer == ACTION_HORIZON, f"Expected {ACTION_HORIZON} frames in image buffer, got {len_image_buffer}"
-                
+
                 t0 = time.time()
                 chunk = self._get_policy_chunk(frame_indices)
                 dt = time.time() - t0
@@ -868,7 +878,7 @@ def main():
                        help="ZMQ topic (default: pose)")
 
     parser.add_argument("--camera-host", type=str, default=REALSENSE_HOST,
-                       help="RSCamera server host (default: 192.168.123.164)")
+                       help="RSCamera server host (default: 127.0.0.1)")
     parser.add_argument("--camera-port", type=int, default=REALSENSE_PORT,
                        help="RSCamera server port (default: 5558)")
 
@@ -887,10 +897,10 @@ def main():
                             f"present-position PUB, default: {DEFAULT_NECK_STATE_ZMQ})")
     parser.add_argument("--action-only", action="store_true",
                        help="Enable action-only inference (skip video denoising for faster speed)")
-    parser.add_argument("--include-neck", action="store_true",
+    parser.add_argument("--include-neck", action=argparse.BooleanOptionalAction, default=True,
                        help="g1_sonic_neck variant: action 80-dim (hand14 + neck2 + token64), "
                             "state +observation/neck(2). Server must be launched with the same "
-                            "--include-neck flag and a neck ckpt. Default (off) keeps the legacy "
+                            "--include-neck flag and a neck ckpt. Use --no-include-neck for the legacy "
                             "78-dim hand+token path with no neck I/O.")
 
     args = parser.parse_args()

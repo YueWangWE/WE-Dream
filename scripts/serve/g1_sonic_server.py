@@ -1,15 +1,15 @@
 """
-Inference server for G1 Sonic policy (DreamZero).
+Inference server for G1 Sonic policy (WEDream).
 
 Wraps GrootSimPolicy in a websocket server using the roboarena interface.
-Converts between roboarena observation/action format and DreamZero's g1_sonic format.
+Converts between roboarena observation/action format and WEDream's g1_sonic format.
 
 Default (no --include-neck):
     Observation keys (from client):
         observation/head:        (H, W, 3) or (T, H, W, 3) RGB image
         observation/qpos:        (29,)
         observation/hand_joints: (14,)
-    DreamZero internal keys:
+    WEDream internal keys:
         video.head, state.qpos (1,29), state.hand_joints (1,14), annotation.task
     Action output keys:
         action.hand_joints (N,14) + action.token (N,64) -> (N, 78)
@@ -17,7 +17,7 @@ Default (no --include-neck):
 With --include-neck (must match a g1_sonic_neck checkpoint):
     Observation keys also include:
         observation/neck:        (2,)
-    DreamZero internal keys also include state.neck (1,2)
+    WEDream internal keys also include state.neck (1,2)
     Action output keys:
         action.hand_joints (N,14) + action.neck (N,2) + action.token (N,64) -> (N, 80)
 
@@ -27,14 +27,14 @@ Usage:
         scripts/serve/g1_sonic_server.py \
         --port 5000 \
         --enable-dit-cache \
-        --model-path ./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000
+        --model-path ./checkpoints/we_dream_g1_sonic_pour_water/checkpoint-10000
 
     # Neck variant
     python -m torch.distributed.run --standalone --nproc_per_node=1 \
         scripts/serve/g1_sonic_server.py \
         --port 5000 \
         --include-neck \
-        --model-path ./checkpoints/dreamzero_g1_sonic_throw_trash_wan/checkpoint-10000
+        --model-path ./checkpoints/we_dream_g1_sonic_throw_trash_wan/checkpoint-10000
 """
 
 import dataclasses
@@ -86,26 +86,22 @@ def _gpu_mem_str() -> str:
 @dataclasses.dataclass
 class Args:
     port: int = 5000
+    host: str = "127.0.0.1"
     timeout_seconds: int = 50000
-    model_path: str = "./checkpoints/dreamzero_g1_sonic_pour_water/checkpoint-10000"
+    model_path: str = "checkpoints/we-dream-g1/checkpoint-20000"
     enable_dit_cache: bool = False
+    """Legacy compatibility flag; inference KV caching is automatic. See NUM_DIT_STEPS."""
     index: int = 0
     max_chunk_size: int | None = None
     warmup_mode: str = "both"
-    include_neck: bool = False
+    include_neck: bool = True
     """Switch to the g1_sonic_neck embodiment (state 45 / action 80, with a 2-dim neck channel).
     The model checkpoint must have been trained with INCLUDE_NECK=1."""
     save_dumps: bool = False
-    """Save per-chunk debug artifacts (input frames, VAE-decoded predicted videos, state/action
-    npy, side-by-side videos). This runs an extra VAE decode per chunk and writes many files, which
-    significantly slows down inference. Off by default to restore the original server speed; pass
-    --save-dumps to enable debug logging."""
+    """Save input/predicted video and action diagnostics. Extra decode and disk I/O affect latency and memory."""
     fp8: bool = False
-    """Quantize the DiT GEMMs (q/k/v/o + cross-attn + ffn) to FP8 via torchao at load time.
-    The DiT is quantized block-by-block on the GPU so the full bf16 model (~33GB) never lands
-    on the GPU at once -- required to fit a 32GB RTX 5090. Attention + KV cache stay bf16. Uses
-    the TE attention backend (ATTENTION_BACKEND=TE), same scheme as the benchmark (TE + fp8).
-    Covers BOTH normal and action_only inference (they share the same quantized weights)."""
+    """Quantize DiT linear layers during blockwise loading. The release uses dynamic FP8.
+    Attention arithmetic stays BF16; self-KV storage is controlled separately."""
     fp8_mode: str = "dynamic"
     """Quantization mode (only used with --fp8). fp8 (8-bit): 'dynamic' (fp8 weight + dynamic fp8
     activation, real fp8 GEMM) or 'weight_only' (fp8 weight, bf16 act). int8 (8-bit, same footprint
@@ -113,19 +109,11 @@ class Args:
     'int4_weight_only' (int4 grouped weight + bf16 act; weight-only, no speedup on small GEMMs,
     larger accuracy hit -- check L1)."""
     fp8_text_encoder: bool = False
-    """Also fp8-quantize the T5 text encoder (umT5-xxl, ~11GB bf16) weights, weight-only. T5 runs
-    once per inference and is not a bottleneck, so this is a pure memory win (~5.5GB) with minimal
-    accuracy impact -- needed to also fit the `normal` path on a 32GB RTX 5090. Independent of which
-    DiT mode --fp8-mode picks."""
+    """Quantize T5 linear weights to FP8; independent of DiT and embedding switches."""
     fp8_token_embedding: bool = False
-    """Also int8-quantize the T5 token_embedding table (256384x4096, ~2.1GB bf16, an nn.Embedding
-    not covered by the Linear-only fp8 filter). Per-row int8 weight-only, dequant on lookup -> saves
-    ~1GB with minimal accuracy impact. Independent of --fp8-text-encoder; verify L1 on the client."""
+    """Quantize the T5 embedding table to per-row INT8. The historical flag name is retained."""
     fp8_kv_cache: bool = False
-    """Store the self-attention KV cache in fp8 (per-head scale) instead of bf16. The cache is
-    dequantized to bf16 right before attention, so this is a pure memory win (no speedup) that
-    mostly helps the `normal` path (longer cached window). Cross-attention cache stays bf16.
-    Independent of the other --fp8 flags; verify L1 on the client."""
+    """Store self-attention KV in scaled FP8 and dequantize for attention. Cross-KV remains BF16."""
     max_gpu_gb: float | None = None
     """Cap this process's GPU memory to N GB via torch.cuda.set_per_process_memory_fraction. Use
     --max-gpu-gb 32 on a bigger card (e.g. 80GB H100) to faithfully simulate a 32GB RTX 5090: if it
@@ -166,7 +154,7 @@ def _resolve_embodiment(include_neck: bool) -> tuple[str, list[str], list[str]]:
 
 
 class G1SonicRoboarenaPolicy:
-    """Wrapper that converts roboarena obs/action format <-> DreamZero g1_sonic format."""
+    """Wrapper that converts roboarena obs/action format <-> WEDream g1_sonic format."""
 
     def __init__(
         self,
@@ -302,7 +290,7 @@ class G1SonicRoboarenaPolicy:
     # ---- action conversion ----
 
     def _convert_action(self, action_dict: dict) -> np.ndarray:
-        """Convert DreamZero action dict -> (N, action_dim) array for client.
+        """Convert WEDream action dict -> (N, action_dim) array for client.
         action_dim = 78 by default, 80 with --include-neck."""
         parts = []
         for key in self._action_ordered_keys:
@@ -845,7 +833,7 @@ def main(args: Args) -> None:
         roboarena_server = RoboarenaServer(
             policy=wrapper,
             server_config=server_config,
-            host="0.0.0.0",
+            host=args.host,
             port=args.port,
         )
         try:

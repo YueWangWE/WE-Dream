@@ -17,11 +17,11 @@ physically merged rows instead.
 
 Example:
 
-  /home/liangh/miniconda3/envs/dreamzero/bin/python \\
+  python \\
     scripts/data/merge_lerobot_multitask.py \\
-    --input-root data/g1_sonic_lerobot_0808 \\
-    --output-root data/g1_sonic_lerobot_0808_merged \\
-    --mapping-json data/0726_full/multitask_mapping_0808.json \\
+    --input-root data/g1/tasks \\
+    --output-root data/g1_sonic_lerobot_we-dream-release \\
+    --mapping-json data/g1/task_mapping.json \\
     --seed 42 --video-mode hardlink
 """
 
@@ -581,7 +581,8 @@ def main() -> None:
     write_json(
         stage / "meta/merge_manifest.json",
         {
-            "input_root": str(input_root),
+            "input_root": os.path.relpath(input_root, output_root),
+            "input_root_relative_to": "dataset_root",
             "source_datasets": names,
             "ordering": args.ordering,
             "seed": args.seed,

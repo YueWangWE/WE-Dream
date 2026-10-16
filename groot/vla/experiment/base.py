@@ -126,7 +126,7 @@ class ResumeScheduleOverrideCallback(TrainerCallback):
 
 class CheckpointFormatCallback(TrainerCallback):
     """This callback format checkpoint to make them standalone. For now, it copies all config
-    files to /checkpoint-{step}/experiment_cfg/:
+    files to checkpoint-{step}/experiment_cfg/:
     - conf.yaml
     - initial_actions.npz
     - metadata.json
@@ -726,7 +726,7 @@ class BaseExperiment(ABC):
     def _prepare_fsdp2(self, cfg, model, training_args):
         """Pre-process model for FSDP2 and return the FSDP2Strategy."""
         import torch.distributed as dist
-        from groot.vla.model.dreamzero.patch.apply_patches import promote_scalar_params_to_1d
+        from groot.vla.model.we_dream.patch.apply_patches import promote_scalar_params_to_1d
         from groot.vla.training.fsdp2_strategy import FSDP2Strategy
 
         fsdp2_cfg = cfg.get("fsdp2", {})
@@ -768,7 +768,7 @@ class BaseExperiment(ABC):
         return strategy
 
     def create_model(self, cfg, training_args):
-        model = instantiate(cfg.model) # groot.vla.model.dreamzero.base_vla.VLA
+        model = instantiate(cfg.model) # groot.vla.model.we_dream.base_vla.VLA
 
         if cfg.pretrained_model_path is not None:
             mprint(f"Loading pretrained weights from: {cfg.pretrained_model_path}")
@@ -904,7 +904,7 @@ class BaseExperiment(ABC):
         return None
 
     def create_data_collator(self, cfg, model):
-        return instantiate(cfg.data_collator) # groot.vla.model.dreamzero.transform.dreamzero_cotrain.DefaultDataCollator
+        return instantiate(cfg.data_collator) # groot.vla.model.we_dream.transform.we_dream_cotrain.DefaultDataCollator
 
     def create_trainer(
         self,

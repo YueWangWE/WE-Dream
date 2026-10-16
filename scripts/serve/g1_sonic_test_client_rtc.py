@@ -237,7 +237,7 @@ def main():
     parser.add_argument("--prompt", type=str, default="pour water")
     parser.add_argument("--video-dir", type=str, required=True)
     parser.add_argument("--video-name", type=str, required=True)
-    parser.add_argument("--include-neck", action="store_true")
+    parser.add_argument("--include-neck", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--action-only", action="store_true", default=True,
                         help="RTC only supports action-only inference (default on).")
     # ---- RTC knobs ----
