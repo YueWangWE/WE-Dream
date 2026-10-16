@@ -2,17 +2,67 @@
 
 ## Downloads and paths
 
-### Human pretraining data
+### Pretraining data
 
 | Dataset | Latent-action download | Hand-action download |
 |---|---|---|
-| EgoDex | **TODO: public download link** | **TODO: public download link** |
-| EgoVerse 360p | **TODO: public download link** | **TODO: public download link** |
-| EgoVerse 480p | **TODO: public download link** | **TODO: public download link** |
+| EgoDex | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egodex_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egodex_handaction) |
+| EgoVerse 360p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_360_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_mecka_bimanual_360_handaction) |
+| EgoVerse 480p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_480_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_aria_scale_480_handaction) |
 
-The latent-action and hand-action variants above are processed, ready-to-train versions of **EgoDex and EgoVerse** for reproducing the public-data pretraining recipes. EgoVerse is stored in separate 360p and 480p roots. Action-free pretraining uses the processed latent-action roots' video and language fields.
+The latent-action and hand-action variants above are processed, ready-to-train versions of **EgoDex and EgoVerse** for reproducing the public-data pretraining recipes. EgoVerse is stored in separate 360p and 480p roots. Action-free pretraining uses the processed latent-action roots' video and language fields. EgoVerse latent data includes robot videos; hand-action data excludes embodiments without hand tracking.
 
 Raw human-data conversion, filtering and full preprocessing pipelines are outside this release. We provide a [minimal LAM extraction example](LATENT_ACTION.md) and a [hand-action definition with coordinate conventions](HAND_ACTION.md) as references. EgoWE is an in-house dataset and is not distributed; the public-data pretraining recipes do not require it.
+
+### Download and unpack
+
+Open each dataset link you need, sign in to **ModelScope.ai**, and request access; requests are approved automatically. Use a token from the same account ([access tokens](https://modelscope.ai/my/myaccesstoken)).
+
+```bash
+python -m pip install modelscope-hub==0.4.6
+read -rsp "ModelScope.ai token: " MODELSCOPE_API_TOKEN
+export MODELSCOPE_API_TOKEN
+```
+
+Each command below downloads a verified snapshot, checks SHA256, and produces the default training directory. EgoDex tar chunks are unpacked and removed one at a time; interrupted downloads can be resumed by rerunning the same command. EgoVerse files are downloaded directly. Both 480p releases include the video seek fix.
+
+**EgoDex — latent actions**
+
+```bash
+python scripts/data/download_pretrain_dataset.py egodex_latentaction
+```
+
+**EgoVerse 360p — latent actions**
+
+```bash
+python scripts/data/download_pretrain_dataset.py egoverse_360_latentaction
+```
+
+**EgoVerse 480p — latent actions**
+
+```bash
+python scripts/data/download_pretrain_dataset.py egoverse_480_latentaction
+```
+
+**EgoDex — hand actions**
+
+```bash
+python scripts/data/download_pretrain_dataset.py egodex_handaction
+```
+
+**EgoVerse MECKA 360p — hand actions**
+
+```bash
+python scripts/data/download_pretrain_dataset.py egoverse_mecka_bimanual_360_handaction
+```
+
+**EgoVerse Aria/Scale 480p — hand actions**
+
+```bash
+python scripts/data/download_pretrain_dataset.py egoverse_aria_scale_480_handaction
+```
+
+Optional: `--data-root data/pretrain` changes the parent directory; `--workers 8` sets loose-file download concurrency. If you change the parent, use the same `DATA_ROOT` when training. These repositories are hosted on ModelScope.ai; use the `.ai` links and endpoint above.
 
 ### G1 real-robot data
 

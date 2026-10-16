@@ -4,7 +4,7 @@ Human-video pretraining, routed video/action modeling, and whole-body robot fine
 
 The release includes three pretraining recipes (latent action, hand action, action-free), G1 SONIC finetuning with neck control, and quantized/RTC inference. Training uses H100-class GPUs; the default deployment recipe uses one RTX 5090 with RTC and quantization.
 
-**Paper:** link to be added. **Release status:** processed-data and WE-Dream checkpoint download links are placeholders.
+**Paper:** link to be added. **Release status:** pretraining datasets are available on ModelScope. G1 data and WE-Dream checkpoint links are pending.
 
 ## Get started
 
@@ -17,7 +17,7 @@ Then follow the workflow for your goal.
 
 ### Reproduce pretraining
 
-Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#human-pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the public-data, approximately 2k-hour setup. To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
+Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the public-data, approximately 2k-hour setup. To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
 
 ### Finetune on G1 data
 
@@ -63,7 +63,7 @@ The implementation derives from *World Action Models Are Zero-shot Policies*, Wa
 ## Development checks
 
 ```bash
-python -m unittest discover -s tests -p 'test_release_workflows.py' -v
+python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, LAM pair encoding and RTC request settings. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.
+The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, LAM pair encoding, RTC request settings and dataset download/extraction safety. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.
