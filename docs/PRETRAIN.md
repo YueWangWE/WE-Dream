@@ -1,6 +1,6 @@
 # Pretraining
 
-Use the [training environment](ENVIRONMENT.md) and [processed EgoDex/EgoVerse datasets](DATA.md#pretraining-data). These three recipes cover the approximately 2k-hour public-data setup.
+Use the [training environment](ENVIRONMENT.md) and [processed EgoDex/EgoVerse datasets](DATA.md#pretraining-data). These three recipes cover the `2kh-data` public-data setup (approximately 2,000 hours).
 
 ## Launch
 

@@ -57,7 +57,7 @@ class FakeHub:
         return target
 
 
-def args(root, checkpoint="we-dream-latent-2k"):
+def args(root, checkpoint="we-dream-latent-2kh-data"):
     return Namespace(checkpoint=checkpoint, checkpoint_root=root, workers=4)
 
 
@@ -80,7 +80,7 @@ class CheckpointDownloadTests(unittest.TestCase):
     def test_interruption_is_reported_and_rerun_completes(self):
         with tempfile.TemporaryDirectory() as temporary:
             hub = FakeHub(payload(), fail=SHARD)
-            root = Path(temporary) / "we-dream-latent-2k"
+            root = Path(temporary) / "we-dream-latent-2kh-data"
             with self.assertRaisesRegex(OSError, "Interrupted"):
                 download.run(args(temporary), hub)
             self.assertFalse((root / ".download/release.json").exists())
@@ -116,7 +116,7 @@ class CheckpointDownloadTests(unittest.TestCase):
                     files["model.safetensors.index.json"] = json.dumps(index).encode()
                 with self.assertRaises(ValueError):
                     download.run(args(temporary), FakeHub(files))
-                self.assertFalse((Path(temporary) / "we-dream-latent-2k/.download/release.json").exists())
+                self.assertFalse((Path(temporary) / "we-dream-latent-2kh-data/.download/release.json").exists())
 
     def test_unsafe_index_and_existing_symlink_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -126,7 +126,7 @@ class CheckpointDownloadTests(unittest.TestCase):
                 download.run(args(temporary), FakeHub(files))
         with tempfile.TemporaryDirectory() as temporary:
             parent = Path(temporary)
-            root = parent / "we-dream-latent-2k"
+            root = parent / "we-dream-latent-2kh-data"
             root.mkdir()
             (root / "experiment_cfg").symlink_to(parent, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "symlink"):

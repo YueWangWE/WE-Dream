@@ -11,13 +11,13 @@ After installing the [training environment](ENVIRONMENT.md#h100-training) and do
 ```bash
 conda activate we-dream-train
 python examples/read_prepared_dataset.py --root data/g1_sonic_lerobot_we-dream-release --state-dim 45 --action-dim 80
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2k \
+PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh-data \
   DRY_RUN=1 bash scripts/train/finetune_g1.sh
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2k \
+PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh-data \
   sbatch scripts/train/finetune_g1.sh
 ```
 
-The reader checks metadata and sample state/action rows; `DRY_RUN=1` previews the command. The submitted job uses the default **1 node × 8 GPUs / ZeRO-3** recipe. The commands use the 2k-hour latent-action pretrained model; set `PRETRAINED_MODEL_PATH` to another downloaded model to compare initializations. Set `G1_DATA_ROOT` if the dataset is stored elsewhere.
+The reader checks metadata and sample state/action rows; `DRY_RUN=1` previews the command. The submitted job uses the default **1 node × 8 GPUs / ZeRO-3** recipe. The commands use the `2kh-data` latent-action pretrained model; set `PRETRAINED_MODEL_PATH` to another downloaded model to compare initializations. Set `G1_DATA_ROOT` if the dataset is stored elsewhere.
 
 Users of the processed download can skip the recording conversion below. The conversion instructions apply when preparing your own recordings.
 
@@ -76,7 +76,7 @@ The existing merge utility already supports stratified/random episode ordering b
 
 ```bash
 conda activate we-dream-train
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2k \
+PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh-data \
   sbatch scripts/train/finetune_g1.sh
 ```
 

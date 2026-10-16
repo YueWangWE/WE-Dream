@@ -17,11 +17,11 @@ Then follow the workflow for your goal.
 
 ### Reproduce pretraining
 
-Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the public-data, approximately 2k-hour setup. To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
+Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the `2kh-data` setup (approximately 2,000 hours of public data). To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
 
 ### Finetune on G1 data
 
-Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): 2k-hour hand action, or 2k/5k/10k-hour latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, see [new embodiment](docs/NEW_EMBODIMENT.md).
+Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): `2kh-data` hand action, or `2kh-data` / `5kh-data` / `10kh-data` latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, see [new embodiment](docs/NEW_EMBODIMENT.md).
 
 ### Run a G1 policy
 
@@ -32,9 +32,9 @@ Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-
 ```bash
 # Print commands without loading a model or launching a job.
 DRY_RUN=1 bash scripts/train/pretrain_latent.sh
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2k \
+PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh-data \
   DRY_RUN=1 bash scripts/train/finetune_g1.sh
-MODEL_PATH=checkpoints/we-dream-g1-latent-2k \
+MODEL_PATH=checkpoints/we-dream-g1-latent-2kh-data \
   DRY_RUN=1 bash scripts/serve/serve.sh rtc-fp8
 ```
 
@@ -53,7 +53,6 @@ MODEL_PATH=checkpoints/we-dream-g1-latent-2k \
 | Add a new robot embodiment | [New embodiment](docs/NEW_EMBODIMENT.md) |
 | Robot hardware and external services — deployment-team TODOs | [Hardware](docs/HARDWARE.md) |
 | Server/client commands, parameters, replay and troubleshooting | [Deployment](docs/DEPLOYMENT.md) |
-| Chinese command index | [启动命令](docs/启动命令.md) |
 | Items awaiting author/deployment-team review | [Release review](docs/RELEASE_REVIEW.md) |
 
 ## Attribution
