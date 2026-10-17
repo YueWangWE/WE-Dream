@@ -46,5 +46,3 @@ Download the Wan2.1 model files and UMT5-XXL tokenizer using the [model download
 ## Installation troubleshooting
 
 - **FlashAttention `undefined symbol` on import:** after changing Torch or reusing a compiled extension from another environment, FlashAttention may no longer match the active Torch libraries. Uninstall `flash-attn`, then rebuild the pinned version above in the affected environment using `FLASH_ATTENTION_FORCE_BUILD=TRUE`, `--no-build-isolation`, and `--no-cache-dir`.
-
-For server startup, the Blackwell Triton patch, compilation and inference memory issues, see [deployment troubleshooting](DEPLOYMENT.md#server-startup-and-troubleshooting). Training resource and cache settings are listed in [Pretraining](PRETRAIN.md#allocation-and-environment).

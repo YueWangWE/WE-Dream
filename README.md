@@ -17,26 +17,15 @@ Then follow the workflow for your goal.
 
 ### Reproduce pretraining
 
-Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the `2kh-data` setup (approximately 2,000 hours of public data). To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
+Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the `2kh` setup (approximately 2,000 hours of public data). To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
 
 ### Finetune on G1 data
 
-Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): `2kh-data` hand action, or `2kh-data` / `5kh-data` / `10kh-data` latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, see [new embodiment](docs/NEW_EMBODIMENT.md).
+Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): `2kh` hand action, or `2kh` / `5kh` / `10kh` latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, see [new embodiment](docs/NEW_EMBODIMENT.md).
 
 ### Run a G1 policy
 
 Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-models). For recorded-data evaluation, follow the [open-loop client instructions](docs/DEPLOYMENT.md#open-loop-client-no-robot). For a real robot, complete the [hardware and robot-service setup](docs/HARDWARE.md), then start the [policy server and client](docs/DEPLOYMENT.md). The hardware guide contains placeholders for the deployment team to complete.
-
-### Preview commands
-
-```bash
-# Print commands without loading a model or launching a job.
-DRY_RUN=1 bash scripts/train/pretrain_latent.sh
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh-data \
-  DRY_RUN=1 bash scripts/train/finetune_g1.sh
-MODEL_PATH=checkpoints/we-dream-g1-latent-2kh-data \
-  DRY_RUN=1 bash scripts/serve/serve.sh rtc-fp8
-```
 
 ## Documentation
 

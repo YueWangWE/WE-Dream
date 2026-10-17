@@ -1,12 +1,12 @@
 # G1 deployment
 
-Default: **one RTX 5090, RTC + quantization, neck enabled, stride1 KV scheme**. Use the [deployment environment](ENVIRONMENT.md) and one of the [G1 finetuned checkpoints](CHECKPOINTS.md#g1-finetuned-models), with 45-D state / 80-D action. All commands run from the repository root; server and client run in separate terminals. Real-robot execution also requires the [hardware and robot services](HARDWARE.md). The examples below use `checkpoints/we-dream-g1-latent-2kh-data` from the download guide; substitute another checkpoint directory as needed.
+Default: **one RTX 5090, RTC + quantization, neck enabled, stride1 KV scheme**. Use the [deployment environment](ENVIRONMENT.md) and one of the [G1 finetuned checkpoints](CHECKPOINTS.md#g1-finetuned-models), with 45-D state / 80-D action. All commands run from the repository root; server and client run in separate terminals. Real-robot execution also requires the [hardware and robot services](HARDWARE.md). The examples below use `checkpoints/we-dream-g1-latent-2kh` from the download guide; substitute another checkpoint directory as needed.
 
 ## 1. RTC + quantization (default)
 
 ```bash
 conda activate we-dream-deploy
-MODEL_PATH=checkpoints/we-dream-g1-latent-2kh-data \
+MODEL_PATH=checkpoints/we-dream-g1-latent-2kh \
   bash scripts/serve/serve.sh rtc-fp8
 ```
 
@@ -19,7 +19,7 @@ CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
 python -m torch.distributed.run --standalone --nproc_per_node=1 \
   scripts/serve/g1_sonic_server_rtc.py \
   --host 127.0.0.1 --port 5000 --include-neck \
-  --model-path checkpoints/we-dream-g1-latent-2kh-data \
+  --model-path checkpoints/we-dream-g1-latent-2kh \
   --warmup-mode action_only \
   --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding --fp8-kv-cache
 ```
@@ -38,7 +38,7 @@ RTC always sends `action_only_inference=True`. **No `--action-only` flag is requ
 ## 2. Quantization without RTC
 
 ```bash
-MODEL_PATH=checkpoints/we-dream-g1-latent-2kh-data bash scripts/serve/serve.sh fp8
+MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/serve.sh fp8
 ```
 
 This starts `g1_sonic_server.py` with the same four quantization flags, `NUM_DIT_STEPS=8`, `RTC_STRIDE1=0`, neck enabled and action-only warmup. Use the ordinary client:
@@ -54,7 +54,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
 Use a sufficiently large GPU such as an H100 80 GB; **the BF16 model does not fit a 32 GB RTX 5090**.
 
 ```bash
-MODEL_PATH=checkpoints/we-dream-g1-latent-2kh-data bash scripts/serve/serve.sh bf16
+MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/serve.sh bf16
 PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
   --policy-host 127.0.0.1 --policy-port 5000 --include-neck --action-only \
   --prompt "pour water"

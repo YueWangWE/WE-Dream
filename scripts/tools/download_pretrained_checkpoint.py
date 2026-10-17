@@ -12,10 +12,10 @@ import struct
 
 # Pin audited releases so later repository edits cannot change this download.
 CHECKPOINTS = {
-    "we-dream-hand-2kh-data": "236b40eb115d07f41956b7e37861196126bd4047",
-    "we-dream-latent-2kh-data": "aed8804dcfbd9169176ab8ff3278251f104f5d1e",
-    "we-dream-latent-5kh-data": "c9a3514090b41baa4328225658ffa0eb5c9e517d",
-    "we-dream-latent-10kh-data": "bd75b9a552610c223fdf49c67a1169e8db5afecb",
+    "we-dream-hand-2kh": "beab56bbc0aaf0652a34ea300b37bba62bd622c9",
+    "we-dream-latent-2kh": "049654c08c8c4c41eaec29ca9b404a247de1d504",
+    "we-dream-latent-5kh": "c0b6945469da5c8d3d8b08c47247cecd6871bd07",
+    "we-dream-latent-10kh": "96e98e44574e1f502104236cd4dd2a938136316e",
 }
 REQUIRED = {
     "config.json",

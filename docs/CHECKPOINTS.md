@@ -42,14 +42,14 @@ checkpoints/
 
 ## WE-Dream pretrained models
 
-All four models are saved at **step 50,000** and provided as safetensors, ready for finetuning. `2kh-data`, `5kh-data` and `10kh-data` mean 2,000, 5,000 and 10,000 hours of pretraining data. The `2kh-data` setup uses EgoDex and EgoVerse; the larger latent-action models additionally use EgoWE, whose data is not distributed.
+All four models are saved at **step 50,000** and provided as safetensors, ready for finetuning. `2kh`, `5kh` and `10kh` mean 2,000, 5,000 and 10,000 hours of pretraining data. The `2kh` setup uses EgoDex and EgoVerse; the larger latent-action models additionally use EgoWE, whose data is not distributed.
 
 | Pretraining target | Human-video scale | Download | Local destination |
 |---|---|---|---|
-| Hand action | `2kh-data` (2,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-hand-2kh-data) | `checkpoints/we-dream-hand-2kh-data/` |
-| Latent action | `2kh-data` (2,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-2kh-data) | `checkpoints/we-dream-latent-2kh-data/` |
-| Latent action | `5kh-data` (5,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-5kh-data) | `checkpoints/we-dream-latent-5kh-data/` |
-| Latent action | `10kh-data` (10,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-10kh-data) | `checkpoints/we-dream-latent-10kh-data/` |
+| Hand action | `2kh` (2,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-hand-2kh) | `checkpoints/we-dream-hand-2kh/` |
+| Latent action | `2kh` (2,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-2kh) | `checkpoints/we-dream-latent-2kh/` |
+| Latent action | `5kh` (5,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-5kh) | `checkpoints/we-dream-latent-5kh/` |
+| Latent action | `10kh` (10,000 hours) | [ModelScope](https://modelscope.ai/models/Boqian_Li/we-dream-latent-10kh) | `checkpoints/we-dream-latent-10kh/` |
 
 ### Download
 
@@ -67,9 +67,9 @@ python scripts/tools/download_pretrained_checkpoint.py all
 python scripts/tools/download_pretrained_checkpoint.py <checkpoint>
 ```
 
-Replace `<checkpoint>` with `we-dream-hand-2kh-data`, `we-dream-latent-2kh-data`, `we-dream-latent-5kh-data`, or `we-dream-latent-10kh-data`.
+Replace `<checkpoint>` with `we-dream-hand-2kh`, `we-dream-latent-2kh`, `we-dream-latent-5kh`, or `we-dream-latent-10kh`.
 
-The script downloads a verified snapshot directly into the paths above, checks SHA256 and shard completeness, and resumes interrupted downloads when rerun. `MAX_WORKERS` defaults to **128**; `--workers` overrides it. `--checkpoint-root` defaults to `checkpoints`. The `2kh-data` latent model is about **46 GB**; each other model is about **92 GB**, preserving the original exported precision.
+The script downloads a verified snapshot directly into the paths above, checks SHA256 and shard completeness, and resumes interrupted downloads when rerun. `MAX_WORKERS` defaults to **128**; `--workers` overrides it. `--checkpoint-root` defaults to `checkpoints`. The `2kh` latent model is about **46 GB**; each other model is about **92 GB**, preserving the original exported precision.
 
 Select one model as `PRETRAINED_MODEL_PATH` for [G1 finetuning](G1_FINETUNE.md#finetune) or for a [new embodiment](NEW_EMBODIMENT.md).
 
@@ -79,10 +79,10 @@ These planned checkpoints are obtained by finetuning the corresponding pretraine
 
 | Pretraining initialization | Download | Local destination |
 |---|---|---|
-| Hand action, `2kh-data` (2,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-hand-2kh-data/` |
-| Latent action, `2kh-data` (2,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-latent-2kh-data/` |
-| Latent action, `5kh-data` (5,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-latent-5kh-data/` |
-| Latent action, `10kh-data` (10,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-latent-10kh-data/` |
+| Hand action, `2kh` (2,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-hand-2kh/` |
+| Latent action, `2kh` (2,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-latent-2kh/` |
+| Latent action, `5kh` (5,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-latent-5kh/` |
+| Latent action, `10kh` (10,000 hours) | **TODO: checkpoint link** | `checkpoints/we-dream-g1-latent-10kh/` |
 
 ## Checkpoint package format
 
