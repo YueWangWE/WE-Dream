@@ -1,7 +1,7 @@
 <h1 align="center">
   <img src="assets/we-dream-title.svg" alt="WE-Dream" width="320">
 </h1>
-<h3 align="center">Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h3>
+<h2 align="center">Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h2>
 
 <!-- TODO: Replace the three placeholder links with the official project page, arXiv paper and license. -->
 <p align="center">
@@ -14,7 +14,9 @@
   <img src="assets/teaser_overview.png" alt="WE-Dream overview: human-video pretraining, routed attention, robot post-training and generalization evaluation" width="100%">
 </p>
 
-## Overview
+<a id="overview"></a>
+
+## ✨ Overview
 
 TODO: Add the project introduction.
 
@@ -34,7 +36,9 @@ TODO: Add the project introduction.
 | Evaluation and deployment | [4. Run a G1 policy](#4-run-a-g1-policy) · [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [Hardware and services](docs/HARDWARE.md) |
 | Project maintenance | [Development checks](#development-checks) · [Release review](docs/RELEASE_REVIEW.md) · [Acknowledgments](#acknowledgments) · [License and attribution](#license-and-attribution) |
 
-## Get started
+<a id="get-started"></a>
+
+## 🚀 Get started
 
 ### 1. Setup
 
@@ -69,7 +73,9 @@ The CPU suite covers recipe configuration, checkpoint target migration/export, G
 
 We thank WorldEngine for providing resources and Jiawei Yang for discussions on pretraining.
 
-## License and attribution
+<a id="license-and-attribution"></a>
+
+## 📄 License and attribution
 
 The project license will be added before the official release.
 
