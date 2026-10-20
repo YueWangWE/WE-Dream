@@ -1,12 +1,37 @@
-# WE-Dream
+<h1 align="center">WE-Dream: Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h1>
 
-Human-video pretraining, routed video/action modeling, and whole-body robot finetuning and deployment.
+<!-- TODO: Replace the three placeholder links with the official project page, arXiv paper and license. -->
+<p align="center">
+  <a href="#"><img src="https://img.shields.io/badge/Project_Page-TODO-4F7FA4?style=flat-square" alt="Project page — link coming soon"></a>
+  <a href="#"><img src="https://img.shields.io/badge/arXiv-TODO-8C75A0?style=flat-square" alt="arXiv — link coming soon"></a>
+  <a href="#"><img src="https://img.shields.io/badge/License-TBD-548D83?style=flat-square" alt="License — to be confirmed"></a>
+</p>
 
-The release includes three pretraining recipes (latent action, hand action, action-free), G1 SONIC finetuning with neck control, and quantized/RTC inference. Training uses H100-class GPUs; the default deployment recipe uses one RTX 5090 with RTC and quantization.
+<p align="center">
+  <img src="assets/teaser_overview.png" alt="WE-Dream overview: human-video pretraining, routed attention, robot post-training and generalization evaluation" width="100%">
+</p>
 
-**Paper:** link to be added. **Release status:** pretraining datasets and the four pretrained models are available on ModelScope. G1 data and G1-finetuned checkpoint links are pending.
+## Overview
+
+TODO: Add the project introduction.
+
+## News & Updates
+
+- **TODO:** Add release dates and announcements.
+
+## Table of Contents
+
+| Topic | Links |
+|---|---|
+| Setup and downloads | [Get started](#get-started) · [Environments](docs/ENVIRONMENT.md) · [Model downloads and conversion](docs/CHECKPOINTS.md) |
+| Data and training | [Processed datasets](docs/DATA.md) · [Pretraining](docs/PRETRAIN.md) · [G1 finetuning](docs/G1_FINETUNE.md) · [New embodiment](docs/NEW_EMBODIMENT.md) |
+| Model and action representations | [Model and routed attention](docs/MODEL.md) · [Hand-action definition](docs/HAND_ACTION.md) · [Minimal LAM example](docs/LATENT_ACTION.md) |
+| Evaluation and deployment | [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [Hardware and services](docs/HARDWARE.md) |
+| Project maintenance | [Development checks](#development-checks) · [Release review](docs/RELEASE_REVIEW.md) · [Acknowledgments](#acknowledgments) · [License and attribution](#license-and-attribution) |
 
 ## Get started
+
+Pretraining datasets and four pretrained models are available on ModelScope. G1 data and G1-finetuned checkpoint links are coming soon.
 
 All commands run from the repository root. Start with the common setup:
 
@@ -27,27 +52,6 @@ Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-mod
 
 Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-models). For recorded-data evaluation, follow the [open-loop client instructions](docs/DEPLOYMENT.md#open-loop-client-no-robot). For a real robot, complete the [hardware and robot-service setup](docs/HARDWARE.md), then start the [policy server and client](docs/DEPLOYMENT.md). The hardware guide contains placeholders for the deployment team to complete.
 
-## Documentation
-
-| Topic | Guide |
-|---|---|
-| H100 training and RTX 5090 deployment environments | [Environment](docs/ENVIRONMENT.md) |
-| Base model files, WE-Dream checkpoint downloads and conversion | [Checkpoints](docs/CHECKPOINTS.md) |
-| Processed-data downloads, layout and sample reader | [Data](docs/DATA.md) |
-| Latent-action, hand-action and action-free pretraining | [Pretraining](docs/PRETRAIN.md) |
-| G1 processed-data quick start, format and finetuning | [G1 finetuning](docs/G1_FINETUNE.md) |
-| Model, routed attention, inference modes and acceleration | [Model](docs/MODEL.md) |
-| 48-D hand action and coordinate conventions | [Hand action](docs/HAND_ACTION.md) |
-| Minimal two-frame LAM extraction sample | [Latent action](docs/LATENT_ACTION.md) |
-| Add a new robot embodiment | [New embodiment](docs/NEW_EMBODIMENT.md) |
-| Robot hardware and external services — deployment-team TODOs | [Hardware](docs/HARDWARE.md) |
-| Server/client commands, parameters, replay and troubleshooting | [Deployment](docs/DEPLOYMENT.md) |
-| Items awaiting author/deployment-team review | [Release review](docs/RELEASE_REVIEW.md) |
-
-## Attribution
-
-The implementation derives from *World Action Models Are Zero-shot Policies*, Wan, and other upstream components. See [attributions and license status](NOTICE.md). Existing source copyright headers are preserved.
-
 ## Development checks
 
 ```bash
@@ -55,3 +59,13 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
 The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, LAM pair encoding, RTC request settings, dataset download/extraction safety and checkpoint download integrity. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.
+
+## Acknowledgments
+
+We thank WorldEngine for providing resources and Jiawei Yang for discussions on pretraining.
+
+## License and attribution
+
+The project license will be added before the official release.
+
+The implementation derives from *World Action Models Are Zero-shot Policies*, Wan, and other upstream components. See [attributions and license status](NOTICE.md). Existing source copyright headers are preserved.

@@ -16,11 +16,28 @@
 
 <span style="color:red">🔴 TODO — deployment team: complete the [hardware guide](HARDWARE.md), including camera, measured-state, SONIC/WBC, encoder and neck-motor startup commands, installation/version requirements, topic formats and stop procedure.</span>
 
-- [ ] **Image preprocessing difference:** G1 conversion pads 672×376 to 672×384; the RTC neck client resizes to 672×384, while the ordinary client forwards the original image. The author requested recording this difference and leaving the behavior unchanged until the deployment team checks it.
+- [ ] Resolve the [camera preprocessing difference](#camera-preprocessing-alignment) against the actual training data and final robot stack.
 - [ ] Verify the final camera choice and multipart wire format. Current neck mode consumes the ZED ego stream via a four-part camera response; the old guide's RealSense/TODO description is stale.
 - [ ] Verify neck state and command channels: current code reads measured `[yaw,pitch]` on port 5560 and sends commands on a separate 5570 publisher. The old guide says commands are not published and mentions a WBC fallback field; that no longer matches code.
 - [ ] Confirm Pico/SlimeVR action signs, radian units, state/action order, dataset time alignment and the motor-side sign settings. The paper's prose order “pitch/yaw” must not override code's serialized `[yaw,pitch]` order without checking.
 - [ ] Check control-rate adaptation: the policy actions are 30 Hz; the downstream SONIC/WBC execution rate and interpolation are supplied by the deployment stack.
+
+### Camera preprocessing alignment
+
+**Owner: robot deployment team, with the G1 data-conversion maintainer. Status: pending confirmation; implementation remains unchanged.** All dimensions below are width × height.
+
+| Path | Current behavior for a 672×376 ZED frame | Code |
+|---|---|---|
+| G1 data conversion | Adds 8 black rows at the bottom to produce 672×384; preserves the original image geometry before video encoding. | [`_pad_to_macro_block`](../scripts/data/convert_g1_sonic_to_lerobot.py) |
+| RTC client, neck enabled | Resizes the full image to 672×384, stretching it vertically without adding a border. | [`_capture_sample`](../scripts/serve/g1_sonic_client_rtc.py) |
+| Ordinary client | Converts BGR to RGB and forwards the camera frame without this padding or resize. | [`g1_sonic_client.py`](../scripts/serve/g1_sonic_client.py) |
+
+The configured model input is **320×176**. Matching this final size does not make padding and stretching equivalent: image content occupies different positions and proportions. The paper's model-resolution value does not need to change because of this discrepancy. Its effect on policy behavior has not been measured.
+
+- [ ] Confirm the actual camera-service output size and preprocessing, the converter used for the final training dataset, and the client versions used for each released G1 checkpoint. The code paths above do not by themselves establish which path the final robot experiments used.
+- [ ] Replay the same saved source frames through the training transform and both serving paths. Compare the final 320×176 model inputs, including image geometry, crop, black border and interpolation.
+- [ ] Agree on the convention that matches each released checkpoint's training data, then align the converter, clients and server transforms as needed. Confirm the decision before changing the live robot path or regenerating data.
+- [ ] Record the verified dataset/checkpoint versions, chosen preprocessing and comparison result in the [hardware guide](HARDWARE.md); update the finetuning/deployment instructions and close this item after the deployment team checks it.
 
 ## Resolved during preparation
 

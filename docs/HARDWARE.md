@@ -34,6 +34,6 @@ These describe the implemented interfaces. Complete the service installation and
 - [ ] Document service hosts, ports, topics and message layouts, with a minimal connectivity check.
 - [ ] Specify body/hand/neck units, signs, calibration and control timing.
 - [ ] Document service startup order, healthy-status checks and shutdown procedure.
-- [ ] Verify camera preprocessing: data conversion pads 672×376 images to 672×384; the RTC neck client resizes to 672×384; the ordinary client forwards the original image. This difference is recorded for the deployment team to resolve.
+- [ ] Resolve the [camera preprocessing checklist](RELEASE_REVIEW.md#camera-preprocessing-alignment): verify the actual training/deployment paths, compare their final model inputs and document the agreed convention here.
 
 The remaining cross-team checks are tracked in [Release review](RELEASE_REVIEW.md#deployment-team-checks).
