@@ -1,4 +1,7 @@
-<h1 align="center">WE-Dream: Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h1>
+<h1 align="center">
+  <img src="assets/we-dream-title.svg" alt="WE-Dream" width="320">
+</h1>
+<h3 align="center">Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h3>
 
 <!-- TODO: Replace the three placeholder links with the official project page, arXiv paper and license. -->
 <p align="center">
@@ -15,40 +18,42 @@
 
 TODO: Add the project introduction.
 
-## News & Updates
+## 📢 News & Updates
 
-- **TODO:** Add release dates and announcements.
+- Processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) and [four pretrained models](docs/CHECKPOINTS.md#we-dream-pretrained-models) are available on ModelScope.
+- **Coming soon:** G1 data and G1-finetuned checkpoints.
 
-## Table of Contents
+## 🧭 Table of Contents
 
 | Topic | Links |
 |---|---|
-| Setup and downloads | [Get started](#get-started) · [Environments](docs/ENVIRONMENT.md) · [Model downloads and conversion](docs/CHECKPOINTS.md) |
-| Data and training | [Processed datasets](docs/DATA.md) · [Pretraining](docs/PRETRAIN.md) · [G1 finetuning](docs/G1_FINETUNE.md) · [New embodiment](docs/NEW_EMBODIMENT.md) |
+| Setup and downloads | [Get started](#get-started) · [1. Setup](#1-setup) · [Environments](docs/ENVIRONMENT.md) · [Model downloads and conversion](docs/CHECKPOINTS.md) |
+| Pretraining | [2. Reproduce pretraining](#2-reproduce-pretraining) · [Processed datasets](docs/DATA.md) · [Training guide](docs/PRETRAIN.md) |
+| Robot finetuning | [3. Finetune on G1 data](#3-finetune-on-g1-data) · [Finetuning guide](docs/G1_FINETUNE.md) · [New embodiment](docs/NEW_EMBODIMENT.md) |
 | Model and action representations | [Model and routed attention](docs/MODEL.md) · [Hand-action definition](docs/HAND_ACTION.md) · [Minimal LAM example](docs/LATENT_ACTION.md) |
-| Evaluation and deployment | [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [Hardware and services](docs/HARDWARE.md) |
+| Evaluation and deployment | [4. Run a G1 policy](#4-run-a-g1-policy) · [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [Hardware and services](docs/HARDWARE.md) |
 | Project maintenance | [Development checks](#development-checks) · [Release review](docs/RELEASE_REVIEW.md) · [Acknowledgments](#acknowledgments) · [License and attribution](#license-and-attribution) |
 
 ## Get started
 
-Pretraining datasets and four pretrained models are available on ModelScope. G1 data and G1-finetuned checkpoint links are coming soon.
+### 1. Setup
 
-All commands run from the repository root. Start with the common setup:
+Run commands from the repository root. Complete these two setup steps first:
 
 1. [Install the environment](docs/ENVIRONMENT.md): use the H100 environment for training or the RTX 5090 environment for deployment.
 2. [Download the base model files](docs/CHECKPOINTS.md#base-model-files): Wan2.1 model files and the UMT5-XXL tokenizer, under `checkpoints/`. The LAM checkpoint is optional and only needed for the extraction example.
 
-Then follow the workflow for your goal.
+Then choose pretraining, finetuning or deployment below.
 
-### Reproduce pretraining
+### 2. Reproduce pretraining
 
 Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-data) into `data/pretrain/`, then run the [latent-action, hand-action or action-free recipe](docs/PRETRAIN.md#launch). These scripts use the `2kh` setup (approximately 2,000 hours of public data). To use your resulting FSDP2 checkpoint for robot finetuning, [export it to safetensors](docs/CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning).
 
-### Finetune on G1 data
+### 3. Finetune on G1 data
 
 Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): `2kh` hand action, or `2kh` / `5kh` / `10kh` latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, see [new embodiment](docs/NEW_EMBODIMENT.md).
 
-### Run a G1 policy
+### 4. Run a G1 policy
 
 Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-models). For recorded-data evaluation, follow the [open-loop client instructions](docs/DEPLOYMENT.md#open-loop-client-no-robot). For a real robot, complete the [hardware and robot-service setup](docs/HARDWARE.md), then start the [policy server and client](docs/DEPLOYMENT.md). The hardware guide contains placeholders for the deployment team to complete.
 
