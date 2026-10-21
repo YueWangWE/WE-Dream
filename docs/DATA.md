@@ -10,11 +10,12 @@
 | EgoVerse 360p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_360_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_mecka_bimanual_360_handaction) |
 | EgoVerse 480p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_480_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_aria_scale_480_handaction) |
 
-The latent-action and hand-action variants above are processed, ready-to-train versions of **EgoDex and EgoVerse** for reproducing the public-data pretraining recipes. EgoVerse is stored in separate 360p and 480p roots. Action-free pretraining uses the processed latent-action roots' video and language fields.
+> **Release scope**
+> - Processed **EgoDex and EgoVerse** latent/hand labels are ready for pretraining. Action-free training uses the latent datasets' video and language.
+> - Raw conversion and filtering are excluded; see the [minimal LAM example](LATENT_ACTION.md) and [hand-action definition](HAND_ACTION.md).
+> - **EgoWE** is internal and is not required by these public-data recipes.
 
-Raw human-data conversion, filtering and full preprocessing pipelines are outside this release. We provide a [minimal LAM extraction example](LATENT_ACTION.md) and a [hand-action definition with coordinate conventions](HAND_ACTION.md) as references. EgoWE is an in-house dataset and is not distributed; the public-data pretraining recipes do not require it.
-
-### Download and unpack
+### Download and unpack commands
 
 Open each dataset link you need, sign in to **ModelScope.ai**, and request access; requests are approved automatically. Use a token from the same account ([access tokens](https://modelscope.ai/my/myaccesstoken)).
 
@@ -24,7 +25,7 @@ read -rsp "ModelScope.ai token: " MODELSCOPE_API_TOKEN
 export MODELSCOPE_API_TOKEN
 ```
 
-Each command below downloads a verified snapshot, checks SHA256, and produces the default training directory. EgoDex tar chunks are unpacked and removed one at a time; interrupted downloads can be resumed by rerunning the same command. EgoVerse files are downloaded directly. Both 480p releases include the video seek fix.
+> Downloads verify SHA256 and produce the training directories below. Rerun the command to resume. EgoDex archives are unpacked and removed one at a time; EgoVerse downloads directly. Both 480p releases include the video seek fix.
 
 ```bash
 # Download all six datasets
@@ -45,11 +46,11 @@ egoverse_mecka_bimanual_360_handaction
 egoverse_aria_scale_480_handaction
 ```
 
-`MAX_WORKERS` defaults to **128** concurrent loose-file downloads; `--workers` overrides it. `--data-root` defaults to `data/pretrain`; if changed, use the same `DATA_ROOT` when training. Use the ModelScope.ai links above; the downloader defaults to the `.ai` endpoint.
+> `MAX_WORKERS` defaults to **128** concurrent loose-file downloads; `--workers` overrides it. `--data-root` defaults to `data/pretrain`; if changed, use the same `DATA_ROOT` when training. Use the ModelScope.ai links above; the downloader defaults to the `.ai` endpoint.
 
 ### G1 real-robot data
 
-The planned G1 release provides real-robot data as a ready-to-train finetuning example, including parquet episodes, videos and GEAR metadata with normalization statistics. Use it with a [released pretrained model](CHECKPOINTS.md#we-dream-pretrained-models) to follow the [G1 finetuning quick start](G1_FINETUNE.md#processed-example-dataset). Raw recording conversion is not needed for this download.
+The planned G1 release includes videos, parquet and GEAR metadata for the [finetuning quick start](G1_FINETUNE.md#processed-example-dataset), using a [released pretrained model](CHECKPOINTS.md#we-dream-pretrained-models). No raw-data conversion is needed.
 
 | Robot dataset | Processed-data download | Local destination |
 |---|---|---|
@@ -57,7 +58,7 @@ The planned G1 release provides real-robot data as a ready-to-train finetuning e
 
 ### Default relative paths
 
-The paths below are the launcher defaults for the release. These are repository-relative download locations, not required names in the data format. `DATA_ROOT` changes the pretraining parent directory; `G1_DATA_ROOT` changes the G1 dataset root. Each selected root must directly contain `meta/`, `data/` and `videos/`.
+These paths match the launchers. Override `DATA_ROOT` for pretraining or `G1_DATA_ROOT` for finetuning; each dataset root must directly contain `meta/`, `data/` and `videos/`.
 
 ```text
 data/
@@ -95,9 +96,9 @@ G1 uses `observation.images.head`. `data_path`, `video_path` and `chunks_size` i
 | Hand | `video.front`, `state.proprio`, `action.hand_pose` | 1 / 48 | `hand_pretrain_egodex`, `hand_pretrain_egoverse_360`, `hand_pretrain_egoverse_480` |
 | G1 neck | `video.head`, qpos/hand/neck, hand/neck/token | 45 / 80 | `g1_sonic_neck` |
 
-Latent-action and hand-action roots are separate processed datasets; their episode counts and IDs need not match.
+> Latent-action and hand-action roots are separate processed datasets; their episode counts and IDs need not match.
 
-The dataset tags above are format identifiers and must match processed metadata. They are separate from package/environment names. Human dummy state is zero; the released timebase is 30 Hz. Training preprocesses video to 320×176. Do not change only the FPS label to simulate resampling.
+> The dataset tags above are format identifiers and must match processed metadata. They are separate from package/environment names. Human dummy state is zero; the released timebase is 30 Hz. Training preprocesses video to 320×176. Do not change only the FPS label to simulate resampling.
 
 ## Read a processed sample (optional)
 
@@ -110,4 +111,4 @@ Quickly check one episode's metadata and state/action dimensions without loading
 
 ## Language prompts
 
-EgoDex and EgoVerse 480 prompts receive an `a human` prefix; EgoVerse 360 already contains a subject and does not. `<DREAM>`, `<LAPA>` and `<COTRAIN>` are routing markers in the transform, not text to add manually to dataset annotations.
+> EgoDex and EgoVerse 480 prompts receive an `a human` prefix; EgoVerse 360 already contains a subject and does not. `<DREAM>`, `<LAPA>` and `<COTRAIN>` are routing markers in the transform, not text to add manually to dataset annotations.

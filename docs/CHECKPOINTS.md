@@ -2,7 +2,9 @@
 
 ## Base model files
 
-Download the Wan2.1 model files and UMT5-XXL tokenizer before following the training recipes. Run these commands from the repository root; the destinations match the launcher defaults. The `hf` CLI is supplied by the environment's `huggingface_hub` dependency. LAM is optional and only needed for the extraction example.
+Download the **Wan2.1 model** files and **UMT5-XXL** tokenizer to the paths below. Run commands from the repository root.
+
+> **LAM** is optional and only needed for the extraction example.
 
 | Component | Download | Local destination |
 | --- | --- | --- |
@@ -42,7 +44,7 @@ checkpoints/
 
 ## WE-Dream pretrained models
 
-All four models are saved at **step 50,000** and provided as safetensors, ready for finetuning. `2kh`, `5kh` and `10kh` mean 2,000, 5,000 and 10,000 hours of pretraining data. The `2kh` setup uses EgoDex and EgoVerse; the larger latent-action models additionally use EgoWE, whose data is not distributed.
+> All four models are saved at **step 50,000** and provided as safetensors, ready for finetuning. `2kh`, `5kh` and `10kh` mean 2,000, 5,000 and 10,000 hours of pretraining data. The `2kh` setup uses EgoDex and EgoVerse; the larger latent-action models additionally use EgoWE, whose data is not distributed.
 
 | Pretraining target | Human-video scale | Download | Local destination |
 |---|---|---|---|
@@ -69,13 +71,17 @@ python scripts/tools/download_pretrained_checkpoint.py <checkpoint>
 
 Replace `<checkpoint>` with `we-dream-hand-2kh`, `we-dream-latent-2kh`, `we-dream-latent-5kh`, or `we-dream-latent-10kh`.
 
-The script downloads a verified snapshot directly into the paths above, checks SHA256 and shard completeness, and resumes interrupted downloads when rerun. `MAX_WORKERS` defaults to **128**; `--workers` overrides it. `--checkpoint-root` defaults to `checkpoints`. The `2kh` latent model is about **46 GB**; each other model is about **92 GB**, preserving the original exported precision.
+> Downloads verify SHA256 and all referenced weight shards. Rerun the command to resume.
+
+> **Download options:** `MAX_WORKERS=128` (override with `--workers`); `--checkpoint-root=checkpoints`.
+>
+> **Storage:** about **46 GB** for `2kh` latent, **92 GB** each for the others, preserving their exported precision.
 
 Select one model as `PRETRAINED_MODEL_PATH` for [G1 finetuning](G1_FINETUNE.md#finetune) or for a [new embodiment](NEW_EMBODIMENT.md).
 
 ## G1 finetuned models
 
-These planned checkpoints are obtained by finetuning the corresponding pretrained models on G1 real-robot data. They use the neck-enabled interface (45-D state, 80-D action) and can be selected as `MODEL_PATH` for [open-loop replay or deployment](DEPLOYMENT.md).
+These G1-finetuned checkpoints use the neck-enabled 45-D state / 80-D action interface. Set `MODEL_PATH` for [open-loop replay or deployment](DEPLOYMENT.md). Links are pending.
 
 | Pretraining initialization | Download | Local destination |
 |---|---|---|
@@ -99,7 +105,7 @@ python scripts/tools/verify_exported_hf_ckpt.py \
   checkpoints/we-dream-hand/checkpoint-50000 --against-dcp
 ```
 
-`--dtype keep` preserves the saved dtype for exact verification. Use `--dtype bf16` for smaller files, and omit `--against-dcp` when checking that export. Export is in place by default; set `--output-dir` to write elsewhere.
+> `--dtype keep` preserves the saved dtype for exact verification. Use `--dtype bf16` for smaller files, and omit `--against-dcp` when checking that export. Export is in place by default; set `--output-dir` to write elsewhere.
 
 ## ZeRO-3 to FSDP2 resume
 

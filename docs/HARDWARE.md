@@ -27,7 +27,7 @@ The current client code expects:
 - WBC measured-state service (body qpos and hands) and a SONIC/WBC action consumer using Protocol v4.
 - Measured neck `[yaw,pitch]` on port 5560 and a separate neck command subscriber on port 5570. Do not run another publisher bound to the same command port.
 
-These describe the implemented interfaces. Complete the service installation and bring-up commands before using this guide for a physical robot.
+> **Status:** interfaces above reflect the code; the deployment team must still supply and verify the service installation and startup commands.
 
 ## Integration details to complete
 

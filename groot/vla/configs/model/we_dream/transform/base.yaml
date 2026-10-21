@@ -64,3 +64,5 @@ embodiment_tag_to_projector_index:
   # WorldEngine v25 task text already starts with "The person ...", so like
   # mecka/egoverse_360 it must NOT get the "a human" prefix -- hence its own index.
   dream_pretrain_worldengine: 44
+
+  example_embodiment: 45  # Unique prompt-routing ID; do not reuse for another tag.

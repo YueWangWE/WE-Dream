@@ -326,6 +326,9 @@ class EmbodimentTag(Enum):
     The G1 Sonic dataset with qpos+hand_joints state and hand_joints+token action.
     """
 
+    EXAMPLE_EMBODIMENT = "example_embodiment"
+    """Single-camera example: seven arm joints and one gripper, all absolute."""
+
     G1_SONIC_NECK = "g1_sonic_neck"
     """
     Variant of G1 Sonic that also exposes a 2-dim neck channel:

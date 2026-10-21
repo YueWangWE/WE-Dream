@@ -1382,6 +1382,7 @@ class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
         shard_sampling_rate: float = 0.5,
         num_shards_to_sample: int = 2**20,
         allow_padding_at_end: bool = False,
+        independent_worker_sampling: bool = False,
     ):
         """
         Initialize the mixture dataset.
@@ -1394,6 +1395,7 @@ class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
             seed (int): Random seed for sampling.
             shard_sampling_rate (float): How much data per shard to sample, in a 0-1 scale.
             num_shards_to_sample (int): The number of shards to sample.
+            independent_worker_sampling (bool): Use distinct anchor streams per rank/worker.
         """
         super().__init__(
             data_mixture=data_mixture,
@@ -1408,6 +1410,7 @@ class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
         # Set properties
         self.shard_sampling_rate = shard_sampling_rate
         self.num_shards_to_sample = num_shards_to_sample
+        self.independent_worker_sampling = independent_worker_sampling
 
         # Calculate shard sampling weights
         all_shard_sampling_weights = []
@@ -1562,7 +1565,11 @@ class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
         self._shards_sample_schedule = self.filter_shards_sample_schedule()
         self.curr_shard_index = -1
         self.cache_next_shard()
-        rng = np.random.default_rng(self.seed)
+        # Small datasets can assign the same shard to several ranks. Separate
+        # anchor RNGs prevent those ranks from yielding identical sample streams.
+        anchor_seed = (np.random.SeedSequence([self.seed, self.rank, self.worker_id])
+                       if self.independent_worker_sampling else self.seed)
+        rng = np.random.default_rng(anchor_seed)
         for i, (dataset_index, shard_index) in enumerate(self.shards_sample_schedule):
             self.curr_shard_index += 1
             assert (

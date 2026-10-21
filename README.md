@@ -55,7 +55,7 @@ Download the processed [EgoDex and EgoVerse datasets](docs/DATA.md#pretraining-d
 
 ### 3. Finetune on G1 data
 
-Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): `2kh` hand action, or `2kh` / `5kh` / `10kh` latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, see [new embodiment](docs/NEW_EMBODIMENT.md).
+Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-models): `2kh` hand action, or `2kh` / `5kh` / `10kh` latent action. Download the [processed G1 data](docs/DATA.md#g1-real-robot-data), then follow the [finetuning quick start](docs/G1_FINETUNE.md#processed-example-dataset). This robot dataset is both a public data release and an example for running the finetuning workflow. To adapt to another robot, follow the [8-D embodiment example](docs/NEW_EMBODIMENT.md), including its standalone finetuning script.
 
 ### 4. Run a G1 policy
 
@@ -67,7 +67,7 @@ Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-
 python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, LAM pair encoding, RTC request settings, dataset download/extraction safety and checkpoint download integrity. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.
+The CPU suite covers recipe configuration, checkpoint target migration/export, G1 conversion/shuffle alignment, the new embodiment data/projection path, LAM pair encoding, RTC request settings, dataset download/extraction safety and checkpoint download integrity. It does not replace full training, a real checkpoint replay, RTX 5090 testing or robot integration.
 
 ## Acknowledgments
 

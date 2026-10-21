@@ -124,6 +124,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC_NECK.value]:
                         processed_item = "A single-view head camera video shows that a robot " + processed_item.lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping.get(EmbodimentTag.EXAMPLE_EMBODIMENT.value):
+                        processed_item = "A single-view video shows that a robot " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
                         processed_item = "A single-view video shows that a human " + processed_item.lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGODEX.value]:
@@ -174,6 +176,8 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.G1_SONIC_NECK.value]:
                         item = "A single-view head camera video shows that a robot " + str(item).lower()
+                    elif elem["embodiment_id"] == embodiment_tag_mapping.get(EmbodimentTag.EXAMPLE_EMBODIMENT.value):
+                        item = "A single-view video shows that a robot " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN.value]:
                         item = "A single-view video shows that a human " + str(item).lower()
                     elif elem["embodiment_id"] == embodiment_tag_mapping[EmbodimentTag.DREAM_PRETRAIN_EGODEX.value]:
@@ -514,13 +518,13 @@ class DreamTransform(InvertibleModalityTransform):
 
         n_state_dims = state.shape[-1]
 
-        # Instead of asserting, just take the first max_state_dim dimensions if needed
         if n_state_dims > self.max_state_dim:
-            state = state[:, : self.max_state_dim]
-            n_state_dims = self.max_state_dim
-        else:
-            # Pad up to max_state_dim if smaller
-            state = np.pad(state, ((0, 0), (0, self.max_state_dim - n_state_dims)), "constant")
+            raise ValueError(
+                f"State dim {n_state_dims} exceeds max_state_dim={self.max_state_dim}; "
+                "update the state slices and model dimensions together."
+            )
+        # Smaller states retain the existing zero-padding and validity mask.
+        state = np.pad(state, ((0, 0), (0, self.max_state_dim - n_state_dims)), "constant")
 
         # Create mask for real state dims
         state_mask = np.zeros_like(state).astype(bool)

@@ -446,7 +446,6 @@ def run_gear_conversion(destination: Path, reference: dict[str, Any]) -> None:
         "--action-keys",
         json.dumps(action_keys, separators=(",", ":")),
         "--force",
-        "true",
     ]
     if task_key:
         command.extend(("--task-key", task_key))

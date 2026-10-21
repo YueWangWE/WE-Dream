@@ -68,6 +68,7 @@ VALID_EMBODIMENT_TAGS = [
     "dream_pretrain_worldengine", "hand_pretrain_worldengine",
     "yam", "xdof",
     "g1_head_single", "g1_sonic", "g1_sonic_neck",
+    "example_embodiment",
     "gr1_unified_segmentation", "language_table_sim", "gr1_isaac",
     "sim_behavior_r1_pro", "mecka_hands", "real_r1_pro_sharpa", "real_teleop_g1",
 ]
@@ -377,22 +378,16 @@ def compute_relative_stats(
     This replicates the logic in groot/vla/data/dataset/lerobot.py
     _calculate_relative_stats_for_key.
     """
+    if action_horizon < 1:
+        raise ValueError("action_horizon must be positive")
     stats: dict = {}
     for rel_key in relative_action_keys:
-        # make sure the rel_key is in both of the action and state modality
-        if rel_key not in modality["action"]:
-            log.warning("Relative action key '%s' not found in action modality, skipping", rel_key)
-            continue
-        if rel_key not in modality["state"]:
-            log.warning(
-                "Relative action key '%s' has no matching state key -- "
-                "relative stats require a corresponding state key with the same name. Skipping.",
-                rel_key,
-            )
-            continue
-
+        if rel_key not in modality["action"] or rel_key not in modality["state"]:
+            raise ValueError(f"Relative key '{rel_key}' requires matching state and action keys")
         action_meta = modality["action"][rel_key]
         state_meta = modality["state"][rel_key]
+        if action_meta["end"] - action_meta["start"] != state_meta["end"] - state_meta["start"]:
+            raise ValueError(f"Relative key '{rel_key}' requires equal state/action dimensions")
 
         all_relative = []
         for pp in tqdm(parquet_paths, desc=f"Relative stats [{rel_key}]"):
@@ -561,7 +556,7 @@ def main():
     parser.add_argument("--task-key", type=str, default=None, help="Column name for language annotations (auto-detected if not set)")
     parser.add_argument("--fps", type=float, default=None, help="Override FPS (default: use dataset FPS from info.json)")
     parser.add_argument("--action-horizon", type=int, default=24, help="Action horizon for relative stats (default: 24)")
-    parser.add_argument("--force", default=True, help="Overwrite existing GEAR metadata files")
+    parser.add_argument("--force", action="store_true", help="Overwrite existing GEAR metadata files or an existing separate output directory")
     parser.add_argument("--non-absolute-feature-keys", type=str, nargs="*", default=[], help="Feature keys to be treated as non-absolute")
 
     args = parser.parse_args()
@@ -584,6 +579,8 @@ def main():
     if args.output_path:
         output_path = Path(args.output_path).resolve()
         if output_path != dataset_path:
+            if output_path.is_relative_to(dataset_path) or dataset_path.is_relative_to(output_path):
+                parser.error("Source and output directories must not contain one another.")
             log.info("Copying dataset to %s", output_path)
             if output_path.exists():
                 if not args.force:
@@ -633,6 +630,23 @@ def main():
 
     # 2. Build modality.json
     modality = build_modality_json(info, detected, state_mapping, action_mapping, task_key, args.non_absolute_feature_keys)
+
+    # Refuse conflicting existing metadata instead of reporting a successful
+    # conversion while silently keeping an old tag or vector layout.
+    if not args.force:
+        requested_metadata = {
+            "modality.json": modality,
+            "embodiment.json": {"robot_type": args.embodiment_tag, "embodiment_tag": args.embodiment_tag},
+        }
+        for filename, requested in requested_metadata.items():
+            existing_path = meta_dir / filename
+            if not existing_path.exists():
+                continue
+            existing = json.loads(existing_path.read_text())
+            differs = (existing != requested if filename == "modality.json" else
+                       existing.get("embodiment_tag", existing.get("robot_type")) != args.embodiment_tag)
+            if differs:
+                parser.error(f"{filename} conflicts with the requested layout/tag; use --force to regenerate metadata.")
 
     modality_path = meta_dir / "modality.json"
     if modality_path.exists() and not args.force:

@@ -985,22 +985,22 @@ class LeRobotSingleDataset(Dataset):
             return None
 
     def _get_step_filter(self) -> dict[int, np.ndarray]:
-        """Get the step filter for the dataset."""
+        """Return allowed anchors keyed by episode ID, including partial filter files."""
+        # IDs may be sparse or start above zero after a train/validation split.
+        step_filter = {
+            int(trajectory_id): np.arange(int(length))
+            for trajectory_id, length in zip(self.trajectory_ids, self.trajectory_lengths)
+        }
         step_filter_path = self.dataset_path / STEP_FILTER_FILENAME
-        step_filter = {}
         if step_filter_path.exists():
             with open(step_filter_path, "r") as f:
                 for line in f:
-                    episode_step_filter = json.loads(line)
-                    trajectory_id = episode_step_filter["episode_index"]
-                    all_indices = np.arange(self.trajectory_lengths[trajectory_id].item())
-                    indices_to_filter = np.array(episode_step_filter["step_indices"])
-                    step_filter[trajectory_id] = np.setdiff1d(all_indices, indices_to_filter)
-        else:
-            for trajectory_id in self.trajectory_ids:
-                step_filter[trajectory_id] = np.arange(
-                    self.trajectory_lengths[trajectory_id].item()
-                )
+                    episode_filter = json.loads(line)
+                    trajectory_id = episode_filter["episode_index"]
+                    if trajectory_id in step_filter:
+                        step_filter[trajectory_id] = np.setdiff1d(
+                            step_filter[trajectory_id], episode_filter["step_indices"]
+                        )
         return step_filter
 
     def _get_metadata(self) -> DatasetMetadata:

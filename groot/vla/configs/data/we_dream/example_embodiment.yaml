@@ -1,0 +1,52 @@
+# @package _global_
+# Franka-style example: one front camera at 30 Hz, 7 joints + gripper width.
+# State and absolute action are 8-D; joints in radians, total opening in metres.
+
+defaults:
+  - we_dream/base_48_wan_fine_aug_relative
+  - _self_ # this file will override the base
+
+max_state_dim: 8
+max_action_dim: 8
+use_global_metadata: false
+relative_action: false
+relative_action_per_horizon: false
+relative_action_keys: []
+max_chunk_size: 5
+dataset_shard_sampling_rate: 0.1
+pad_to_max_frames_zero3: false
+mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
+single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+
+example_data_root: data/example_embodiment
+
+train_dataset:
+  _target_: ${mixture_dataset_cls}
+  _convert_: object
+  mixture_spec:
+    - dataset_path:
+        example_embodiment:
+          - ${example_data_root}
+      dataset_weight: 1.0
+      distribute_weights: true
+
+  dataset_class: ${single_dataset_cls}
+  all_modality_configs: ${modality_configs}
+  all_transforms: ${transforms}
+  metadata_versions: ${metadata_versions}
+  fps: ${fps}
+  dataset_kwargs:
+    split: train
+    video_backend: decord
+    use_global_metadata: ${use_global_metadata}
+    max_chunk_size: ${max_chunk_size}
+    relative_action: ${relative_action}
+    relative_action_keys: ${relative_action_keys}
+    relative_action_per_horizon: ${relative_action_per_horizon}
+    pad_to_max_frames_zero3: ${pad_to_max_frames_zero3}
+  mixture_kwargs:
+    training: true
+    balance_dataset_weights: false
+    independent_worker_sampling: true
+    seed: 42
+    shard_sampling_rate: ${dataset_shard_sampling_rate}

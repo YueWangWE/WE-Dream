@@ -1,6 +1,8 @@
 # G1 deployment
 
-Default: **one RTX 5090, RTC + quantization, neck enabled, stride1 KV scheme**. Use the [deployment environment](ENVIRONMENT.md) and one of the [G1 finetuned checkpoints](CHECKPOINTS.md#g1-finetuned-models), with 45-D state / 80-D action. All commands run from the repository root; server and client run in separate terminals. Real-robot execution also requires the [hardware and robot services](HARDWARE.md). The examples below use `checkpoints/we-dream-g1-latent-2kh` from the download guide; substitute another checkpoint directory as needed.
+> **Default:** one RTX 5090 · RTC + FP8 · neck enabled · stride1 · 45-D state / 80-D action.
+
+Install the [deployment environment](ENVIRONMENT.md), download a [G1 checkpoint](CHECKPOINTS.md#g1-finetuned-models), and run server/client in separate terminals from the repository root. Examples use `checkpoints/we-dream-g1-latent-2kh`; real-robot use also needs the [hardware services](HARDWARE.md).
 
 ## 1. RTC + quantization (default)
 
@@ -33,7 +35,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
   --execution-horizon 12 --inference-delay 10 --guidance-weight 5.0 --kv-scheme stride1
 ```
 
-RTC always sends `action_only_inference=True`. **No `--action-only` flag is required or accepted by this RTC client.** `--kv-scheme stride1` must match server `RTC_STRIDE1=1`.
+> RTC always sends `action_only_inference=True`. **No `--action-only` flag is required or accepted by this RTC client.** `--kv-scheme stride1` must match server `RTC_STRIDE1=1`.
 
 ## 2. Quantization without RTC
 
@@ -51,7 +53,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
 
 ## 3. BF16 without RTC
 
-Use a sufficiently large GPU such as an H100 80 GB; **the BF16 model does not fit a 32 GB RTX 5090**.
+> Use a sufficiently large GPU such as an H100 80 GB; **the BF16 model does not fit a 32 GB RTX 5090**.
 
 ```bash
 MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/serve.sh bf16
@@ -60,7 +62,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
   --prompt "pour water"
 ```
 
-This uses the ordinary server, no quantization flags, `NUM_DIT_STEPS=8` and `--warmup-mode both`. For joint video/action inference, omit `--action-only` on the ordinary client and warm up `both` or `normal` on a server with adequate memory. The default 5090 recipe targets action-only inference; do not assume joint inference fits under the same allocation.
+> This uses the ordinary server, no quantization flags, `NUM_DIT_STEPS=8` and `--warmup-mode both`. For joint video/action inference, omit `--action-only` on the ordinary client and warm up `both` or `normal` on a server with adequate memory. The default 5090 recipe targets action-only inference; do not assume joint inference fits under the same allocation.
 
 Preview any server preset without loading the model:
 
@@ -100,9 +102,11 @@ DRY_RUN=1 bash scripts/serve/serve.sh bf16
 | `--zmq-host/port/topic` | SONIC/WBC action publication |
 | `--neck-pub-host/port`, `--neck-state-zmq` | Neck command publisher and measured-state subscriber |
 
-Use each client's `--help` for ancillary logging/stabilization options. The client rounds/clips the **SONIC token slice only** to steps of 0.0625 in [-0.625,0.625]; hand/neck channels retain their own interpretation. This control-token quantization is separate from model FP8 quantization.
+> Use each client's `--help` for ancillary logging/stabilization options. The client rounds/clips the **SONIC token slice only** to steps of 0.0625 in [-0.625,0.625]; hand/neck channels retain their own interpretation. This control-token quantization is separate from model FP8 quantization.
 
 ## Open-loop client (no robot)
+
+<span style="color:red">🔴 TODO：对应上我们提供的真机数据以便别人能快速跑通</span>
 
 Start the **ordinary** server (`fp8` or `bf16` preset), then:
 
@@ -114,7 +118,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
   --prompt "pour water" --action-only --include-neck
 ```
 
-The matching parquet must be present in the same dataset layout. The client reports overall, hand, neck and token MSE against ground truth. Check data/checkpoint dimensions and task text first. This validates policy replay, not hardware execution. `g1_sonic_test_client_rtc.py` is also retained for RTC-specific replay; use its `--help` with the RTC server.
+> **Replay check:** keep the matching parquet alongside the video; use the correct task text and 45/80-D checkpoint. The client reports overall/component L1 and MSE. RTC replay uses `g1_sonic_test_client_rtc.py` with the RTC server; see its `--help`.
 
 ## Server startup and troubleshooting
 
@@ -128,7 +132,7 @@ The `rtc-fp8` preset includes the 5090 startup settings:
 | `RTC_STRIDE1=1` | Enable the server side of the client's `--kv-scheme stride1` |
 | Quantization flags and `--warmup-mode action_only` | Load the quantized model and warm up the default inference mode |
 
-For the recorded Blackwell environment, the model module applies `_patch_triton_sm120()` **at import, before model compilation**. It changes Triton's architecture string for capability 120 from `sm_120a` to `sm_120`. It is an in-process compatibility patch: it does not edit `site-packages`, and it skips patching when the installed function already returns `sm_120`.
+> **Blackwell patch:** `_patch_triton_sm120()` runs on model import, before compilation. It changes `sm_120a` to `sm_120` in-process, skips an already-correct installation, and does not edit `site-packages`.
 
 If diagnosing a compilation failure, check the same process before and after importing the model module. This imports code without loading checkpoint weights:
 
@@ -146,7 +150,7 @@ assert tc.sm_arch_from_capability(120) == "sm_120"
 PY
 ```
 
-An `sm_120a` result **before** the model import does not mean the project patch failed. Editing Triton's installed source makes an environment-wide change and is not required for the normal server launch above.
+> Check the **after-import** result. No manual edit to Triton is required.
 
 - **5090 compilation segfault:** use the launcher so the stack limit is set, and check the import-time patch above. Upgrading Torch alone did not resolve the recorded failure. Leave repeated timed `faulthandler` stack dumps disabled during deep cold compilation.
 - **Cold start appears stuck:** VAE/DiT compilation can take substantial time. Reuse the compile cache for subsequent starts; select a fresh cache directory after changing Torch/Triton or graph settings.

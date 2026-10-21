@@ -1,8 +1,8 @@
 # Environments
 
-Use separate environments for H100 training and RTX 5090 deployment. The versions below reproduce the selected project environment notes; installation and GPU execution on a new machine still require verification. Run commands from the repository root.
+Use separate environments for H100 training and RTX 5090 deployment. Run commands from the repository root.
 
-The `.[train]` and `.[deploy]` install commands select the training and deployment dependency groups in `pyproject.toml`; `.[deploy]` includes `torchao==0.17.0`.
+> `.[train]` and `.[deploy]` select the corresponding dependencies in `pyproject.toml`.
 
 ## H100 training
 
@@ -17,7 +17,9 @@ python -m pip install torchao==0.17.0
 python -m pip check
 ```
 
-The training extra pins Torch 2.8.0 and torchvision 0.23.0. torchao is included for quantization experiments on H100. Install the conda build toolchain before pip Torch to avoid a later conda solve changing it. Compile FlashAttention on a host with sufficient CPU/RAM, following your scheduler's resource policy.
+> **Installation notes**
+> - Training uses Torch 2.8.0 / torchvision 0.23.0; torchao supports H100 quantization experiments.
+> - Install the optional conda toolchain **before** pip Torch. FlashAttention compilation needs sufficient CPU/RAM.
 
 ## RTX 5090 / Blackwell deployment
 
@@ -35,9 +37,9 @@ FLASH_ATTENTION_FORCE_BUILD=TRUE MAX_JOBS=4 NVCC_THREADS=2 \
 python -m pip check
 ```
 
-The recorded stack is Python 3.11, Torch 2.11.0+cu128, Triton 3.6.0, torchao 0.17.0 and FlashAttention 2.8.3.post1. The deploy extra does not impose the training Torch 2.8 pin.
+> **Deployment stack:** Python 3.11 · Torch 2.11.0+cu128 · Triton 3.6.0 · torchao 0.17.0 · FlashAttention 2.8.3.post1.
 
-The robot client additionally needs the SONIC control/encoder stack. Installation and service setup are tracked in the [hardware guide](HARDWARE.md#robot-services), with details to be completed by the deployment team.
+> **Robot client:** the external SONIC control/encoder stack is also required; setup is pending in the [hardware guide](HARDWARE.md#robot-services).
 
 ## Base model files
 

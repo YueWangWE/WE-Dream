@@ -6,7 +6,7 @@ Use the [training environment](ENVIRONMENT.md) and [processed EgoDex/EgoVerse da
 
 ## Launch
 
-The scripts default to **4 nodes × 8 GPUs, with FSDP2**, optimized for faster multi-node training. This is a configurable default; the optimization settings below are configured for this allocation.
+> The scripts default to **4 nodes × 8 GPUs, with FSDP2**, optimized for faster multi-node training. This is a configurable default; the optimization settings below are configured for this allocation.
 
 | Script | Target |
 |---|---|
@@ -62,9 +62,9 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 | `PYTORCH_CUDA_ALLOC_CONF` | `garbage_collection_threshold:0.8` | CUDA allocator options; avoid `expandable_segments` with compiled FSDP2 attention |
 | `REPORT_TO` / `WANDB_MODE` | `none` / `disabled` | Logging; use `wandb` with `online` or `offline` to enable W&B |
 
-Slurm launches one worker group per node automatically. Without Slurm, use `bash` on every node with the same `NNODES`, `GPUS_PER_NODE`, `MASTER_ADDR` and `MASTER_PORT`, and a different `NODE_RANK`.
+> **Without Slurm:** run the script with `bash` on each node. Share `NNODES`, `GPUS_PER_NODE`, `MASTER_ADDR` and `MASTER_PORT`; assign each node a distinct `NODE_RANK`.
 
-For single-node training, select `--backend zero3`; compiled FSDP2 may run out of GPU memory. Changing the node count does not automatically switch the backend. G1 finetuning defaults to single-node ZeRO-3.
+> For single-node training, select `--backend zero3`; compiled FSDP2 may run out of GPU memory. Changing the node count does not automatically switch the backend. G1 finetuning defaults to single-node ZeRO-3.
 
 ### Data and model paths
 
@@ -82,11 +82,14 @@ For single-node training, select `--backend zero3`; compiled FSDP2 may run out o
 | `PRETRAINED_MODEL_PATH` | Unset | Optional WE-Dream safetensors checkpoint |
 | `OUTPUT_DIR` | `checkpoints/we-dream-latent`, `checkpoints/we-dream-hand`, or `checkpoints/we-dream-actionfree` | Recipe output directory |
 
-**Weight loading:** without `PRETRAINED_MODEL_PATH`, load the Wan components and initialize the new state/action layers with their built-in initialization. When set, load the matching WE-Dream checkpoint tensors; layers with different shapes keep their initial values. The Wan component files and tokenizer remain required during model construction. An existing checkpoint in `OUTPUT_DIR` resumes that run, including its optimizer and scheduler.
+> **Weight loading**
+> - Unset `PRETRAINED_MODEL_PATH`: Wan initialization plus new state/action layers.
+> - Set it: load matching WE-Dream weights; shape-mismatched layers retain their initialization. Wan components and the tokenizer are still needed during construction.
+> - An existing checkpoint in `OUTPUT_DIR` resumes its optimizer and scheduler too.
 
 ## Recipe parameters
 
-Each row gives two ways to set the same parameter: for example, `LEARNING_RATE=1e-5` before `sbatch`, or `learning_rate=1e-5` after the script. Use either; if both are supplied, the Hydra value takes precedence.
+> Each row gives two ways to set the same parameter: for example, `LEARNING_RATE=1e-5` before `sbatch`, or `learning_rate=1e-5` after the script. Use either; if both are supplied, the Hydra value takes precedence.
 
 | Environment variable | Hydra key | Default | Meaning |
 |---|---|---|---|
@@ -102,7 +105,7 @@ Each row gives two ways to set the same parameter: for example, `LEARNING_RATE=1
 | `MAX_ACTION_DIM` | `max_action_dim` | Latent/action-free: `32`; hand: `48` | Action dimension |
 | `ACTION_ATTEND_VIDEO_RATIO` | `++action_head_cfg.config.action_attend_video_ratio` | `0.5` | Probability of enabling action-to-noisy-video attention on a training forward pass (`0`–`1`) |
 
-Global batch = nodes × GPUs per node × batch per GPU × gradient accumulation; the default is **128**.
+> Global batch = nodes × GPUs per node × batch per GPU × gradient accumulation; the default is **128**.
 
 Other recipe settings can be overridden with the Hydra keys below:
 
@@ -128,8 +131,8 @@ Other recipe settings can be overridden with the Hydra keys below:
 | `training_patches.compile_attention` | FSDP2: `true`; ZeRO-3: `false` | Compile the attention path |
 | `training_patches.compile_mode` | FSDP2: `reduce-overhead`; ZeRO-3: `default` | Compilation mode |
 
-The three dataset roots use `dataset_weight=1.0` with length-based balancing. Action-free training reads the latent datasets' video/language fields and disables action supervision. Language dropout is zero.
+> The three dataset roots use `dataset_weight=1.0` with length-based balancing. Action-free training reads the latent datasets' video/language fields and disables action supervision. Language dropout is zero.
 
-**Normalization statistics:** all three recipes use `use_global_metadata=false`. EgoDex, EgoVerse 360p and EgoVerse 480p have distinct `embodiment_tag` values, so each uses its own normalization bounds. Roots with the same tag share merged bounds. `true` instead loads per-tag presets from `groot/vla/data/metadata/<tag>/<metadata_version>/`; these presets are not included in this release.
+> **Statistics:** `use_global_metadata=false` reads each dataset's metadata. EgoDex, EgoVerse 360p and 480p have distinct tags and separate bounds; same-tag roots share merged bounds. `true` requires per-tag presets under `groot/vla/data/metadata/`, which are not included.
 
 > **Scaling up:** For larger datasets and more nodes (e.g., 19 × 8 GPUs, global batch 608), start from `LEARNING_RATE=6e-5`, `dataset_shard_sampling_rate=0.05`, and `training_patches.compile_attention=false`. If communication memory is limiting, also try `NCCL_ALGO=Ring` and `NCCL_BUFFSIZE=1048576` (1 MiB); throughput depends on hardware. Keep `num_steps_per_shard=10000`.

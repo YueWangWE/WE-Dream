@@ -16,11 +16,14 @@
 
 <span style="color:red">🔴 TODO — deployment team: complete the [hardware guide](HARDWARE.md), including camera, measured-state, SONIC/WBC, encoder and neck-motor startup commands, installation/version requirements, topic formats and stop procedure.</span>
 
+- [ ] Complete the SONIC setup in the [hardware guide](HARDWARE.md#robot-services): repository link, version, installation commands, and how to obtain `encoder_client` and `model_encoder.onnx`.
+- [ ] Document G1 data collection in the [finetuning guide](G1_FINETUNE.md#convert-selected-training-recordings): recording tools and commands, synchronized `data.json` / `color/` output, and how `actions.token` is generated with the matching SONIC encoder.
 - [ ] Resolve the [camera preprocessing difference](#camera-preprocessing-alignment) against the actual training data and final robot stack.
 - [ ] Verify the final camera choice and multipart wire format. Current neck mode consumes the ZED ego stream via a four-part camera response; the old guide's RealSense/TODO description is stale.
 - [ ] Verify neck state and command channels: current code reads measured `[yaw,pitch]` on port 5560 and sends commands on a separate 5570 publisher. The old guide says commands are not published and mentions a WBC fallback field; that no longer matches code.
 - [ ] Confirm Pico/SlimeVR action signs, radian units, state/action order, dataset time alignment and the motor-side sign settings. The paper's prose order “pitch/yaw” must not override code's serialized `[yaw,pitch]` order without checking.
 - [ ] Check control-rate adaptation: the policy actions are 30 Hz; the downstream SONIC/WBC execution rate and interpolation are supplied by the deployment stack.
+- [ ] Verify the real capture timestamps and frame rate of the selected G1 recordings. Historical notes mention a 15 Hz recording/playback mismatch; the current converter generates timestamps from `--fps` and does not resample recordings. Confirm that the released 30 Hz data actually has synchronized 30 Hz images, measured states and targets.
 
 ### Camera preprocessing alignment
 
@@ -32,7 +35,7 @@
 | RTC client, neck enabled | Resizes the full image to 672×384, stretching it vertically without adding a border. | [`_capture_sample`](../scripts/serve/g1_sonic_client_rtc.py) |
 | Ordinary client | Converts BGR to RGB and forwards the camera frame without this padding or resize. | [`g1_sonic_client.py`](../scripts/serve/g1_sonic_client.py) |
 
-The configured model input is **320×176**. Matching this final size does not make padding and stretching equivalent: image content occupies different positions and proportions. The paper's model-resolution value does not need to change because of this discrepancy. Its effect on policy behavior has not been measured.
+> The configured model input is **320×176**. Matching this final size does not make padding and stretching equivalent: image content occupies different positions and proportions. The paper's model-resolution value does not need to change because of this discrepancy. Its effect on policy behavior has not been measured.
 
 - [ ] Confirm the actual camera-service output size and preprocessing, the converter used for the final training dataset, and the client versions used for each released G1 checkpoint. The code paths above do not by themselves establish which path the final robot experiments used.
 - [ ] Replay the same saved source frames through the training transform and both serving paths. Compare the final 320×176 model inputs, including image geometry, crop, black border and interpolation.
@@ -51,14 +54,16 @@ The configured model input is **320×176**. Matching this final size does not ma
 
 ## Validation performed during preparation
 
-- Eight recipe/backend combinations compose successfully; the real training module's configuration preview loads.
-- The four standalone training scripts preserve the recipe arguments, with one argument per line. Both backend configurations and a simulated Slurm spool-copy/self-launch pass. Runtime patch options use `training_patches`; compiler caches use a node-local `WE_DREAM_CACHE_DIR`.
+- Ten recipe/backend combinations compose successfully (five standalone launchers × two backends); the real training module's configuration preview loads.
+- The five standalone training scripts preserve the recipe arguments, with one argument per line. Both backend configurations and a simulated Slurm spool-copy/self-launch pass. Runtime patch options use `training_patches`; compiler caches use a node-local `WE_DREAM_CACHE_DIR`.
 - On H100s, the hand, latent-action and action-free scripts completed short FSDP2 training checks with finite loss and gradient norms, using real dataset samples and the default model/sampling settings.
 - H100 hand pretraining passed a short ZeRO-3 training check. Compiled FSDP2 can run out of memory with limited GPU resources; see the backend guidance in [Pretraining](PRETRAIN.md).
 - FSDP2 logs materialize the global gradient norm before printing it. Numerical checks confirm unchanged gradient clipping and consistent norm logging across processes.
-- Hand-label checks confirm the six wrist correction matrices, zero-preserving rotations and camera-frame, component-wise `>2.0 m` outlier rule. The current action transform retains zero-filled labels in the loss mask.
+- Hand-label checks confirm the six wrist correction matrices, zero-preserving rotations and EgoVerse head/device-frame, component-wise `>2.0 m` outlier rule. The current action transform retains zero-filled labels in the loss mask.
 - All 11 model YAML class targets import under the renamed namespace; missing optional Transformer Engine falls back to FA2.
 - CPU integration checks exercise synthetic G1 parquet/video/metadata alignment, episode shuffle/merge, LAM pair loading/encoding, RTC action-only requests and DCP export including normalization metadata.
+- The 8-D `example_embodiment` passes CPU checks for GEAR conversion, the actual sharded reader and transforms, prompt routing, normalization/inverse normalization, relative-action block references, and a small instance of the production state/action projections with backward and optimizer steps. Full-model GPU finetuning on this embodiment remains unverified.
+- Custom-data regression checks cover nonzero episode IDs after splitting, partial step filters, distinct anchor streams for a small corpus, conversion overwrite/path safeguards, state overflow rejection with zero-padding/masks preserved in training and evaluation, and single-file/sharded warm starts from 1-D/32-D to 8-D/8-D. The example's validator rejects short episodes and within-episode instruction changes unsupported by its inherited sampling contract.
 - With the real `LAM_400k.ckpt`, the minimal example and original extraction wrapper produced identical float32 outputs on the same three input pairs (one each from EgoDex and EgoVerse 360p/480p). The documented example CLI also ran successfully on a real pair, using CPU.
 - Re-extracted three adjacent pairs from one processed EgoDex episode: maximum absolute difference from stored labels was `2.66e-6`. Re-extracted three pairs each from processed EgoVerse 360p/480p MP4s: maximum differences were `0.167`/`0.267`. Their labels were extracted before lossy MP4 encoding; the original zarr path is unavailable for a comparison using the original frames, so exact label reproduction has not been verified for EgoVerse. These are small sample checks, not dataset-wide validation.
 - The six processed EgoDex/EgoVerse datasets match their ModelScope releases across all 1,525,629 training files, including metadata, parquet and video contents. Repository renaming and layout cleanup preserve every payload hash. Downloads pin the verified revisions; real archive and loose-file downloads, extraction and resume checks pass. G1 format/reader validation remains a sample check.
@@ -68,4 +73,4 @@ The configured model input is **320×176**. Matching this final size does not ma
 - Ordinary/RTC client and open-loop help commands load; ordinary server help loads. Package wheel includes the YAML/ZeRO configuration files and excludes the local baseline.
 - Public-source private-path/credential-pattern scan and documentation link checks pass.
 
-The independent release checkout contains no real datasets or model weights. Long training runs, a complete checkpoint save/resume/export cycle, real checkpoint replay, a fresh installation on RTX 5090 and robot operation remain to be validated. Short training checks do not establish convergence.
+> The independent release checkout contains no real datasets or model weights. Long training runs, a complete checkpoint save/resume/export cycle, real checkpoint replay, a fresh installation on RTX 5090 and robot operation remain to be validated. Short training checks do not establish convergence.

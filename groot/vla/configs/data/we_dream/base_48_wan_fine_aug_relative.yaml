@@ -661,6 +661,77 @@ transform_g1_sonic_neck:
     - ${model_specific_transform}
 
 ################################################################################
+# example_embodiment: one front camera, 7 arm joints + gripper, 8-D state/action.
+################################################################################
+
+modality_config_example_embodiment:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys:
+      - video.front
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - state.joint_position
+      - state.gripper_width
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys:
+      - action.joint_position
+      - action.gripper_width
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - annotation.task
+
+transform_example_embodiment:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    # Video transforms
+    - <<: *totensor_cfg
+      apply_to: ${modality_config_example_embodiment.video.modality_keys}
+    - <<: *crop_cfg
+      apply_to: ${modality_config_example_embodiment.video.modality_keys}
+    - <<: *resize_cfg
+      apply_to: ${modality_config_example_embodiment.video.modality_keys}
+    - <<: *color_jitter_cfg
+      apply_to: ${modality_config_example_embodiment.video.modality_keys}
+    - <<: *to_numpy_cfg
+      apply_to: ${modality_config_example_embodiment.video.modality_keys}
+
+    # State transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_example_embodiment.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_example_embodiment.state.modality_keys}
+      normalization_modes:
+        state.joint_position: q99
+        state.gripper_width: q99
+
+    # Action transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_example_embodiment.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_example_embodiment.action.modality_keys}
+      normalization_modes:
+        action.joint_position: q99
+        action.gripper_width: q99
+
+    # ConcatTransform
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order: ${modality_config_example_embodiment.video.modality_keys}
+      state_concat_order: ${modality_config_example_embodiment.state.modality_keys}
+      action_concat_order: ${modality_config_example_embodiment.action.modality_keys}
+
+    # Model-specific transform
+    - ${model_specific_transform}
+
+################################################################################
 # dream (Latent pretrain: state 1 dim, action 32 dim LAM latent, 1 view)
 ################################################################################
 
@@ -799,6 +870,7 @@ transform_hand_pretrain:
 ################################################################################
 
 modality_configs:
+  example_embodiment: ${modality_config_example_embodiment}
   oxe_droid: ${modality_config_oxe_droid}
   agibot: ${modality_config_agibot}
   yam: ${modality_config_yam}
@@ -821,6 +893,7 @@ modality_configs:
 ################################################################################
 
 transforms:
+  example_embodiment: ${transform_example_embodiment}
   oxe_droid: ${transform_oxe_droid}
   agibot: ${transform_agibot}
   yam: ${transform_yam}
@@ -843,6 +916,7 @@ transforms:
 ################################################################################
 
 metadata_versions:
+  example_embodiment: '0221'
   oxe_droid: '0221'
   agibot: '0221'
   yam: '0221'
@@ -865,6 +939,7 @@ metadata_versions:
 ################################################################################
 
 fps:
+  example_embodiment: 30
   yam: 30
   real_teleop_g1: 30
   g1_head_single: 30

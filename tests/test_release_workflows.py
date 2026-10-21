@@ -29,7 +29,7 @@ class EntrypointTests(unittest.TestCase):
                          'div': lambda a,b:a/b, 'intdiv':lambda a,b:a//b,
                          'ifelse': lambda c,a,b='':a if c else b}.items():
             OmegaConf.register_new_resolver(name, fn, replace=True)
-        for script in ('pretrain_hand.sh','pretrain_latent.sh','pretrain_action_free.sh','finetune_g1.sh'):
+        for script in ('pretrain_hand.sh','pretrain_latent.sh','pretrain_action_free.sh','finetune_g1.sh','finetune_example_embodiment.sh'):
             for backend in ('fsdp2','zero3'):
                 with self.subTest(script=script, backend=backend):
                     command = subprocess.check_output(['bash', 'scripts/train/'+script, '--backend', backend], cwd=ROOT,
@@ -40,7 +40,8 @@ class EntrypointTests(unittest.TestCase):
                         cfg=compose(config_name='conf',overrides=overrides)
                     for field in ('training_args','train_dataset','model','data_collator'):
                         OmegaConf.to_container(cfg[field],resolve=True)
-                    g1=script=='finetune_g1.sh'
+                    g1=script.startswith('finetune_')
+                    example=script=='finetune_example_embodiment.sh'
                     self.assertEqual(cfg.training_args.learning_rate,1e-5 if g1 else 3e-5)
                     self.assertEqual(cfg.training_args.warmup_ratio,0.05 if g1 else 0.03)
                     self.assertEqual(cfg.training_args.weight_decay,1e-5 if g1 else 0.01)
@@ -50,19 +51,19 @@ class EntrypointTests(unittest.TestCase):
                     self.assertEqual(cfg.training_patches.compile_attention,backend=='fsdp2')
                     self.assertEqual(cfg.training_patches.compile_mode,'reduce-overhead' if backend=='fsdp2' else 'default')
                     self.assertEqual(cfg.training_args.deepspeed,'groot/vla/configs/deepspeed/zero3.json' if backend=='zero3' else '')
-                    self.assertEqual(cfg.max_state_dim,45 if g1 else 1)
-                    self.assertEqual(cfg.max_action_dim,80 if g1 else 48 if 'hand' in script else 32)
+                    self.assertEqual(cfg.max_state_dim,8 if example else 45 if g1 else 1)
+                    self.assertEqual(cfg.max_action_dim,8 if example else 80 if g1 else 48 if 'hand' in script else 32)
                     self.assertEqual(cfg.action_free,script=='pretrain_action_free.sh')
                     self.assertEqual(cfg.train_architecture,'full')
 
     def test_training_backend_defaults_and_validation(self):
         env = dict(os.environ, DRY_RUN='1')
         env.pop('BACKEND', None)
-        for script in ('pretrain_hand.sh', 'pretrain_latent.sh', 'pretrain_action_free.sh', 'finetune_g1.sh'):
+        for script in ('pretrain_hand.sh', 'pretrain_latent.sh', 'pretrain_action_free.sh', 'finetune_g1.sh', 'finetune_example_embodiment.sh'):
             command = ['bash', 'scripts/train/' + script]
             with self.subTest(script=script):
                 args = shlex.split(subprocess.check_output(command, cwd=ROOT, env=env, text=True))
-                expected = 'deepspeed' if script == 'finetune_g1.sh' else 'fsdp2'
+                expected = 'deepspeed' if script.startswith('finetune_') else 'fsdp2'
                 self.assertIn('training_backend=' + expected, args)
                 # Explicit CLI selection wins over the environment; Hydra overrides survive.
                 args = shlex.split(subprocess.check_output(command + ['--backend=fsdp2', 'max_steps=7'],
@@ -91,12 +92,12 @@ class EntrypointTests(unittest.TestCase):
             python.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
             srun.chmod(0o755)
             python.chmod(0o755)
-            for script in ('pretrain_hand.sh', 'pretrain_latent.sh', 'pretrain_action_free.sh', 'finetune_g1.sh'):
+            for script in ('pretrain_hand.sh', 'pretrain_latent.sh', 'pretrain_action_free.sh', 'finetune_g1.sh', 'finetune_example_embodiment.sh'):
                 with self.subTest(script=script):
                     spool = scratch / 'slurm_script'
                     spool.write_bytes((ROOT / 'scripts/train' / script).read_bytes())
                     self.assertNotIn('_launch.sh', spool.read_text())
-                    g1 = script == 'finetune_g1.sh'
+                    g1 = script.startswith('finetune_')
                     backend = 'fsdp2' if g1 else 'zero3'
                     rank = '0' if g1 else '2'
                     env = {k: v for k, v in os.environ.items() if not k.startswith('SLURM_')}
