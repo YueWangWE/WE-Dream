@@ -33,7 +33,7 @@ TODO: Add the project introduction.
 | Pretraining | [2. Reproduce pretraining](#2-reproduce-pretraining) · [Processed datasets](docs/DATA.md) · [Training guide](docs/PRETRAIN.md) |
 | Robot finetuning | [3. Finetune on G1 data](#3-finetune-on-g1-data) · [Finetuning guide](docs/G1_FINETUNE.md) · [New embodiment](docs/NEW_EMBODIMENT.md) |
 | Model and action representations | [Model and routed attention](docs/MODEL.md) · [Hand-action definition](docs/HAND_ACTION.md) · [Minimal LAM example](docs/LATENT_ACTION.md) |
-| Evaluation and deployment | [4. Run a G1 policy](#4-run-a-g1-policy) · [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [Hardware and services](docs/HARDWARE.md) |
+| Evaluation and deployment | [4. Run a G1 policy](#4-run-a-g1-policy) · [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [SONIC robot stack](docs/SONIC.md) · [Hardware](docs/HARDWARE.md) |
 | Project maintenance | [Development checks](#development-checks) · [Release review](docs/RELEASE_REVIEW.md) · [Acknowledgments](#acknowledgments) · [License and attribution](#license-and-attribution) |
 
 <a id="get-started"></a>
@@ -59,7 +59,7 @@ Choose a [WE-Dream pretrained model](docs/CHECKPOINTS.md#we-dream-pretrained-mod
 
 ### 4. Run a G1 policy
 
-Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-models). For recorded-data evaluation, follow the [open-loop client instructions](docs/DEPLOYMENT.md#open-loop-client-no-robot). For a real robot, complete the [hardware and robot-service setup](docs/HARDWARE.md), then start the [policy server and client](docs/DEPLOYMENT.md). The hardware guide contains placeholders for the deployment team to complete.
+Download one of the [G1 finetuned checkpoints](docs/CHECKPOINTS.md#g1-finetuned-models). For recorded-data evaluation, follow the [open-loop client instructions](docs/DEPLOYMENT.md#open-loop-client-no-robot). For a real robot, set up the [SONIC robot stack](docs/SONIC.md) and [hardware](docs/HARDWARE.md), then start the [policy server and client](docs/DEPLOYMENT.md).
 
 ## Development checks
 

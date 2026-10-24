@@ -1,39 +1,38 @@
-# G1 hardware and robot services
+# G1 hardware
 
-<span style="color:red">🔴 TODO — deployment team: complete and verify this guide with the final hardware revisions, installation steps, service commands, calibration and startup/shutdown sequence.</span>
-
-Policy-server/client commands and model settings are in [Deployment](DEPLOYMENT.md). Install the [deployment environment](ENVIRONMENT.md#rtx-5090--blackwell-deployment) and choose a [G1 policy checkpoint](CHECKPOINTS.md#g1-finetuned-models) first.
+Robot services and their startup order are in [SONIC robot stack](SONIC.md). Policy-server/client commands and model settings are in [Deployment](DEPLOYMENT.md).
 
 ## Hardware configuration
 
-The paper describes the following setup. The deployment team should fill in the installation details for the released system.
+| Component | Configuration |
+|---|---|
+| Robot | Unitree G1, 29 body DOF |
+| Onboard computer | aarch64; runs the camera and neck service |
+| Hands | Two 7-DOF Dex3-1 hands (thumb 3, index 2, middle 2), driven by the [SONIC](https://nvlabs.github.io/GEAR-SONIC/) C++ deploy over Unitree DDS (`rt/dex3/{left,right}/cmd`, `.../state`) |
+| Neck | Two-DOF [TWIST2](https://yanjieze.com/TWIST2/) neck, two Dynamixel X-series motors |
+| Camera | Neck-mounted ZED Mini stereo camera (`pyzed`) |
+| Policy inference | One RTX 5090 (32 GB) |
+| Desktop | Runs the SONIC deploy and the robot client; does not need the RTX 5090 |
+| Network | Wired Ethernet: G1 `192.168.123.164`, desktop `192.168.123.222`. WiFi is needed only for VR teleoperation |
 
-| Component | Paper setup | Details to add |
-|---|---|---|
-| Robot | Unitree G1 | Hardware revision and firmware |
-| Hands | Two 7-DOF Dex3-1 hands | Connections and calibration |
-| Neck | Two-DOF TWIST2 neck | Mounting, motor configuration and zero positions |
-| Camera | Neck-mounted ZED Mini stereo camera | Mounting, camera settings and calibration |
-| Policy inference | One RTX 5090 | Host configuration and robot network topology |
+## Neck
 
-## Robot services
+Constants in `zed_server.py`:
 
-<span style="color:red">🔴 TODO — add exact dependency versions, installation and launch commands for the camera, measured-state, SONIC/WBC, encoder and neck services.</span>
+| Setting | Value |
+|---|---|
+| Serial port / baud | `/dev/ttyUSB0` / 2,000,000 (`sudo chmod 777 /dev/ttyUSB0` after each boot) |
+| Motor IDs | 0 = yaw, 1 = pitch |
+| Resolution | 4096 ticks per revolution |
+| Zero position | yaw 1897 ticks, pitch 3275 ticks |
+| Limits | yaw ±60°, pitch ±45° (clamped) |
+| Control | 50 Hz, low-pass alpha 0.3 |
+| Command-to-motor sign | yaw +1, pitch −1 |
 
-The current client code expects:
+The measured angles on port 5560 are in the motor frame, so measured pitch has the opposite sign of the commanded pitch. This matches the recorded training data.
 
-- An external SONIC stack with `gear_sonic.utils.teleop.zmq.zmq_planner_sender` and `encoder_client`. Set `SONIC_ROOT=external/sonic`; `SONIC_ENCODER_MODEL` overrides the relative encoder asset path.
-- A neck-mounted ZED camera service, returning a four-part ZMQ response; the client consumes the first RGB image. The camera program is not bundled.
-- WBC measured-state service (body qpos and hands) and a SONIC/WBC action consumer using Protocol v4.
-- Measured neck `[yaw,pitch]` on port 5560 and a separate neck command subscriber on port 5570. Do not run another publisher bound to the same command port.
+## Camera
 
-> **Status:** interfaces above reflect the code; the deployment team must still supply and verify the service installation and startup commands.
+`zed_server.py` defaults: VGA resolution (672×376 per eye), 30 FPS, depth off, JPEG quality 80 (RGB) and 60 (stereo). The policy uses the left RGB image.
 
-## Integration details to complete
-
-- [ ] Document service hosts, ports, topics and message layouts, with a minimal connectivity check.
-- [ ] Specify body/hand/neck units, signs, calibration and control timing.
-- [ ] Document service startup order, healthy-status checks and shutdown procedure.
-- [ ] Resolve the [camera preprocessing checklist](RELEASE_REVIEW.md#camera-preprocessing-alignment): verify the actual training/deployment paths, compare their final model inputs and document the agreed convention here.
-
-The remaining cross-team checks are tracked in [Release review](RELEASE_REVIEW.md#deployment-team-checks).
+> **Preprocessing check:** the G1 training videos store the 672×376 image with 8 black rows padded at the bottom (672×384, from `convert_g1_sonic_to_lerobot.py`). Track the deployment-side handling in the [camera preprocessing checklist](RELEASE_REVIEW.md#camera-preprocessing-alignment).

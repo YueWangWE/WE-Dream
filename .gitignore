@@ -7,7 +7,6 @@
 /cache/
 /wandb/
 /slurm-*.out
-/external/sonic/
 .env
 .env.*
 *.pem

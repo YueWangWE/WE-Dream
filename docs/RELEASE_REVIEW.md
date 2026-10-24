@@ -14,13 +14,13 @@
 
 ## Deployment-team checks
 
-<span style="color:red">🔴 TODO — deployment team: complete the [hardware guide](HARDWARE.md), including camera, measured-state, SONIC/WBC, encoder and neck-motor startup commands, installation/version requirements, topic formats and stop procedure.</span>
+<span style="color:red">🔴 TODO — deployment team: verify the [SONIC robot stack](SONIC.md) startup and stop sequence on the robot.</span>
 
-- [ ] Complete the SONIC setup in the [hardware guide](HARDWARE.md#robot-services): repository link, version, installation commands, and how to obtain `encoder_client` and `model_encoder.onnx`.
+- [x] Complete the SONIC setup: [SONIC robot stack](SONIC.md) gives the repository, pinned commit, installation and model download. `encoder_client.py` is now bundled in `scripts/serve/`; `model_encoder.onnx` comes from `download_from_hf.py`.
 - [ ] Document G1 data collection in the [finetuning guide](G1_FINETUNE.md#convert-selected-training-recordings): recording tools and commands, synchronized `data.json` / `color/` output, and how `actions.token` is generated with the matching SONIC encoder.
 - [ ] Resolve the [camera preprocessing difference](#camera-preprocessing-alignment) against the actual training data and final robot stack.
-- [ ] Verify the final camera choice and multipart wire format. Current neck mode consumes the ZED ego stream via a four-part camera response; the old guide's RealSense/TODO description is stale.
-- [ ] Verify neck state and command channels: current code reads measured `[yaw,pitch]` on port 5560 and sends commands on a separate 5570 publisher. The old guide says commands are not published and mentions a WBC fallback field; that no longer matches code.
+- [x] Verify the final camera choice and multipart wire format. The SONIC `zed_server.py` replies `[rgb_jpeg, stereo_jpeg]` on 5558; the client pads missing parts and decodes only part 0, so the two-part reply works unchanged.
+- [x] Verify neck state and command channels: the client reads measured `[yaw,pitch]` on 5560 and publishes commands on 5570. In the G1 training data, `state.neck` pitch has the opposite sign of `action.neck` pitch (per-episode correlation −0.96; yaw +0.90), matching the motor-frame 5560 stream, so no client sign flip is needed.
 - [ ] Confirm Pico/SlimeVR action signs, radian units, state/action order, dataset time alignment and the motor-side sign settings. The paper's prose order “pitch/yaw” must not override code's serialized `[yaw,pitch]` order without checking.
 - [ ] Check control-rate adaptation: the policy actions are 30 Hz; the downstream SONIC/WBC execution rate and interpolation are supplied by the deployment stack.
 - [ ] Verify the real capture timestamps and frame rate of the selected G1 recordings. Historical notes mention a 15 Hz recording/playback mismatch; the current converter generates timestamps from `--fps` and does not resample recordings. Confirm that the released 30 Hz data actually has synchronized 30 Hz images, measured states and targets.
@@ -31,7 +31,7 @@
 
 | Path | Current behavior for a 672×376 ZED frame | Code |
 |---|---|---|
-| G1 data conversion | Adds 8 black rows at the bottom to produce 672×384; preserves the original image geometry before video encoding. | [`_pad_to_macro_block`](../scripts/data/convert_g1_sonic_to_lerobot.py) |
+| G1 data conversion | Adds 8 black rows at the bottom to produce 672×384; preserves the original image geometry before video encoding. Confirmed in the local G1 training videos: the last 8 rows are black. | [`_pad_to_macro_block`](../scripts/data/convert_g1_sonic_to_lerobot.py) |
 | RTC client, neck enabled | Resizes the full image to 672×384, stretching it vertically without adding a border. | [`_capture_sample`](../scripts/serve/g1_sonic_client_rtc.py) |
 | Ordinary client | Converts BGR to RGB and forwards the camera frame without this padding or resize. | [`g1_sonic_client.py`](../scripts/serve/g1_sonic_client.py) |
 

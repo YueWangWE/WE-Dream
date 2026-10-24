@@ -2,7 +2,7 @@
 
 > **Default:** one RTX 5090 · RTC + FP8 · neck enabled · stride1 · 45-D state / 80-D action.
 
-Install the [deployment environment](ENVIRONMENT.md), download a [G1 checkpoint](CHECKPOINTS.md#g1-finetuned-models), and run server/client in separate terminals from the repository root. Examples use `checkpoints/we-dream-g1-latent-2kh`; real-robot use also needs the [hardware services](HARDWARE.md).
+Install the [deployment environment](ENVIRONMENT.md), download a [G1 checkpoint](CHECKPOINTS.md#g1-finetuned-models), and run server/client in separate terminals from the repository root. Examples use `checkpoints/we-dream-g1-latent-2kh`; real-robot use also needs the [SONIC robot stack](SONIC.md).
 
 ## 1. RTC + quantization (default)
 
@@ -157,6 +157,6 @@ PY
 - **CUDA OOM on 5090:** use the complete action-only quantized preset. Loading must quantize blockwise; loading the full BF16 model first does not fit. Joint inference and diagnostic video dumps require additional memory.
 - **Extension import failures:** follow the [environment installation troubleshooting](ENVIRONMENT.md#installation-troubleshooting).
 
-## Robot services — deployment-team TODO
+## Robot services
 
-Hardware configuration, external services and robot bring-up instructions are maintained in [Hardware](HARDWARE.md). The deployment team must complete the marked sections there, including the camera preprocessing check.
+SONIC installation, robot services, ports and the start/stop sequence are in [SONIC robot stack](SONIC.md); hardware details are in [Hardware](HARDWARE.md).

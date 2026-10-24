@@ -92,6 +92,7 @@ from g1_sonic_client import (
     fsq_quantize,
     _mujoco29_to_isaaclab29,
     ENCODER_MODEL,
+    ENCODER_VERSION,
     CAMERA_KEY,
     FREQ_POLICY,
     ACTION_HORIZON,
@@ -216,7 +217,7 @@ class RTCTokenPolicyClient:
         self._encoder = None
         if _ENCODER_AVAILABLE:
             try:
-                self._encoder = EncoderClient(ENCODER_MODEL, mode=0)
+                self._encoder = EncoderClient(ENCODER_MODEL, mode=0, version=ENCODER_VERSION)
             except Exception as e:
                 print(f"[RTC] encoder unavailable ({e}); freeze will repeat last action")
 
