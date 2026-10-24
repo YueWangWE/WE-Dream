@@ -18,7 +18,7 @@ The server preset expands to:
 ulimit -s 1048576
 export TORCHINDUCTOR_CACHE_DIR=cache/inductor/rtc-fp8-step4
 CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
-python -m torch.distributed.run --standalone --nproc_per_node=1 \
+python -m torch.distributed.run --standalone --nproc_per_node=1 --local-addr 127.0.0.1 \
   scripts/serve/g1_sonic_server_rtc.py \
   --host 127.0.0.1 --port 5000 --include-neck \
   --model-path checkpoints/we-dream-g1-latent-2kh \
