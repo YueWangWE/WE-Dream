@@ -65,22 +65,32 @@ function httpsURL(value, label) {
 function contributors(html) {
   const list = classElement(html, 'ul', 'author-list');
   const pattern = new RegExp(`<(a|span)\\b(${attributesPattern})>([\\s\\S]*?)<\\/\\1\\s*>`, 'gi');
-  const people = [];
-  for (const match of list.matchAll(pattern)) {
-    const attrs = attributes(match[2]);
-    if (!(attrs.class || '').split(/\s+/).includes('author-name')) continue;
-    const name = textContent(match[3]);
+  const people = [], coFirst = [], leads = [];
+  for (const item of list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li\s*>/gi)) {
+    const matches = [...item[1].matchAll(pattern)].filter(match =>
+      (attributes(match[2]).class || '').split(/\s+/).includes('author-name'));
+    if (matches.length !== 1) throw new Error('Each visible contributor must have exactly one name.');
+    const match = matches[0], attrs = attributes(match[2]), name = textContent(match[3]);
     if (!name) throw new Error('An author-name element is empty.');
     const person = { '@type': 'Person', name };
     if (match[1].toLowerCase() === 'a' && attrs.href) {
       person.url = httpsURL(attrs.href, `${name}'s visible profile link`).href;
     }
+    const roles = [];
+    if (/class="author-mark mark-equal"/.test(item[1])) { coFirst.push(name); roles.push('Co-first author'); }
+    if (/class="author-mark mark-lead"/.test(item[1])) { leads.push(name); roles.push('Project lead'); }
+    if (/class="author-mark mark-corresponding"/.test(item[1])) roles.push('Corresponding author');
+    if (roles.length) person.description = `${roles.join('; ')} of WE-Dream.`;
     people.push(person);
   }
   if (!people.length || new Set(people.map(person => person.name)).size !== people.length) {
     throw new Error('The visible author list must contain distinct, nonempty names.');
   }
-  return people;
+  const creditText = [
+    coFirst.length ? `Co-first authors: ${coFirst.join(', ')}.` : '',
+    leads.length ? `Project lead: ${leads.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+  return { people, creditText };
 }
 
 const escapeAttribute = value => String(value).replace(/[&<>"']/g, character => ({
@@ -116,13 +126,16 @@ function metadataBlock(html, config) {
   const description = tldr.replace(/^TL\s*;\s*DR\s*[:—–-]?\s*/i, '').trim();
   if (!paperTitle || !subtitle || !description) throw new Error('The visible title, subtitle and TL;DR must not be empty.');
   const title = `WE-Dream — ${paperTitle}`;
+  const { people, creditText } = contributors(html);
+  const searchDescription = [description, creditText].filter(Boolean).join(' ');
   const page = {
     '@context': 'https://schema.org', '@type': 'WebPage',
     '@id': `${canonical.href}#webpage`, url: canonical.href,
     name: `WE-Dream: ${paperTitle} ${subtitle}`, description,
     image: { '@type': 'ImageObject', url: imageURL.href, width: image.width, height: image.height, caption: image.alt },
     // These are contributors to the project page, not a scholarly citation's author order.
-    contributor: contributors(html),
+    contributor: people,
+    ...(creditText ? { creditText } : {}),
   };
   const meta = (kind, key, value) => `  <meta ${kind}="${key}" content="${escapeAttribute(value)}">`;
   const json = JSON.stringify(page, null, 2)
@@ -131,7 +144,7 @@ function metadataBlock(html, config) {
   return [
     `  ${startMarker}`,
     `  <title>${escapeAttribute(title)}</title>`,
-    meta('name', 'description', description),
+    meta('name', 'description', searchDescription),
     `  <link rel="canonical" href="${escapeAttribute(canonical.href)}">`,
     meta('property', 'og:type', 'website'),
     meta('property', 'og:site_name', 'WE-Dream'),

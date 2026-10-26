@@ -1,7 +1,7 @@
 import { streamStartCache } from './stream-start-cache.js?v=v38';
 import { streamStartRequest } from './stream-bootstrap.js?v=v38';
 
-// Prefetch compressed startup bytes, never forty video elements. The local
+// Prefetch compressed startup bytes only for exploration intent. The local
 // prefix files are also packaged by Sites, avoiding a second-origin round trip.
 export function createWallStartPrefetch(items, {
   baseUrl = document.baseURI, cache = streamStartCache, requestFor = streamStartRequest,
@@ -47,7 +47,8 @@ export function createWallStartPrefetch(items, {
       if (enabled && !queued) {
         queued = true;
         if (focused >= 0) enqueue(focused, 'selected');
-        requests.forEach((_request, index) => enqueue(index));
+        // Hover, keyboard focus and selection call prime(). An untouched
+        // opening wall must not compete with its previews for forty HD prefixes.
       }
       report();
     },

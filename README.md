@@ -37,9 +37,13 @@ If deliberately preparing an existing sparse checkout for deployment, `git spars
 
 When publication is authorized, configure GitHub Pages to serve the root of the `website` branch (or an equivalent complete deployment artifact). Keep `.nojekyll`. Review the bundled page through a static server at a project subpath such as `/WE-Dream/`, and verify Data videos, ID/L1/L2 navigation and playback, fonts, Method, and Results there. Do not use the source-preview middleware for this production check, because it replaces the bundles with source modules and may conceal missing media. The build command itself never commits, pushes, changes Pages settings, or publishes.
 
+## Opening-wall media loading
+
+The opening wall loads its lightweight previews without prefetching every HD startup fragment. HD prefix warming begins on hover, keyboard focus or selection; full-resolution playback and fallback remain unchanged. This removes 40 speculative requests (5.87 MB for the current wall). A first visit to an unprepared demonstration still needs its HD startup bytes; the lightweight preview remains available during the transition.
+
 ## Search and sharing previews
 
-The build reads the visible title, TL;DR, and linked contributors from `index.html`, then writes canonical, Open Graph, X card, and WebPage structured metadata into the initial HTML. `data/site.json` holds the official page URL and sharing-image settings. This describes the project page, not a scholarly citation; use the manuscript's formal author order when adding a citation later. `node scripts/page-metadata.mjs --check` checks metadata without rebuilding bundles.
+The build reads the visible title, TL;DR, and linked contributors from `index.html`, then writes canonical, Open Graph, X card, and WebPage structured metadata into the initial HTML. `data/site.json` holds the official page URL and sharing-image settings. Search descriptions and structured credit text also reflect the roles marked next to the visible names. This describes the project page, not a scholarly citation; use the manuscript's formal author order when adding a citation later. `node scripts/page-metadata.mjs --check` checks metadata without rebuilding bundles.
 
 The sharing image is a browser render of the current opening screen, using the same title, typography, names, and actual demonstration posters. To refresh it at a release milestone:
 
