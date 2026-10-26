@@ -113,6 +113,7 @@ class WANPolicyHeadConfig(PretrainedConfig):
     init_lora_weights: str = field(default="kaiming", metadata={"help": "LoRA initialization method."})
     train_architecture: str= field(default="lora", metadata={"help": "Train architecture."})
     skip_component_loading: bool = field(default=False, metadata={"help": "Skip loading individual component weights (used when loading from full pretrained model)."})
+    meta_init: bool = field(default=False, metadata={"help": "Skip all weight loading in __init__ (T5/CLIP/VAE included); weights are assigned later from a prequantized snapshot (VLA.from_prequantized)."})
 
     use_gradient_checkpointing: bool = field(default=True, metadata={"help": "Whether to use gradient checkpointing."})
     qformer_cfg: dict = field(default=None, metadata={"help": "Qformer configuration."})
@@ -310,23 +311,24 @@ class WANPolicyHead(ActionHead):
         self.action_horizon = config.action_horizon
         self.num_inference_timesteps = config.num_inference_timesteps
         
-        text_enc_path = ensure_file(
-            self.text_encoder.text_encoder_pretrained_path,
-            "models_t5_umt5-xxl-enc-bf16.pth",
-        )
-        self.text_encoder.load_state_dict(torch.load(text_enc_path, map_location='cpu'))
+        if not config.meta_init:
+            text_enc_path = ensure_file(
+                self.text_encoder.text_encoder_pretrained_path,
+                "models_t5_umt5-xxl-enc-bf16.pth",
+            )
+            self.text_encoder.load_state_dict(torch.load(text_enc_path, map_location='cpu'))
 
-        img_enc_path = ensure_file(
-            self.image_encoder.image_encoder_pretrained_path,
-            "models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
-        )
-        self.image_encoder.model.load_state_dict(torch.load(img_enc_path, map_location='cpu'), strict=False)
+            img_enc_path = ensure_file(
+                self.image_encoder.image_encoder_pretrained_path,
+                "models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
+            )
+            self.image_encoder.model.load_state_dict(torch.load(img_enc_path, map_location='cpu'), strict=False)
 
-        vae_path = ensure_file(
-            self.vae.vae_pretrained_path,
-            "Wan2.1_VAE.pth",
-        )
-        self.vae.model.load_state_dict(torch.load(vae_path, map_location='cpu'))
+            vae_path = ensure_file(
+                self.vae.vae_pretrained_path,
+                "Wan2.1_VAE.pth",
+            )
+            self.vae.model.load_state_dict(torch.load(vae_path, map_location='cpu'))
 
         if not config.skip_component_loading:
             dit_dir = self.model.diffusion_model_pretrained_path

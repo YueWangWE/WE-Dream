@@ -122,6 +122,9 @@ class Args:
     --max-gpu-gb 32 on a bigger card (e.g. 80GB H100) to faithfully simulate a 32GB RTX 5090: if it
     runs without OOM under the cap, it fits a 32GB card. Compatible with cudagraphs (unlike
     expandable_segments). Default None = no cap."""
+    prequant: str | None = None
+    """Prequantized snapshot from scripts/tools/export_prequant.py. Skips the FP32 skeleton, the
+    checkpoint streaming and load-time quantization. The --fp8* flags must match the export."""
 
 
 # ---------- g1_sonic embodiment constants ----------
@@ -850,6 +853,7 @@ def main(args: Args) -> None:
         quantize_text_encoder=quantize_text_encoder,
         quantize_token_embedding=args.fp8_token_embedding,
         quantize_kv_cache=args.fp8_kv_cache,
+        prequant_path=args.prequant,
     )
     logger.info("[mem][rank%d] after model load%s: %s",
                 rank, " + quant" if args.fp8 else "", _gpu_mem_str())
