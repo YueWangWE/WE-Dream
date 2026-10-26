@@ -2527,18 +2527,32 @@ class WANPolicyHead(ActionHead):
         import os
         ENABLE_TENSORRT = os.getenv("ENABLE_TENSORRT", "False").lower() == "true"
         LOAD_TRT_ENGINE = os.getenv("LOAD_TRT_ENGINE", None)
+        REGIONAL_COMPILE = os.getenv("REGIONAL_COMPILE", "False").lower() == "true"
 
         # Torch compile the modules.
         if not ENABLE_TENSORRT:
             print("Torch compiling the Wan, TextEncoder, ImageEncoder, and VAE modules.")
 
-            self.model._forward_blocks = torch.compile(
-                mode="reduce-overhead", fullgraph=True, dynamic=False,
-            )(self.model._forward_blocks)
+            if REGIONAL_COMPILE:
+                # Compile each transformer block instead of the whole stack. The
+                # blocks share one code object, so a new shape re-traces a single
+                # block rather than all of them. The block loops clone each block's
+                # outputs out of cudagraph-owned memory (see _clone_kv_out).
+                print(f"[compile] REGIONAL_COMPILE=1: compiling {len(self.model.blocks)} "
+                      "DiT blocks individually (shared artifact) instead of the full stack")
+                self.model._regional_cudagraph_blocks = True
+                for _block in self.model.blocks:
+                    _block.forward = torch.compile(
+                        mode="reduce-overhead", fullgraph=True, dynamic=False,
+                    )(_block.forward)
+            else:
+                self.model._forward_blocks = torch.compile(
+                    mode="reduce-overhead", fullgraph=True, dynamic=False,
+                )(self.model._forward_blocks)
 
-            self.model._forward_action_only_blocks = torch.compile(
-                mode="reduce-overhead", fullgraph=True, dynamic=False,
-            )(self.model._forward_action_only_blocks)
+                self.model._forward_action_only_blocks = torch.compile(
+                    mode="reduce-overhead", fullgraph=True, dynamic=False,
+                )(self.model._forward_action_only_blocks)
 
             self.text_encoder.forward = torch.compile(
                 mode="reduce-overhead", fullgraph=True, dynamic=False,

@@ -1308,6 +1308,21 @@ class CausalWanAttentionBlock(nn.Module):
         return x, updated_kv_cache
 
 
+def _clone_kv_out(kv):
+    """Copy a block's updated-KV output out of cudagraph-owned memory.
+
+    Under REGIONAL_COMPILE each block is its own reduce-overhead cudagraph whose
+    outputs are overwritten on the block's next replay, while callers keep the
+    updated KV across denoise steps. Handles the bf16 tensor and the fp8
+    (data, scale) tuple layouts.
+    """
+    if isinstance(kv, torch.Tensor):
+        return kv.clone()
+    if isinstance(kv, (tuple, list)):
+        return type(kv)(_clone_kv_out(t) for t in kv)
+    return kv
+
+
 class CausalHead(nn.Module):
 
     def __init__(self, dim, out_dim, patch_size, eps=1e-6):
@@ -1889,6 +1904,9 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 current_start_frame=current_start_frame,
                 action_attend_to_noisy_video=action_attend_to_noisy_video,
             )
+            if getattr(self, "_regional_cudagraph_blocks", False):
+                x = x.clone()
+                updated_kv_cache = _clone_kv_out(updated_kv_cache)
             updated_kv_caches.append(updated_kv_cache)
 
         if action is not None:
@@ -1971,6 +1989,9 @@ class CausalWanModel(ModelMixin, ConfigMixin):
                 current_start_frame=current_start_frame,
                 action_attend_to_noisy_video=False,
             )
+            if getattr(self, "_regional_cudagraph_blocks", False):
+                x = x.clone()
+                updated_kv_cache = _clone_kv_out(updated_kv_cache)
             updated_kv_caches.append(updated_kv_cache)
 
         action_noise_pred = x[:, :action_length]
