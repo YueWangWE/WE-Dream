@@ -17,9 +17,9 @@ node scripts/build-site.mjs --check
 
 The script uses pinned esbuild 0.25.12 through npm's tool cache. Its first run needs access to the npm registry; no project dependency installation or persistent `node_modules` directory is needed. It bundles the application and all literal dynamic imports, including the Method, Data, Results, and vendored HLS modules. The CSS entry order matches the source preview, and font URLs retain their relative `assets/fonts/` paths.
 
-A build writes `app.bundle.<sha256-prefix>.js` and `styles.bundle.<sha256-prefix>.css`, then updates only their two URL attributes in `index.html`. It preserves the embedded hero atlas and all other HTML, leaves media untouched, and keeps historical bundles. Run it after other source edits finish, review the new bundles and the two entry URL changes, and include the generated files with the source changes when publication is authorized.
+A build writes `app.bundle.<sha256-prefix>.js` and `styles.bundle.<sha256-prefix>.css`, then updates their two URL attributes and the managed search/share metadata in `index.html`. It preserves the embedded hero atlas and visible page content, leaves media untouched, and keeps historical bundles. Run it after other source edits finish, review the new bundles, entry URLs, and metadata, and include the generated files with the source changes when publication is authorized.
 
-`--check` compiles into a temporary directory and exits nonzero if the production bundles or their entry URLs are stale. It does not modify website files. This verifies packaging, not the availability of every video or browser playback. Add any new standalone stylesheet to `styleSources` in the build script and to the local source preview's stylesheet list, in the same cascade order.
+`--check` compiles into a temporary directory and exits nonzero if the production bundles, their entry URLs, or page metadata are stale. It does not modify website files. This verifies packaging, not the availability of every video or browser playback. Add any new standalone stylesheet to `styleSources` in the build script and to the local source preview's stylesheet list, in the same cascade order.
 
 ## Preview and deployment
 
@@ -36,6 +36,18 @@ node scripts/build-site.mjs --check
 If deliberately preparing an existing sparse checkout for deployment, `git sparse-checkout disable` materializes the omitted tracked files and can download substantial media. Do this only when a full deployment checkout is needed. Do not publish the current sparse working folder by copying its visible files. Production has no fallback to the original website; all referenced assets must be served from the new site's own checkout.
 
 When publication is authorized, configure GitHub Pages to serve the root of the `website` branch (or an equivalent complete deployment artifact). Keep `.nojekyll`. Review the bundled page through a static server at a project subpath such as `/WE-Dream/`, and verify Data videos, ID/L1/L2 navigation and playback, fonts, Method, and Results there. Do not use the source-preview middleware for this production check, because it replaces the bundles with source modules and may conceal missing media. The build command itself never commits, pushes, changes Pages settings, or publishes.
+
+## Search and sharing previews
+
+The build reads the visible title, TL;DR, and linked contributors from `index.html`, then writes canonical, Open Graph, X card, and WebPage structured metadata into the initial HTML. `data/site.json` holds the official page URL and sharing-image settings. This describes the project page, not a scholarly citation; use the manuscript's formal author order when adding a citation later. `node scripts/page-metadata.mjs --check` checks metadata without rebuilding bundles.
+
+The sharing image is a browser render of the current opening screen, using the same title, typography, names, and actual demonstration posters. To refresh it at a release milestone:
+
+1. Build the page, then run `node scripts/prepare-share-cover.mjs`.
+2. Serve the checkout locally and open `.local-preview/share-cover.html`. Capture a **1600 × 840** viewport after fonts load. The export freezes the real poster wall and excludes playback; it does not introduce generated robot imagery.
+3. Inspect the full image and a small card preview. Save the image under `assets/social/` with a new filename, update `data/site.json` with the correct dimensions and extension, and rebuild.
+
+The export and its source fingerprint are local review files; do not publish `.local-preview/`. Rendering happens only when preparing an updated cover, not on each page visit. A new image filename helps distinguish releases, but platforms control their own preview caches. Test the final public URL on the target platforms after deployment; a local render does not confirm their crawler output.
 
 ## Historical releases
 

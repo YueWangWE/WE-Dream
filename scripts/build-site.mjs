@@ -6,6 +6,7 @@ import { mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderPageMetadata } from './page-metadata.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const esbuildVersion = '0.25.12';
@@ -24,7 +25,7 @@ const styleSources = [
 const hash = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 12);
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
-  console.log('Usage: node scripts/build-site.mjs [--check]\n\nBuild hashed JS/CSS bundles and update their two URLs in index.html.\n--check compiles in a temporary directory and fails if the checked-in build is stale.\nRequires Node.js 18+ and npm; the pinned esbuild is cached by npm.');
+  console.log('Usage: node scripts/build-site.mjs [--check]\n\nBuild hashed JS/CSS bundles and synchronize static page metadata in index.html.\n--check compiles in a temporary directory and fails if the checked-in build is stale.\nRequires Node.js 18+ and npm; the pinned esbuild is cached by npm.');
   process.exit(0);
 }
 if (args.some(arg => arg !== '--check')) {
@@ -61,6 +62,9 @@ function replaceEntry(html, kind, name) {
 async function main() {
   const htmlPath = join(root, 'index.html');
   const originalHTML = await readFile(htmlPath, 'utf8');
+  const siteConfig = JSON.parse(await readFile(join(root, 'data/site.json'), 'utf8'));
+  const metadataHTML = renderPageMetadata(originalHTML, siteConfig);
+  await readFile(join(root, siteConfig.socialImage.path));
   // Validate the entry structure before invoking the bundler.
   replaceEntry(originalHTML, 'js', 'app.bundle.placeholder.js');
   replaceEntry(originalHTML, 'css', 'styles.bundle.placeholder.css');
@@ -110,7 +114,7 @@ async function main() {
       { name: `app.bundle.${hash(js)}.js`, bytes: js, kind: 'js' },
       { name: `styles.bundle.${hash(css)}.css`, bytes: css, kind: 'css' },
     ];
-    let nextHTML = originalHTML;
+    let nextHTML = metadataHTML;
     for (const output of outputs) nextHTML = replaceEntry(nextHTML, output.kind, output.name);
     // Avoid overwriting simultaneous page edits while compiling.
     if (await readFile(htmlPath, 'utf8') !== originalHTML) {
@@ -126,12 +130,12 @@ async function main() {
         if (!existing?.equals(bytes)) fresh = false;
       }
       if (!fresh) {
-        console.error('Production bundles are stale. Run node scripts/build-site.mjs after source edits finish.');
+        console.error('Production bundles or page metadata are stale. Run node scripts/build-site.mjs after source edits finish.');
         console.error(`Expected: ${outputs.map(output => output.name).join(', ')}`);
         process.exitCode = 1;
         return;
       }
-      console.log('Production bundles match the source and index.html.');
+      console.log('Production bundles and metadata match the source and index.html.');
     } else {
       // Write bundles first so index.html never points at a not-yet-written file.
       for (const { name, bytes } of outputs) await writeFile(join(root, name), bytes);
@@ -140,7 +144,7 @@ async function main() {
         await rename(pendingHTML, htmlPath);
       }
       console.log(`Built ${outputs.map(output => output.name).join(' and ')}.`);
-      console.log('Updated only the two entry URLs in index.html; media and historical bundles are unchanged.');
+      console.log('Synchronized entry URLs and page metadata; visible content, media and historical bundles are unchanged.');
     }
     console.log(`Bundled ${Object.keys(jsMeta.inputs).length} JS modules and ${styleSources.length} stylesheets with esbuild ${esbuildVersion}.`);
   } finally {

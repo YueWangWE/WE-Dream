@@ -144,3 +144,9 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
 
 /* Keep the desktop author rows intact just above the mobile breakpoint. */
 @media(min-width:761px) and (max-width:960px){.author-list{font-size:clamp(17.5px,calc(2.44vw - 1px),21px);column-gap:16px}.author-legend{max-width:540px;column-gap:13px}}
+
+/* A concise summary stays with the opening project overview. */
+.hero-tldr{max-width:870px;margin:22px auto 0;color:#38536d;font-size:16px;line-height:1.65;text-wrap:pretty}
+.hero-tldr strong{font-size:13px;font-weight:750;letter-spacing:.065em;color:#5c5684;margin-right:7px;white-space:nowrap}
+@media(min-width:761px){.hero{height:auto;min-height:max(860px,100svh);max-height:none}.hero-content{padding-top:112px;padding-bottom:88px}}
+@media(max-width:760px){.hero-tldr{font-size:15px;line-height:1.65;margin-top:23px;text-align:left;max-width:480px}.hero-tldr strong{font-size:12px}.hero-content{padding-bottom:52px}}
