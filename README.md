@@ -71,7 +71,7 @@ The CPU suite covers recipe configuration, checkpoint target migration/export, G
 
 ## Acknowledgments
 
-We thank WorldEngine for providing resources and Jiawei Yang for discussions on pretraining.
+We thank WorldEngine AI for data resources and technical support, and Jiawei Yang for helpful discussions on pretraining and the manuscript.
 
 <a id="license-and-attribution"></a>
 
