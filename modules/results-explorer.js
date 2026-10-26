@@ -78,18 +78,24 @@ export async function mountResultsExplorer(root) {
 
   function renderScaling(list, animate = true) {
     const hours = getStudy().hours, next = list.map(valueFor);
+    // Share a 40–100% scale across the three overall settings. A per-task
+    // drilldown may extend lower so no measured value is clipped.
+    const minimum = Math.min(...next.filter(Number.isFinite));
+    const yMin = task === 'overall' ? 40 : Math.min(40, Math.floor(minimum / 20) * 20);
+    const ticks = Array.from({ length: (100 - yMin) / 20 + 1 }, (_, i) => yMin + i * 20);
     if (chartKind !== 'scaling') {
       chartKind = 'scaling'; barNodes.clear(); lineValues = null;
-      chart.innerHTML = `<div class="rx-line-plot"><svg role="img" aria-label="${esc(data.metrics[metric].label)} by human-video pretraining hours"><g class="rx-grid">${[0, 25, 50, 75, 100].map(v => `<line class="rx-gridline" data-value="${v}"/><text class="rx-y-label" data-value="${v}" text-anchor="end">${v}%</text>`).join('')}</g><polygon class="rx-area"/><polyline class="rx-line"/>${hours.map((h, i) => `<g class="rx-point" tabindex="0" data-index="${i}"><title></title><circle class="rx-point-ring" r="11"/><circle class="rx-point-core" r="5"/><text class="rx-point-value" text-anchor="middle"/><text class="rx-x-label" text-anchor="middle">${h / 1000}k hours</text></g>`).join('')}</svg></div>`;
+      chart.innerHTML = `<div class="rx-line-plot"><svg role="img" aria-label="${esc(data.metrics[metric].label)} by human-video pretraining hours"><g class="rx-grid"></g><polygon class="rx-area"/><polyline class="rx-line"/>${hours.map((h, i) => `<g class="rx-point" tabindex="0" data-index="${i}"><title></title><circle class="rx-point-ring" r="11"/><circle class="rx-point-core" r="5"/><text class="rx-point-value" text-anchor="middle"/><text class="rx-x-label" text-anchor="middle">${h / 1000}k hours</text></g>`).join('')}</svg></div>`;
     }
     cancelAnimationFrame(lineFrame);
     const width = Math.max(280, chart.clientWidth), height = width < 520 ? 255 : 290;
     const left = 46, right = 35, top = 35, bottom = 40;
     const x = i => left + (hours[i] - hours[0]) / (hours.at(-1) - hours[0]) * (width - left - right);
-    const y = v => top + (100 - v) / 100 * (height - top - bottom);
+    const y = v => top + (100 - v) / (100 - yMin) * (height - top - bottom);
     const svg = chart.querySelector('svg');
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.setAttribute('aria-label', `${data.metrics[metric].label} by human-video pretraining hours`);
+    svg.setAttribute('aria-label', `${data.metrics[metric].label} by human-video pretraining hours; vertical axis ${yMin} to 100 percent`);
+    svg.querySelector('.rx-grid').innerHTML = ticks.map(v => `<line class="rx-gridline" data-value="${v}"/><text class="rx-y-label" data-value="${v}" text-anchor="end">${v}%</text>`).join('');
     svg.querySelectorAll('.rx-gridline').forEach(el => { const yy = y(Number(el.dataset.value)); el.setAttribute('x1', left); el.setAttribute('x2', width - right); el.setAttribute('y1', yy); el.setAttribute('y2', yy); });
     svg.querySelectorAll('.rx-y-label').forEach(el => { el.setAttribute('x', left - 10); el.setAttribute('y', y(Number(el.dataset.value)) + 4); });
     const points = [...svg.querySelectorAll('.rx-point')];

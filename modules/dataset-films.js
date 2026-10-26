@@ -296,11 +296,12 @@ export async function mountDatasetFilms(root) {
       if (next < 0) break;
       const [tile] = loadQueue.splice(next, 1); tile.queued = false;
       ensurePoster(tile);
-      tile.loaded = true; tile.loading.hidden = false; loadingTiles.add(tile);
-      const request = { abort: new AbortController(), finishing: false, complete: false, bufferedEnd: 0 }; tile.loadRequest = request;
+      tile.loaded = true; tile.loading.hidden = false; tile.error.hidden = true; tile.error.classList.remove('is-stalled'); loadingTiles.add(tile);
+      const request = { abort: new AbortController(), finishing: false, playable: false, complete: false, bufferedEnd: 0, startedAt: performance.now() }; tile.loadRequest = request;
       tile.restoring = Boolean(tile.resume);
       for (const event of ['loadeddata', 'canplay']) on(tile.video, event, () => finishTileLoad(tile, request), request.abort.signal);
       on(tile.video, 'error', () => failTile(tile, request), request.abort.signal);
+      on(tile.video, 'waiting', () => { if (request.playable && wantsPlayback(tile)) armLoadTimeout(tile, request); }, request.abort.signal);
       for (const event of ['progress', 'canplaythrough', 'durationchange']) on(tile.video, event, () => checkTileBuffer(tile, request), request.abort.signal);
       tile.video.preload = 'auto';
       tile.video.src = tile.clip.preview?.src || tile.clip.src; tile.video.load();
@@ -312,7 +313,18 @@ export async function mountDatasetFilms(root) {
   function armLoadTimeout(tile, request) {
     if (request !== tile.loadRequest || request.abort.signal.aborted || request.complete) return;
     clearTimeout(tile.timer);
-    tile.timer = setTimeout(() => failTile(tile, request), 30000);
+    // Progress must not extend the initial decode deadline indefinitely.
+    const delay = request.playable ? 30000 : Math.max(0, 30000 - (performance.now() - request.startedAt));
+    tile.timer = setTimeout(() => {
+      if (request !== tile.loadRequest || request.abort.signal.aborted || request.complete) return;
+      if (!request.playable) { failTile(tile, request); return; }
+      // Native buffering may pause while a decoded video remains playable.
+      // Preserve that source and its transfer slot; never fan out nine downloads.
+      tile.loading.hidden = true;
+      if (tile.video.readyState < 2 && !tile.video.seeking) {
+        tile.error.classList.add('is-stalled'); tile.error.hidden = false;
+      }
+    }, delay);
   }
   function checkTileBuffer(tile, request) {
     if (request !== tile.loadRequest || request.abort.signal.aborted || request.complete) return;
@@ -329,16 +341,24 @@ export async function mountDatasetFilms(root) {
     request.finishing = true;
     if (!tile.video.dataset.firstDataAt) tile.video.dataset.firstDataAt = performance.now().toFixed(1);
     if (!root.dataset.firstDataAt) root.dataset.firstDataAt = tile.video.dataset.firstDataAt;
-    const saved = tile.resume;
-    if (saved) {
-      const restored = await restoreDatasetVideo(tile.video, saved, { signal: request.abort.signal });
-      if (request !== tile.loadRequest || request.abort.signal.aborted) return;
-      if (restored && tile.resume === saved) tile.resume = null;
+    try {
+      const saved = tile.resume;
+      if (saved) {
+        const restored = await restoreDatasetVideo(tile.video, saved, { signal: request.abort.signal });
+        if (request !== tile.loadRequest || request.abort.signal.aborted) return;
+        if (restored && tile.resume === saved) tile.resume = null;
+      }
+      tile.restoring = false;
+      if (tile.video.readyState < 2 || tile.video.seeking) return;
+      request.playable = true;
+      tile.loading.hidden = true; tile.error.hidden = true; tile.error.classList.remove('is-stalled'); tile.seek.disabled = false; safePlay(tile);
+      // A decoded frame can play immediately, but still owns its transfer slot.
+      checkTileBuffer(tile, request);
+    } finally {
+      // A delayed seek can outlast restoration's timeout. A later canplay event
+      // must be able to finish restoration and resume playback.
+      if (request === tile.loadRequest) request.finishing = false;
     }
-    tile.restoring = false;
-    tile.loading.hidden = true; tile.error.hidden = true; tile.seek.disabled = false; safePlay(tile);
-    // A decoded frame can play immediately, but still owns its transfer slot.
-    checkTileBuffer(tile, request);
   }
   function releaseLoad(tile) {
     clearTimeout(tile.timer);
@@ -347,7 +367,7 @@ export async function mountDatasetFilms(root) {
   function failTile(tile, request) {
     if (tile.abort.signal.aborted || request !== tile.loadRequest || request.abort.signal.aborted) return;
     cancelTileRequest(tile);
-    tile.retryBlocked = true; tile.error.hidden = false;
+    tile.retryBlocked = true; tile.error.classList.remove('is-stalled'); tile.error.hidden = false;
     updatePlayback(tile); pumpLoads();
   }
   function cancelTileRequest(tile) {
@@ -442,7 +462,7 @@ export async function mountDatasetFilms(root) {
     card.setAttribute('aria-labelledby', `${prefix}-card-${id}`); card.style.setProperty('--card-color', color);
     card.innerHTML = `<div class="df-stage"><video class="df-video" muted playsinline loop preload="none"></video>
       <div class="df-loading" hidden aria-label="Loading video"><span class="df-loader" aria-hidden="true"></span></div>
-      <div class="df-error" hidden><a target="_blank" rel="noopener noreferrer">View source ↗</a></div>
+      <div class="df-error" hidden><button class="df-retry" type="button">Retry video</button><a target="_blank" rel="noopener noreferrer">View source ↗</a></div>
       <div class="df-video-controls"><button class="df-play" type="button">▶</button><input class="df-seek" type="range" min="0" max="1000" step="1" value="0" disabled><button class="df-fullscreen" type="button">⛶</button></div>
     </div><div class="df-card-caption"><h4 id="${prefix}-card-${id}"></h4></div>`;
     card.querySelector('h4').textContent = title;
@@ -454,6 +474,14 @@ export async function mountDatasetFilms(root) {
     tile.posterSrc = clip.preview?.poster || clip.poster;
     tile.seek.setAttribute('aria-label', `Seek ${title}`); tile.error.querySelector('a').href = sourceURL(clip, source);
     const fullscreen = card.querySelector('.df-fullscreen'); fullscreen.setAttribute('aria-label', `Show ${title} fullscreen`);
+    const retry = card.querySelector('.df-retry'); retry.setAttribute('aria-label', `Retry ${title}`);
+    on(retry, 'click', () => {
+      if (tile.loaded) cancelTileRequest(tile);
+      tile.paused = false;
+      if (allPaused) { liveTiles().forEach(other => { other.paused = other !== tile; }); allPaused = false; }
+      tile.error.hidden = true; tile.error.classList.remove('is-stalled');
+      loadTile(tile, { retry: true }); updatePlayback(tile);
+    }, tile.abort.signal);
     on(tile.video, 'play', () => updatePlayback(tile), tile.abort.signal);
     on(tile.video, 'playing', () => {
       if (!wantsPlayback(tile)) tile.video.pause();

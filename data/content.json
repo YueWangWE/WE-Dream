@@ -20,7 +20,7 @@
       "unit": "%",
       "model": "WE-Dream-10k",
       "baselineSelection": "Strongest evaluated external baseline within this setting",
-      "sourceUrl": "assets/paper.pdf#page=6",
+      "sourceUrl": null,
       "aggregation": "Equal average over tasks or conditions; ten trials per task or condition."
     },
     {
@@ -41,7 +41,7 @@
       "unit": "%",
       "model": "WE-Dream-10k",
       "baselineSelection": "Strongest evaluated external baseline within this setting",
-      "sourceUrl": "assets/paper.pdf#page=7",
+      "sourceUrl": null,
       "aggregation": "Equal average over tasks or conditions; ten trials per task or condition."
     },
     {
@@ -62,7 +62,7 @@
       "unit": "%",
       "model": "WE-Dream-10k",
       "baselineSelection": "Strongest evaluated external baseline within this setting",
-      "sourceUrl": "assets/paper.pdf#page=7",
+      "sourceUrl": null,
       "aggregation": "Equal average over tasks or conditions; ten trials per task or condition."
     }
   ],
@@ -90,7 +90,7 @@
       }
     ],
     "trialsPerModel": 90,
-    "sourceUrl": "assets/paper.pdf#page=6",
+    "sourceUrl": null,
     "paperLocator": "Figure 6",
     "note": "Nominal data scales; the public/in-house source mix changes with scale."
   },
@@ -108,12 +108,29 @@
     "tagline": "From human experience to humanoid action.",
     "description": "A world-action model that learns from human video to perform household tasks, adapt to new conditions, and compose learned skills.",
     "heroLine": "One policy. Whole-body skills. New possibilities.",
-    "paperUrl": "assets/paper.pdf",
-    "authors": [],
-    "affiliations": [],
+    "paperUrl": null,
+    "authors": [
+      "Boqian Li",
+      "Liang Heng",
+      "Weiduo Yuan",
+      "Hongyi Jing",
+      "Songlin Wei",
+      "Jionghao Wang",
+      "Xiawei Liu",
+      "Muchen Xu",
+      "Haoyi Lin",
+      "Henghui Bao",
+      "Haonan Chang",
+      "Di Huang",
+      "Yue Wang"
+    ],
+    "affiliations": [
+      "WorldEngine AI",
+      "University of Southern California"
+    ],
     "links": {
-      "paper": "assets/paper.pdf",
-      "code": null,
+      "paper": null,
+      "code": "https://github.com/YueWangWE/WE-Dream",
       "models": null,
       "dataset": null
     },

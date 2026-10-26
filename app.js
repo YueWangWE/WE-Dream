@@ -47,21 +47,35 @@ function buildL1TaskGroups(groups) {
   });
 }
 
+// A continuous deck can contain several demonstrations per sidebar task.
+// Keep task positions separate from clip positions in both directions.
+function indexGalleryGroups(groups) {
+  const items=[],groupIndices=[],startIndices=[];
+  groups.forEach((group,index)=>{
+    startIndices.push(items.length);
+    for(const clip of group.clips){items.push(clip);groupIndices.push(index);}
+  });
+  return {items,groupIndices,startIndices};
+}
+
 function mountGallery(root, groups, {label, badge, level, single = false, long = false, stages = false} = {}) {
   root.dataset.mountAt=performance.now().toFixed(1);
-  let groupIndex=0, activeItem=null, activeCard=null, activePlayer=null, visible=false, stageController=null;
+  let groupIndex=0, activeClipIndex=0, activeItem=null, activeCard=null, activePlayer=null, visible=false, stageController=null;
   const players=[];
+  const navigationIndex=single?indexGalleryGroups(groups):null;
   const playerCache=new Map(), groupDecks=new Map(), transitioning=new Set();
   let deck, currentGroup=null, groupRevision=0, groupAnimations=[], near=false, groupSelection=Promise.resolve(), inMotion=false, previewPlayer=null;
   const warmer=createVideoWarmScheduler({isProtected:player=>visible&&!document.hidden&&(player===activePlayer||transitioning.has(player))});
   const constrained=Boolean(navigator.connection?.saveData||/^(slow-)?2g$/.test(navigator.connection?.effectiveType||''));
-  const isL1=root.id==='l1-gallery', l1Tasks=isL1?buildL1TaskGroups(groups):[];
+  const isID=root.id==='id-gallery', isL1=root.id==='l1-gallery', l1Tasks=isL1?buildL1TaskGroups(groups):[];
   const thumbnail=clip=>manifest.videos[clip?.id]?.thumb||clip?.poster||manifest.videos[clip?.id]?.poster||'';
   root.classList.toggle('long-layout',long);
   root.classList.toggle('composition-layout',stages&&!long);
   const navigation=groups.map((g,i)=>{
     const attributes=isL1?`aria-expanded="${i===0}" aria-controls="${root.id}-tasks-${i}"`:`role="tab" aria-selected="${i===0}" aria-controls="${root.id}-content"`;
-    const tab=`<button class="task-tab" type="button" ${attributes} tabindex="${isL1||i===0?0:-1}" id="${root.id}-tab-${i}"><span class="task-index">${String(i+1).padStart(2,'0')}</span><img src="${html(thumbnail(g.clips[0]))}" alt="" loading="lazy" fetchpriority="low" decoding="async"><span class="task-name">${html(g.label)}</span><span class="task-arrow" aria-hidden="true">${isL1?(i===0?'−':'+'):'↗'}</span></button>`;
+    const name=isID?`<span class="task-name id-task-text"><span class="id-task-name">${html(g.label)}</span><span class="id-task-meta">${g.clips.length} demos</span></span>`:`<span class="task-name">${html(g.label)}</span>`;
+    const progress=isID?`<span class="id-task-progress" aria-hidden="true">${i===0?`01/${String(g.clips.length).padStart(2,'0')}`:'↗'}</span>`:`<span class="task-arrow" aria-hidden="true">${isL1?(i===0?'−':'+'):'↗'}</span>`;
+    const tab=`<button class="task-tab" type="button" ${attributes} tabindex="${isL1||i===0?0:-1}" id="${root.id}-tab-${i}"><span class="task-index">${String(i+1).padStart(2,'0')}</span><img src="${html(thumbnail(g.clips[0]))}" alt="" loading="lazy" fetchpriority="low" decoding="async">${name}${progress}</button>`;
     if(!isL1)return tab;
     const children=l1Tasks[i].map((task,j)=>`<button type="button" class="l1-task-row" data-l1-condition="${i}" data-l1-task="${j}" aria-controls="${root.id}-content"><img src="${html(thumbnail(task.clips[0]))}" alt="" loading="lazy" fetchpriority="low" decoding="async"><span class="l1-task-text"><span class="l1-task-name">${html(task.label)}</span><span class="l1-task-meta">${task.clips.length} demos</span></span><span class="l1-task-progress" aria-hidden="true"></span></button>`).join('');
     return `<div class="l1-condition"><div class="l1-condition-heading">${tab}</div><div class="l1-subtasks" id="${root.id}-tasks-${i}" role="group" aria-labelledby="${root.id}-tab-${i}" ${i===0?'':'hidden'}>${children}</div></div>`;
@@ -84,12 +98,22 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
     });
     if(isL1)l1Panels.forEach((p,i)=>{p.hidden=i!==index;});
     panel.setAttribute('aria-labelledby',`${root.id}-tab-${index}`);
+    syncIDProgress();
     if(isL1)return;
     const tab=tabs[index],tr=tab.getBoundingClientRect(),rr=rail.getBoundingClientRect(),r=railState();
     // Keep selection visible within the sidebar without moving the page.
     if(r.horizontal)rail.scrollBy({left:tr.left-rr.left-(rail.clientWidth-tr.width)/2,behavior:reduced.matches?'instant':'smooth'});
     else if(tr.top<rr.top||tr.bottom>rr.bottom)rail.scrollBy({top:tr.top-rr.top-(rail.clientHeight-tr.height)/2,behavior:reduced.matches?'instant':'smooth'});
     updateTaskPaging();
+  }
+  function syncIDProgress(index=activeClipIndex) {
+    if(!isID)return;
+    tabs.forEach((tab,i)=>{
+      const count=groups[i].clips.length,within=single?index-navigationIndex.startIndices[i]:index;
+      const active=i===groupIndex&&within>=0&&within<count;
+      $('.id-task-progress',tab).textContent=active?`${String(within+1).padStart(2,'0')}/${String(count).padStart(2,'0')}`:'↗';
+      tab.setAttribute('aria-label',`${groups[i].label}, ${count} demonstrations${active?`, showing ${within+1} of ${count}`:''}. Show the first demonstration.`);
+    });
   }
   function syncL1Tasks(index) {
     if(!isL1)return;
@@ -180,9 +204,9 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
   }
   function onActive(index,{item,card}) {
     players.forEach(p=>{if(p.item.id!==item.id&&!transitioning.has(p))p.pause();});stageController?.destroy();stageController=null;
-    activeItem=item;activeCard=card;activePlayer=players.find(p=>p.item.id===item.id);
-    if(single)syncTabs(index);
-    syncL1Tasks(index);
+    activeClipIndex=index;activeItem=item;activeCard=card;activePlayer=players.find(p=>p.item.id===item.id);
+    if(single&&navigationIndex.groupIndices[index]!==groupIndex)syncTabs(navigationIndex.groupIndices[index]);
+    syncIDProgress(index);syncL1Tasks(index);
     $('.caption-label',root).textContent='PROMPT';
     $('.caption-title',root).textContent=item.title;
     const prompt=item.promptExact||item.prompt_exact||item.promptDisplay;
@@ -274,7 +298,7 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
     if(groupDecks.has(index))return groupDecks.get(index);
     const host=document.createElement('div');host.className='gallery-group-deck';
     host.hidden=true;host.inert=true;host.setAttribute('aria-hidden','true');deckHost.append(host);
-    const record={host,items:single?groups.flatMap(g=>g.clips):groups[index].clips,deck:null};
+    const record={host,items:single?navigationIndex.items:groups[index].clips,deck:null};
     groupDecks.set(index,record);
     record.deck=createDemoDeck(host,{items:record.items,renderCard,label,
       onActiveChange:(i,detail)=>{if(currentGroup===record)onActive(i,detail);},
@@ -300,7 +324,7 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
     if(!inMotion)motion(false);
   }
   function selectGroup(index,{initialIndex}={}){
-    if(single){deck.goTo(index);return Promise.resolve();}
+    if(single){deck.goTo(navigationIndex.startIndices[index],{reason:'task-group'});return Promise.resolve();}
     if(index===groupIndex&&(initialIndex===undefined||currentGroup===groupDecks.get(index)))return groupSelection;
     groupSelection=changeGroup(index,{initialIndex});return groupSelection;
   }
@@ -333,7 +357,7 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
   }
   tabs.forEach((t,i)=>{
     t.addEventListener('click',()=>selectGroup(i));
-    const prime=()=>{if(!visible||constrained||inMotion)return;const record=getGroup(single?0:i),clip=record.items[single?i:Math.max(0,record.deck.getActiveIndex())];previewPlayerIntent(playerCache.get(clip.id));};
+    const prime=()=>{if(!visible||constrained||inMotion)return;const record=getGroup(single?0:i),clip=record.items[single?navigationIndex.startIndices[i]:Math.max(0,record.deck.getActiveIndex())];previewPlayerIntent(playerCache.get(clip.id));};
     t.addEventListener('pointerenter',prime);t.addEventListener('focus',prime);
   });
   l1Rows.forEach(row=>{
@@ -419,6 +443,7 @@ function createAnchorStabilizer(){
   };
 }
 const anchorNavigation=createAnchorStabilizer();
+window.addEventListener('hashchange',()=>anchorNavigation.begin(location.hash));
 if(location.hash)anchorNavigation.begin(location.hash);
 
 function mountNear(host,mount,{margin=650}={}){
@@ -447,7 +472,7 @@ async function boot(){
   const [content,media]=await Promise.all([getJSON('data/content.json?order=v55&v=v38'),getJSON('assets/media/manifest.json?v=v38')]);
   manifest=media;
   const galleryMounts=new Map([
-    ['#in-domain',mountNear($('#id-gallery'),()=>mountGallery($('#id-gallery'),content.groups.id,{label:'In-distribution tasks',badge:'In-distribution',level:'id'}))],
+    ['#in-domain',mountNear($('#id-gallery'),()=>mountGallery($('#id-gallery'),content.groups.id,{label:'In-distribution tasks',badge:'In-distribution',level:'id',single:true}))],
     ['#level-one',mountNear($('#l1-gallery'),()=>mountGallery($('#l1-gallery'),content.groups.l1,{label:'L1 seen-task generalization',badge:'L1 Generalization',level:'l1'}))],
     ['#level-two',mountNear($('#l2-gallery'),()=>Promise.all([chapterData,skillData]).then(()=>mountGallery($('#l2-gallery'),content.groups.l2,{label:'L2 compositional generalization',badge:'L2 Generalization',level:'l2',single:true,stages:true})))],
     ['#long-horizon',mountNear($('#long-gallery'),()=>chapterData.then(()=>mountGallery($('#long-gallery'),content.longHorizon.map(c=>({label:c.title,clips:[c]})),{label:'Long-horizon tasks',badge:'Long-horizon',level:'long',single:true,long:true,stages:true})))]
@@ -459,7 +484,6 @@ async function boot(){
     });
   }
   scrollReveal.refresh();
-  if(content.project.authors.length){const a=$('#authors');a.textContent=content.project.authors.join(' · ');a.hidden=false;a.parentElement.hidden=false;}
   await hero;
 }
 const menu=$('.menu-toggle'),mobile=$('#mobile-nav');

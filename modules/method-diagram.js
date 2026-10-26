@@ -34,6 +34,7 @@ export const METHOD_PARTS = [
 
 const NS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#a291c5', '#7eaac3', '#929dc4', '#76ac9e'];
+const PANEL_ACCENTS = ['#927cae', '#6c94af', '#7b8eaf', '#659781'];
 const ACTION_COLORS = ['#c4ddeb', '#d5c9e7', '#c2ddd0'];
 let instances = 0;
 
@@ -99,6 +100,9 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     const gradient = element('linearGradient', { id: `${prefix}-panel-${index}`, x1: '0%', y1: '0%', x2: '100%', y2: '100%' }, defs);
     element('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '.96' }, gradient);
     element('stop', { offset: '100%', 'stop-color': ['#f0ebf8', '#eaf4fa', '#edf0f9', '#eaf5ef'][index], 'stop-opacity': '.86' }, gradient);
+    const activeGradient = element('linearGradient', { id: `${prefix}-panel-${index}-active`, x1: '0%', y1: '0%', x2: '100%', y2: '100%' }, defs);
+    element('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '.98' }, activeGradient);
+    element('stop', { offset: '100%', 'stop-color': ['#e9dff3', '#dfeef7', '#e2e7f5', '#dfeee5'][index], 'stop-opacity': '.96' }, activeGradient);
     const arrow = element('marker', { id: `${prefix}-arrow-${index}`, markerWidth: 7, markerHeight: 7, refX: 6, refY: 3.5, orient: 'auto', markerUnits: 'userSpaceOnUse' }, defs);
     element('path', { d: 'M0 0 L7 3.5 L0 7', fill: 'none', stroke: color, 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, arrow);
   });
@@ -110,15 +114,15 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
   });
   const style = element('style', {}, svg);
   style.textContent = `
-    .wd-diagram text{font-family:inherit;fill:#4f6c80;font-size:18px;font-weight:500;letter-spacing:-.02em}
+    .wd-diagram text{font-family:inherit;fill:#425f76;font-size:18px;font-weight:500;letter-spacing:-.02em}
     .wd-diagram .wd-part{cursor:pointer;transition:opacity .28s ease}
     .wd-diagram .wd-part:focus{outline:none}
     .wd-diagram .wd-part:focus-visible .wd-panel{stroke:#81a9bf;stroke-width:2.4}
     .wd-diagram .wd-panel{stroke:#dce4ed;stroke-width:1;transition:stroke .28s ease,stroke-width .28s ease}
-    .wd-diagram .wd-part-number{font-size:13px;letter-spacing:.13em;fill:#92a3b1}
+    .wd-diagram .wd-part-number{font-size:13px;letter-spacing:.13em;fill:#70869a}
     .wd-diagram .wd-part-title{font-size:20px;font-weight:600}
-    .wd-diagram .wd-small{font-size:14px;fill:#8399aa;font-weight:400;letter-spacing:0}
-    .wd-diagram .wd-quiet{font-size:13px;fill:#92a3b1;font-weight:400;letter-spacing:0}
+    .wd-diagram .wd-small{font-size:14px;fill:#627b90;font-weight:400;letter-spacing:0}
+    .wd-diagram .wd-quiet{font-size:13px;fill:#6d8195;font-weight:400;letter-spacing:0}
     .wd-diagram .wd-core-title{font-size:24px;font-weight:600}
     .wd-diagram .wd-vector-title{font-size:17px;font-weight:500}
     .wd-diagram .wd-component{font-size:16px}
@@ -237,7 +241,7 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     wire(g, `M${center} ${inputY + inputH + 2} V${model.y - 3}`, 2, { id: 'inputs-to-model' });
     const core = element('g', { 'data-node': 'core' }, g);
     rect(core, model.x + 3, model.y + 5, model.w, model.h, { fill: '#b8c7df', 'fill-opacity': '.13', stroke: 'none', rx: 21 });
-    rect(core, model.x, model.y, model.w, model.h, { fill: '#f6f8fc', stroke: '#cbd7e7', rx: 21 });
+    rect(core, model.x, model.y, model.w, model.h, { fill: '#fbfcff', stroke: '#b7c7dc', rx: 21 });
     label(core, 'Shared DiT', center, model.y + (mobile ? 42 : 39), { class: 'wd-core-title', 'text-anchor': 'middle' });
     const routingBox = mobile
       ? { x: 60, y: 1390, width: 480, height: 365 }
@@ -349,10 +353,14 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     svg.dataset.focus = focus === null ? 'overview' : METHOD_PARTS[focus].key;
     if (focus !== previousFocus) {
       parts.forEach(({ group, background }, i) => {
-        group.style.opacity = focus === null || focus === i ? '1' : '.71';
-        group.setAttribute('aria-pressed', String(focus === i));
-        background.style.stroke = focus === i ? COLORS[i] : '#dce4ed';
-        background.style.strokeWidth = focus === i ? '1.8' : '1';
+        const active = focus === i;
+        group.dataset.emphasis = focus === null ? 'overview' : active ? 'active' : 'context';
+        // Keep focused contents fully opaque; tint and outline carry the emphasis.
+        group.style.opacity = focus === null || active ? '1' : '.82';
+        group.setAttribute('aria-pressed', String(active));
+        background.style.fill = `url(#${prefix}-panel-${i}${active ? '-active' : ''})`;
+        background.style.stroke = active ? PANEL_ACCENTS[i] : '#dce4ed';
+        background.style.strokeWidth = active ? '2.2' : '1';
       });
       previousFocus = focus;
     }

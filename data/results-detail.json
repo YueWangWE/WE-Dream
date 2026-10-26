@@ -17799,7 +17799,7 @@
   },
   "aggregation": "Each task or condition has 10 trials. Overall scores weight tasks or conditions equally.",
   "sourceLinks": {
-    "paper": "assets/paper.pdf",
+    "paper": null,
     "spreadsheet": "https://docs.google.com/spreadsheets/d/1PnI_paxmky7aHMpXqa070LhfizBcozTt_Rea5w8Z1iQ/edit"
   },
   "deployment": {

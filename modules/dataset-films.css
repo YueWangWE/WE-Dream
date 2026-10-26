@@ -43,8 +43,12 @@
 .dataset-films .df-preview{color:#65577d}
 .dataset-films .df-loading{position:absolute;inset:0;z-index:2;display:grid;place-items:center;background:#edf4f8b3;pointer-events:none}
 .dataset-films .df-loader{width:22px;height:22px;border:2px solid #bbd2e2;border-top-color:#527f9e;border-radius:50%;animation:df-spin 1s linear infinite}
-.dataset-films .df-error{position:absolute;inset:0;display:grid;place-items:center;z-index:2;background:#f1f6faed;padding:22px;text-align:center}
-.dataset-films .df-error a{font-size:14px;color:#315d7c;text-underline-offset:4px}
+.dataset-films .df-error{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:8px;z-index:2;background:#f1f6faed;padding:12px;text-align:center}
+.dataset-films .df-error a{font-size:12px;color:#315d7c;text-underline-offset:4px}
+.dataset-films .df-retry{border:1px solid #aac5d7;border-radius:8px;background:#fff;padding:6px 10px;font-size:12px}
+.dataset-films .df-error.is-stalled{inset:5px 5px auto;border-radius:8px;padding:5px;background:#f1f6fae8}
+.dataset-films .df-error.is-stalled a{display:none}
+@media(max-width:540px){.dataset-films .df-error{gap:3px;padding:3px}.dataset-films .df-retry{padding:3px 6px;font-size:11px;line-height:1.2}.dataset-films .df-error a{font-size:10px}}
 .dataset-films .df-video-controls{position:absolute;left:0;right:0;bottom:0;z-index:3;display:flex;align-items:center;gap:10px;padding:23px 10px 8px;color:#fff;background:linear-gradient(transparent,#142a3bd9);opacity:0;pointer-events:none;transition:opacity .2s}
 .dataset-films .df-video-controls button{display:grid;place-items:center;width:30px;flex:0 0 30px;height:30px;padding:0;border:0;border-radius:6px;background:#102b3e4d;color:#fff;font-size:14px}
 .dataset-films .df-video-controls button:hover{background:#102b3e9c}

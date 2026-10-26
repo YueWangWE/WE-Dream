@@ -6,11 +6,10 @@
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="WE-Dream: Generalizable Humanoid World-Action Models with Latent-Action Pretraining and Routed Attention. Explore the method, data, and real-world robot demonstrations.">
   <title>WE-Dream — From human experience to humanoid action</title>
-  <link rel="preconnect" href="https://liangheng121.github.io">
   <link rel="icon" href="assets/favicon.svg?v=v21" type="image/svg+xml">
   <link rel="icon" href="assets/favicon-32.png?v=v21" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=v21">
-  <link rel="stylesheet" href="styles.bundle.de77dd6cfa9b.css?v=v38">
+  <link rel="stylesheet" href="styles.bundle.913a12979460.css">
   
   
   
@@ -34,7 +33,7 @@
   <link rel="preload" href="assets/media/wall-units.json?v=v38" as="fetch" crossorigin>
   <link rel="preload" href="data/content.json?order=v55&v=v38" as="fetch" crossorigin>
   <link rel="preload" href="assets/media/manifest.json?v=v38" as="fetch" crossorigin>
-  <script type="module" src="app.bundle.ae3c555f2523.js?v=v38"></script>
+  <script type="module" src="app.bundle.f0e22ac4f3fe.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#method">Skip to content</a>
@@ -97,11 +96,38 @@
       <div class="hero-content">
         <h1 id="hero-title" aria-label="WE-Dream"><span class="hero-brand-we">WE-</span><span class="hero-brand-dream">Dream</span></h1>
         <p class="hero-paper-title">Generalizable Humanoid World-Action Models</p><p class="hero-subtitle">with Latent-Action Pretraining and Routed Attention</p>
-        <div class="hero-actions"><a class="button button-primary" role="link" aria-disabled="true">Paper <span aria-hidden="true">↗</span></a><button id="wall-explore" class="button button-secondary">Explore the wall <span aria-hidden="true">↗</span></button></div>
+        <div class="hero-authorship" aria-label="Authors and affiliations">
+          <ul class="author-list" aria-label="Authors">
+            <li><a class="author-name" href="https://boqian-li.github.io/" target="_blank" rel="noopener noreferrer">Boqian Li</a><sup><span class="author-affil-index">1</span><span class="author-mark mark-coin" role="img" aria-label="Ordered by coin flip"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.1"/><circle cx="7" cy="7" r="3.2"/></svg></span><span class="author-mark mark-lead" role="img" aria-label="Project lead"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 12V2"/><path class="flag-fill" d="M3 2h8L9 4.5 11 7H3z"/></svg></span><span class="author-mark mark-equal" role="img" aria-label="Equal contribution"><span aria-hidden="true">*</span></span></sup></li>
+            <li><a class="author-name" href="https://liangheng121.github.io/" target="_blank" rel="noopener noreferrer">Liang Heng</a><sup><span class="author-affil-index">1</span><span class="author-mark mark-coin" role="img" aria-label="Ordered by coin flip"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.1"/><circle cx="7" cy="7" r="3.2"/></svg></span><span class="author-mark mark-equal" role="img" aria-label="Equal contribution"><span aria-hidden="true">*</span></span></sup></li>
+            <li><a class="author-name" href="https://weiduoyuan.com/" target="_blank" rel="noopener noreferrer">Weiduo Yuan</a><sup><span class="author-affil-index">2</span><span class="author-mark mark-equal" role="img" aria-label="Equal contribution"><span aria-hidden="true">*</span></span></sup></li>
+            <li><a class="author-name" href="https://hongyijing.me/" target="_blank" rel="noopener noreferrer">Hongyi Jing</a><sup><span class="author-affil-index">2</span></sup></li>
+            <li><a class="author-name" href="https://songlin.github.io/" target="_blank" rel="noopener noreferrer">Songlin Wei</a><sup><span class="author-affil-index">2</span></sup></li>
+            <li><a class="author-name" href="https://shanemankiw.github.io/" target="_blank" rel="noopener noreferrer">Jionghao Wang</a><sup><span class="author-affil-index">2</span></sup></li>
+            <li><a class="author-name" href="https://www.xiaweiliu.com/" target="_blank" rel="noopener noreferrer">Xiawei Liu</a><sup><span class="author-affil-index">2</span></sup></li>
+            <li><a class="author-name" href="https://scholar.google.com/citations?user=EbIwTigAAAAJ&amp;hl=en" target="_blank" rel="noopener noreferrer">Muchen Xu</a><sup><span class="author-affil-index">2</span></sup></li>
+            <li><a class="author-name" href="https://www.linkedin.com/in/haoyi-lin-1674143b4/" target="_blank" rel="noopener noreferrer">Haoyi Lin</a><sup><span class="author-affil-index">2</span></sup></li>
+            <li><a class="author-name" href="https://henghuib.github.io/" target="_blank" rel="noopener noreferrer">Henghui Bao</a><sup><span class="author-affil-index">1</span></sup></li>
+            <li><a class="author-name" href="https://changhaonan.github.io/" target="_blank" rel="noopener noreferrer">Haonan Chang</a><sup><span class="author-affil-index">1</span></sup></li>
+            <li><span class="author-name">Di Huang</span><sup><span class="author-affil-index">1</span></sup></li>
+            <li><a class="author-name" href="https://yuewang.xyz/" target="_blank" rel="noopener noreferrer">Yue Wang</a><sup><span class="author-affil-index">1,2</span><span class="author-mark mark-corresponding" role="img" aria-label="Corresponding author"><span aria-hidden="true">†</span></span></sup></li>
+          </ul>
+          <div class="author-affiliations"><span><sup>1</sup> WorldEngine AI</span><span><sup>2</sup> University of Southern California</span></div>
+          <div class="author-legend" aria-label="Author roles">
+            <span class="legend-coin"><span class="author-mark mark-coin" aria-hidden="true"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.1"/><circle cx="7" cy="7" r="3.2"/></svg></span>First two authors ordered by coin flip</span>
+            <span class="legend-lead"><span class="author-mark mark-lead" aria-hidden="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 12V2"/><path class="flag-fill" d="M3 2h8L9 4.5 11 7H3z"/></svg></span>Project lead</span>
+            <span class="legend-equal"><span class="author-mark mark-equal" aria-hidden="true"><span aria-hidden="true">*</span></span>Equal contribution</span>
+            <span class="legend-corresponding"><span class="author-mark mark-corresponding" aria-hidden="true"><span aria-hidden="true">†</span></span>Corresponding author</span>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <a class="button button-resource" role="link" aria-disabled="true" title="Paper link coming at release"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 12h8M8 16h6"/></svg><span>Paper</span></a>
+          <a class="button button-resource" href="https://github.com/YueWangWE/WE-Dream" target="_blank" rel="noopener noreferrer"><svg class="button-icon button-icon-github" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.63 1.22 3.27.94.1-.73.39-1.22.71-1.5-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.15a10.8 10.8 0 0 1 5.63 0c2.15-1.45 3.1-1.15 3.1-1.15.61 1.55.23 2.7.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.32-2.63 5.28-5.14 5.56.4.35.76 1.04.76 2.1v3.07c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z"/></svg><span>Code</span></a>
+          <button id="wall-explore" class="button button-resource" type="button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="7" height="6" rx="1.2"/><rect x="14" y="4" width="7" height="6" rx="1.2"/><rect x="3" y="14" width="7" height="6" rx="1.2"/><rect x="14" y="14" width="7" height="6" rx="1.2"/></svg><span>Explore the wall</span></button>
+        </div>
       </div>
       <button id="wall-back" class="wall-back" hidden>Back to title ↗</button><p class="wall-focus-label">Choose a window. Watch the complete action.</p><div class="hero-bottom"><a href="#method" class="scroll-cue" aria-label="Scroll to method">SCROLL TO EXPLORE <span aria-hidden="true">↓</span></a></div>
     </section>
-    <div class="project-bar wrap" hidden><div class="authors" id="authors" hidden></div></div>
     <section id="method" class="section wrap" aria-labelledby="method-title">
       <div class="section-heading"><div class="heading-row"><div class="section-heading-copy"><h2 id="method-title" class="section-title"><span class="section-number">01 /</span> METHOD</h2><p class="section-subtitle">Latent-action pretraining and routed attention for humanoid WAMs.</p></div></div></div>
       <div id="method-root"></div>

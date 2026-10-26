@@ -11,7 +11,7 @@ function el(tag, attributes, parent) {
 }
 function text(parent, value, x, y, size = 15, extra = {}) {
   const node = el('text', { x, y, 'text-anchor': 'middle', ...extra }, parent);
-  node.style.cssText = `font-family:inherit;font-size:${size}px;font-weight:500;fill:${extra.fill || '#587489'};letter-spacing:-.015em;`;
+  node.style.cssText = `font-family:inherit;font-size:${size}px;font-weight:500;fill:${extra.fill || '#49677e'};letter-spacing:-.015em;`;
   node.textContent = value;
   return node;
 }
@@ -35,7 +35,7 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
   }, parent);
   const defs = el('defs', {}, group);
   const gradients = {
-    allow: ['#e4f1f6', '#dce9f1', '#e8e7f7'],
+    allow: ['#dcecf3', '#c6dce9', '#dcdef1'],
     route: ['#dcecf5', '#e7dbf4', '#f4e4ed'],
     critical: ['#e5ddf5', '#cbb7e3', '#f0daeb'],
     muted: ['#ddeaf2', '#bed0df', '#e2e8f2'],
@@ -47,16 +47,16 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
   });
   const header = rounded(group, 116, 0, 122, 36, { rx: 18, fill: `url(#${id}-route)` });
   text(group, 'p = 0.5', 177, 24, 20);
-  text(group, 'sampled per microbatch', 177, 56, 14, { fill: '#8a9aaf' });
+  text(group, 'sampled per microbatch', 177, 56, 14, { fill: '#6b7f93' });
 
   const badges = el('g', { 'aria-hidden': 'true' }, group);
   const badgeY = variant === 'pulse' ? 304 : 292;
   const badgeA = el('g', { 'data-route-badge': 'access' }, badges);
   const badgeB = el('g', { 'data-route-badge': 'masked' }, badges);
-  rounded(badgeA, 33, badgeY, 136, 31, { rx: 15.5, fill: `url(#${id}-critical)`, 'fill-opacity': .95, stroke: '#b397ce', 'stroke-opacity': .8 });
-  rounded(badgeB, 185, badgeY, 136, 31, { rx: 15.5, fill: `url(#${id}-muted)`, 'fill-opacity': .95, stroke: '#94afc4', 'stroke-opacity': .8 });
-  const badgeLabelA = text(badgeA, '50% access', 101, badgeY + 20, 14, { fill: '#765c91' });
-  const badgeLabelB = text(badgeB, '50% masked', 253, badgeY + 20, 14, { fill: '#5e768b' });
+  const badgeSurfaceA = rounded(badgeA, 33, badgeY, 136, 31, { rx: 15.5, fill: `url(#${id}-critical)`, 'fill-opacity': .95, stroke: '#b397ce', 'stroke-opacity': .8 });
+  const badgeSurfaceB = rounded(badgeB, 185, badgeY, 136, 31, { rx: 15.5, fill: `url(#${id}-muted)`, 'fill-opacity': .95, stroke: '#94afc4', 'stroke-opacity': .8 });
+  const badgeLabelA = text(badgeA, '50% access', 101, badgeY + 20, 14, { fill: '#6c4d88' });
+  const badgeLabelB = text(badgeB, '50% masked', 253, badgeY + 20, 14, { fill: '#4f6c83' });
   [badgeLabelA, badgeLabelB].forEach(node => { node.style.fontWeight = '600'; });
   let animate = () => {};
 
@@ -75,7 +75,7 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
     const gateBottom = el('path', { d: 'M177 180 V197', fill: 'none', stroke: '#ab9fc3', 'stroke-width': 3, 'stroke-linecap': 'round' }, group);
     const gap = el('path', { d: 'M177 164 V180', fill: 'none', stroke: '#ab9fc3', 'stroke-width': 3, 'stroke-linecap': 'round' }, group);
     const dots = Array.from({ length: 3 }, () => el('circle', { cx: 103, cy: 172, r: 4, fill: '#a5bad4', stroke: 'white', 'stroke-width': 1.5 }, group));
-    text(group, 'One dependency. Two training routes.', 177, 253, 13, { fill: '#8a9aaf' });
+    text(group, 'One dependency. Two training routes.', 177, 253, 13, { fill: '#6b7f93' });
     animate = ({ time, still }) => {
       const phase = (time % 4800) / 4800;
       const open = still ? .5 : clamp(Math.cos(phase * Math.PI * 2) * 2 + .5);
@@ -88,8 +88,8 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
         dot.setAttribute('cx', still ? 115 + i * 62 : 103 + travel * 146);
         setOpacity(dot, still ? .35 : open * Math.sin(travel * Math.PI) * .9);
       });
-      setOpacity(badgeA, still ? 1 : .45 + open * .55);
-      setOpacity(badgeB, still ? 1 : 1 - open * .55);
+      setOpacity(badgeSurfaceA, still ? 1 : .45 + open * .55);
+      setOpacity(badgeSurfaceB, still ? 1 : 1 - open * .55);
     };
     // Keep the baseline visible; a closed gate masks access, not video generation.
     baseline.setAttribute('data-constant', 'training-video-branch');
@@ -102,14 +102,14 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
       const px = 24 + i * 52;
       const batch = el('g', { 'data-microbatch': i + 1, 'data-future-access': String(allowed) }, group);
       rounded(batch, px, 113, 46, 65, { rx: 15, fill: `url(#${id}-${allowed ? 'allow' : 'mask'})`, 'fill-opacity': .8 });
-      text(batch, `0${i + 1}`, px + 23, 137, 13, { fill: '#8a9aaf' });
+      text(batch, `0${i + 1}`, px + 23, 137, 13, { fill: '#6b7f93' });
       if (allowed) el('path', { d: `M${px + 14} 156 L${px + 21} 162 L${px + 32} 150`, fill: 'none', stroke: '#93adbb', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, batch);
       else el('path', { d: `M${px + 17} 161 L${px + 29} 150`, stroke: '#ad9ac0', 'stroke-width': 2, 'stroke-linecap': 'round' }, batch);
       batchNodes.push(batch);
     });
     const cursor = rounded(group, 23, 112, 48, 67, { rx: 16, fill: 'none', stroke: '#9eacc5', 'stroke-width': 1.5, 'stroke-opacity': .7 });
     const pointer = el('circle', { cx: 47, cy: 190, r: 3, fill: '#a89cc3' }, group);
-    text(group, 'microbatches', 177, 213, 13, { fill: '#8a9aaf' });
+    text(group, 'microbatches', 177, 213, 13, { fill: '#6b7f93' });
     const outcome = text(group, 'future-video access', 177, 248, 17);
     animate = ({ time, still }) => {
       const index = Math.floor(time / 1600) % samples.length;
@@ -126,19 +126,19 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
       batchNodes.forEach((node, i) => setOpacity(node, still || i === index ? 1 : .55));
       const value = still ? 'One route per microbatch' : samples[index] ? 'future-video access' : 'future-video masked';
       if (outcome.textContent !== value) outcome.textContent = value;
-      setOpacity(badgeA, still || samples[index] ? 1 : .45);
-      setOpacity(badgeB, still || !samples[index] ? 1 : .45);
+      setOpacity(badgeSurfaceA, still || samples[index] ? 1 : .45);
+      setOpacity(badgeSurfaceB, still || !samples[index] ? 1 : .45);
     };
-    text(group, 'Illustrative samples · not a fixed schedule', 177, 336, 12, { fill: '#96a3b5' });
+    text(group, 'Illustrative samples · not a fixed schedule', 177, 336, 12, { fill: '#6b7f93' });
   } else {
     const cell = 35, gap = 6, gx = 103, gy = 112;
     const grid = el('g', { 'data-attention-matrix': 'C,V,A,S' }, group);
-    text(group, 'Keys', 182, 84, 12, { fill: '#8196aa' });
-    text(group, 'Queries', 52, 191, 12, { fill: '#8196aa', transform: 'rotate(-90 52 191)', 'dominant-baseline': 'middle' });
+    text(group, 'Keys', 182, 84, 12, { fill: '#677f95' });
+    text(group, 'Queries', 52, 191, 12, { fill: '#677f95', transform: 'rotate(-90 52 191)', 'dominant-baseline': 'middle' });
     ORDER.forEach((name, i) => {
       const meaning = { C: 'Observed visual context', V: 'Noisy future-video tokens', A: 'Noisy action tokens', S: 'State tokens' }[name];
-      const column = text(group, name, gx + i * (cell + gap) + cell / 2, gy - 8, 16, { fill: '#7289a2' });
-      const row = text(group, name, gx - 17, gy + i * (cell + gap) + cell / 2 + 5, 16, { fill: '#7289a2' });
+      const column = text(group, name, gx + i * (cell + gap) + cell / 2, gy - 8, 16, { fill: '#566f89' });
+      const row = text(group, name, gx - 17, gy + i * (cell + gap) + cell / 2 + 5, 16, { fill: '#566f89' });
       [column, row].forEach(node => { el('title', {}, node).textContent = meaning; });
     });
     let routed, halo, slash;
@@ -154,7 +154,7 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
       }
     }));
     text(group, 'Future video → action', 177, 291, 16);
-    text(group, 'C context · V video · A action · S state', 177, 356, 12, { fill: '#8295aa' });
+    text(group, 'C context · V video · A action · S state', 177, 356, 12, { fill: '#637b91' });
     animate = ({ time, still }) => {
       // Hold each sampled route clearly, with a short smooth change between them.
       const light = still ? .5 : clamp(.5 + 2 * Math.cos(time / 4000 * Math.PI * 2));
@@ -164,9 +164,9 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
       routed.setAttribute('stroke', light >= .5 ? '#b397ce' : '#b4c2d0');
       routed.setAttribute('data-visible', still ? 'sampled' : light >= .5 ? 'true' : 'false');
       setOpacity(slash, still ? .5 : (1 - light) * .88);
-      // Fade each entire badge, including its text, with the routed cell.
-      setOpacity(badgeA, still ? 1 : .28 + light * .72);
-      setOpacity(badgeB, still ? 1 : 1 - light * .72);
+      // Animate each badge surface with its route; both labels stay readable.
+      setOpacity(badgeSurfaceA, still ? 1 : .28 + light * .72);
+      setOpacity(badgeSurfaceB, still ? 1 : 1 - light * .72);
       badgeA.setAttribute('data-active', still ? 'sampled' : String(light >= .5));
       badgeB.setAttribute('data-active', still ? 'sampled' : String(light < .5));
     };

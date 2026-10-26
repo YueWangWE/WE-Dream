@@ -1,5 +1,5 @@
 /* ViTacFormer full-viewport background structure; animation is an original extension. */
-.hero{height:100svh;min-height:700px;max-height:1220px;position:relative;isolation:isolate;overflow:hidden;background:#edf2f7;color:#172d46;display:grid;place-items:center}
+.hero{height:100svh;min-height:780px;max-height:1220px;position:relative;isolation:isolate;overflow:hidden;background:#edf2f7;color:#172d46;display:grid;place-items:center}
 .hero-wall{position:absolute;inset:0;z-index:-2;overflow:clip;background:#edf2f7}
 .wall-drift{width:100%;height:100%;transform:scale(1.75)}
 .wall-revealing .wall-drift{animation:wall-reveal 5s cubic-bezier(.22,.55,.38,1) both;will-change:transform}
@@ -11,19 +11,23 @@
 .wall-tile video.wall-preview{position:absolute;inset:0;opacity:0;transition:opacity .16s ease}
 .wall-tile video.wall-preview.is-presented{opacity:1}
 .wall-tile:focus-visible{outline:3px solid #5f8ec2;outline-offset:-3px}
-.hero-shade{position:absolute;inset:0;background:linear-gradient(135deg,rgba(234,243,255,.59),rgba(255,255,255,.48) 40%,rgba(242,235,255,.59));z-index:-1;pointer-events:none;transition:opacity .7s}
-.hero-content{text-align:center;padding:100px 24px 130px;max-width:1150px;transition:opacity .5s,transform .8s;pointer-events:none;text-shadow:0 2px 26px rgba(255,255,255,.8)}
+.hero-shade{position:absolute;inset:0;background:radial-gradient(ellipse 85% 62% at 50% 49%,rgba(250,251,253,.92),rgba(250,251,253,.76) 46%,transparent 100%),linear-gradient(135deg,rgba(234,243,255,.59),rgba(255,255,255,.48) 40%,rgba(242,235,255,.59));z-index:-1;pointer-events:none;transition:opacity .7s}
+.hero-content{text-align:center;padding:96px 28px 92px;width:min(1120px,100%);max-width:1120px;transition:opacity .5s,transform .8s;pointer-events:none;text-shadow:0 2px 26px rgba(255,255,255,.8)}
 .hero-content a,.hero-content button{pointer-events:auto}
-.hero h1{font-family:Nunito,var(--sans);font-weight:800;letter-spacing:-.025em;font-size:clamp(90px,12.5vw,180px);line-height:1.08;margin:0 0 24px;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 3px 18px #ffffffa6)}
+.hero h1{font-family:Nunito,var(--sans);font-weight:800;letter-spacing:-.025em;font-size:clamp(72px,8.2vw,118px);line-height:1.08;margin:0 0 25px;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 3px 18px #ffffffa6)}
 .hero-brand-we,.hero-brand-dream{display:inline-block;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 .hero-brand-we{background-image:linear-gradient(105deg,#6486bd,#8b80bb)}
 .hero-brand-dream{background-image:linear-gradient(105deg,#8b80bb,#bf87a7);font-style:italic;padding-right:.05em}
-.hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(18px,2.05vw,29px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.4;margin:0}
+.hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(25px,2.4vw,34px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.4;margin:0}
 .hero-paper-title{margin-bottom:3px}
-.hero-actions{display:flex;justify-content:center;gap:10px;margin:30px 0 0;flex-wrap:wrap}
-.hero .button{border-color:#fff;color:#294667;background:#ffffff9e;backdrop-filter:blur(12px)}
-.hero .button-primary{color:#202c3c;background:#315c89;border-color:#315c89;color:#fff}
-.hero .button:hover{transform:translateY(-3px);background:#fff;color:#192538}
+.hero-actions{display:flex;justify-content:center;gap:12px;margin:27px 0 0;flex-wrap:wrap}
+/* Equal resource buttons keep the project identity, rather than one action, prominent. */
+.hero .button-resource{gap:10px;min-height:52px;padding:13px 25px;border-color:#58749e;background:#58749e;color:#fff;font-size:17px;font-weight:550;line-height:1.4;box-shadow:0 3px 12px #3247660d;text-shadow:none;transition:background .2s,border-color .2s,box-shadow .2s,transform .2s}
+.hero .button-resource:not([aria-disabled=true]):hover{background:#48648e;border-color:#48648e;box-shadow:0 5px 15px #3247661c;transform:translateY(-2px)}
+.hero .button-resource:focus-visible{outline:2px solid #54658c;outline-offset:4px}
+.hero .button-resource[aria-disabled=true]{cursor:default}
+.button-icon{display:block;flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.button-icon-github{fill:currentColor;stroke:none}
 .hero-bottom{position:absolute;bottom:28px;left:36px;right:36px;display:flex;align-items:center;gap:28px;font-size:11px;letter-spacing:.09em;z-index:3}
 .wall-back{color:#294667;background:#ffffffbb;border:1px solid #ffffffcc;padding:9px 14px;border-radius:50px;backdrop-filter:blur(12px);font-size:11px;cursor:pointer}
 .scroll-cue{color:#36516c;margin-left:auto}.scroll-cue span{margin-left:12px;font-size:18px}
@@ -38,7 +42,7 @@
 .wall-revealed .wall-drift{animation:none;transform:scale(1);will-change:auto}.wall-focused .wall-tile:not(.is-focused){opacity:.12}.wall-focused .is-focused{cursor:default}
 .motion-paused .wall-drift{animation-play-state:paused}
 @keyframes wall-reveal{from{transform:scale(1.75)}to{transform:scale(1)}}
-@media(max-width:760px){.hero{min-height:640px;max-height:950px}.wall-camera{grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(var(--wall-mobile-rows,10),1fr);gap:4px;padding:4px}.hero-content{padding:100px 20px 145px}.hero h1{font-size:clamp(72px,16vw,120px);margin-bottom:25px}.hero-paper-title,.hero-subtitle{font-size:18px;line-height:1.4;max-width:350px;margin-inline:auto}.hero-paper-title{margin-bottom:5px}.hero-actions{gap:8px}.hero .button{padding:11px 18px;font-size:12px}.hero-bottom{left:20px;right:20px;bottom:23px;gap:10px}.scroll-cue{display:none}.wall-back{top:84px;right:20px}.wall-focus-label{bottom:78px;font-size:12px;padding:12px 15px;border-radius:16px}}
+@media(max-width:760px){.hero{height:auto;min-height:max(780px,100svh);max-height:none}.wall-camera{grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(var(--wall-mobile-rows,10),1fr);gap:4px;padding:4px}.hero-content{padding:100px 20px 94px}.hero h1{font-size:clamp(50px,12.6vw,86px);margin-bottom:16px}.hero-paper-title,.hero-subtitle{font-size:21px;line-height:1.4;max-width:480px;margin-inline:auto;text-wrap:balance}.hero-paper-title{margin-bottom:5px}.hero-actions{gap:8px}.hero .button-resource{min-height:48px;padding:11px 21px;font-size:16px}.button-icon{width:18px;height:18px}.hero-bottom{left:20px;right:20px;bottom:23px;gap:10px}.scroll-cue{display:none}.wall-back{top:84px;right:20px}.wall-focus-label{bottom:78px;font-size:12px;padding:12px 15px;border-radius:16px}}
 @media(prefers-reduced-motion:reduce){.wall-drift,.wall-revealing .wall-drift{animation:none;transform:scale(1)}.wall-camera,.hero-content,.wall-tile video.wall-preview{transition:none}}
 
 .wall-focused .is-focused video{object-fit:contain}
@@ -57,7 +61,7 @@
    releasing it restores the normal preview layer only after the zero seek. */
 .wall-focused .is-focused video.wall-preview[hidden]{display:block!important;opacity:1;z-index:0;transition:none}
 .wall-focused .is-focused .wall-hd.is-ready{z-index:3}
-@media(max-width:760px){.hero h1{font-size:clamp(54px,15.4vw,108px);white-space:nowrap}}
+@media(max-width:760px){.hero h1{font-size:clamp(50px,12.6vw,86px);white-space:nowrap}}
 /* Light hero navigation, kept here with the hero's own palette. */
 .site-header{color:#253e5a}.site-header .nav-paper{border-color:#ffffffce;background:#ffffffa8;color:#294667}.site-header .menu-toggle{border-color:#ffffffd9;background:#ffffffb3;color:#294667}
 .wall-playback-notice{position:absolute;left:50%;bottom:57px;transform:translateX(-50%);z-index:5;border:1px solid #fff;background:#fffffff0;color:#375674;border-radius:20px;padding:7px 13px;font:11px var(--sans,Arial,sans-serif);cursor:pointer}.wall-playback-notice[hidden]{display:none}
@@ -83,3 +87,60 @@
 .wall-focus-arrow:focus-visible{outline:3px solid #456f9c;outline-offset:3px}
 .wall-focus-arrow:disabled{opacity:.3;cursor:default;box-shadow:none}
 @media(prefers-reduced-motion:reduce){.wall-focus-moving .wall-camera,.wall-focus-arrow{transition:none}}
+
+/* Authorship stays readable on the opening wall without competing with the title. */
+.hero-authorship{margin:34px auto 0;max-width:1040px;color:#292c43;--mark-coin:#24577b;--mark-lead:#1e665a;--mark-equal:#654184;--mark-corresponding:#864060}
+.author-list{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 22px;list-style:none;padding:0;margin:0 auto;max-width:1040px;font-size:22px;line-height:1.35;text-wrap:balance}
+.author-list::before,.author-list::after{content:"";flex-basis:100%;height:0}
+.author-list::before{order:1}.author-list::after{order:3}
+.author-list li:nth-child(n+4){order:2}
+.author-list li:nth-child(n+9){order:4}
+.author-list li{display:inline-flex;align-items:baseline;white-space:nowrap;gap:3px}
+.author-name{font-family:Georgia,"Times New Roman",serif;font-weight:700;letter-spacing:-.015em}
+a.author-name{color:inherit;border-radius:2px;text-decoration-line:underline;text-decoration-color:transparent;text-decoration-thickness:1.5px;text-underline-offset:4px;transition:color .18s,text-decoration-color .18s}
+a.author-name:hover,a.author-name:focus-visible{color:#69559b;text-decoration-color:currentColor}
+a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
+.author-list sup{display:inline-flex;align-items:center;align-self:flex-start;gap:3px;margin-top:1px;font-size:11px;line-height:1.4}
+.author-affil-index{color:#526b80;margin-right:2px;font-weight:400}
+.author-mark{display:inline-flex;align-items:center;justify-content:center;width:16px;height:17px;font-weight:600;line-height:1;text-shadow:none}
+.author-mark svg{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
+.mark-coin{color:var(--mark-coin)}.mark-lead{color:var(--mark-lead)}.mark-equal{color:var(--mark-equal);font-size:20px;transform:translateY(2px)}.mark-corresponding{color:var(--mark-corresponding);font-size:17px}
+.author-affiliations{display:flex;justify-content:center;flex-wrap:wrap;gap:5px 22px;margin-top:19px;font-size:17px;line-height:1.5;color:#51677a;font-weight:400}
+.author-affiliations sup{font-size:10px;margin-right:2px}
+.author-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:5px 17px;margin:12px auto 0;font-size:15.5px;line-height:1.45;color:#4e6075;font-weight:400}
+.author-legend>span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.author-legend .author-mark{flex:none}
+.author-legend .legend-coin{color:var(--mark-coin)}
+.author-legend .legend-lead{color:var(--mark-lead)}
+.author-legend .legend-equal{color:var(--mark-equal)}
+.author-legend .legend-corresponding{color:var(--mark-corresponding)}
+@media(max-width:760px){
+ .hero-authorship{margin-top:24px;max-width:540px}
+ .author-list{font-size:17px;gap:10px 13px;max-width:540px}
+ .author-list::before,.author-list::after{display:none}
+ .author-list li:nth-child(n){order:0}
+ .author-list sup{font-size:9px;gap:2px}
+ .author-list .author-mark{width:13px;height:14px}
+ .author-list .author-mark svg{width:13px;height:13px}
+ .author-list .mark-equal{font-size:17px}
+ .author-list .mark-corresponding{font-size:14px}
+ .author-affiliations{font-size:15px;gap:5px 14px;margin-top:16px}
+ .author-legend{font-size:14px;gap:7px 13px;max-width:440px;margin-top:11px}
+ .legend-coin{justify-content:center;flex-basis:100%}
+ .hero-actions{margin-top:25px}
+}
+
+/* A comfortable tap target without crowding the narrow hero. */
+@media(max-width:460px){.hero-actions{max-width:310px;margin-inline:auto}.hero-actions .button-resource:last-child{margin-inline:40px}}
+
+/* Solid project-lead pennant follows the paper's filled flag silhouette. */
+.author-mark.mark-lead svg{stroke-width:1.3}
+.author-mark .flag-fill{fill:currentColor;stroke:none}
+/* One light frame groups navigation without giving every link its own button. */
+@media(min-width:761px){
+ .site-header nav{position:absolute;left:50%;top:24px;transform:translateX(-50%);min-height:54px;padding:4px 20px;border:1px solid #ffffffc7;border-radius:999px;background:#ffffffa6;backdrop-filter:blur(12px);box-shadow:0 4px 20px #30476609;gap:26px}
+}
+@media(min-width:761px) and (max-width:1000px){.site-header nav{gap:18px;padding-inline:16px}}
+
+/* Keep the desktop author rows intact just above the mobile breakpoint. */
+@media(min-width:761px) and (max-width:960px){.author-list{font-size:clamp(17.5px,calc(2.44vw - 1px),21px);column-gap:16px}.author-legend{max-width:540px;column-gap:13px}}
