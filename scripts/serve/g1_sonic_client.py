@@ -133,6 +133,16 @@ def fsq_quantize(continuous_value, fsq_min=FSQ_MIN, fsq_max=FSQ_MAX, fsq_step=FS
     return quantized
 
 
+def pad_to_macro_block(frame, macro_block_size=16):
+    """Zero-pad bottom/right to a multiple of macro_block_size, as the training data
+    converter does (convert_g1_sonic_to_lerobot.py): ZED 672x376 -> 672x384."""
+    h, w = frame.shape[:2]
+    pad_h = (-h) % macro_block_size
+    pad_w = (-w) % macro_block_size
+    if pad_h == 0 and pad_w == 0:
+        return frame
+    return cv2.copyMakeBorder(frame, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+
 
 class RSCamera:
     """RealSense camera client - matches client_AR.py implementation."""
@@ -634,7 +644,7 @@ class TokenPolicyClient:
         frame = self._camera.get_frame()
         if frame is None:
             return
-        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        frame_rgb = pad_to_macro_block(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
 
         with self.image_buffer_lock:
             self.image_buffer.append(frame_rgb)

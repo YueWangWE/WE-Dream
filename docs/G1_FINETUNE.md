@@ -99,4 +99,4 @@ Only the defaults that differ from pretraining are listed here. See [command syn
 
 > **Mixture and statistics:** one merged G1 root, weight 1, `balance_dataset_weights=false`. With `use_global_metadata=false`, all tasks share that root's statistics. Deployment uses the saved G1 metadata.
 
-> **Author review required:** verify every launcher parameter and the downstream checkpoint choice. **Deployment review required:** conversion pads 672×376 images to 672×384, whereas the RTC neck client currently resizes to 672×384, while the ordinary client forwards the original image. Follow the [camera preprocessing checklist](RELEASE_REVIEW.md#camera-preprocessing-alignment) to verify the final data and robot paths before changing this behavior.
+> **Author review required:** verify every launcher parameter and the downstream checkpoint choice.

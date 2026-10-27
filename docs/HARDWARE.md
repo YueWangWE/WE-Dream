@@ -35,4 +35,4 @@ The measured angles on port 5560 are in the motor frame, so measured pitch has t
 
 `zed_server.py` defaults: VGA resolution (672×376 per eye), 30 FPS, depth off, JPEG quality 80 (RGB) and 60 (stereo). The policy uses the left RGB image.
 
-> **Preprocessing check:** the G1 training videos store the 672×376 image with 8 black rows padded at the bottom (672×384, from `convert_g1_sonic_to_lerobot.py`). Track the deployment-side handling in the [camera preprocessing checklist](RELEASE_REVIEW.md#camera-preprocessing-alignment).
+> **Preprocessing:** the G1 training videos and both clients pad the 672×376 image with 8 black rows at the bottom (672×384).

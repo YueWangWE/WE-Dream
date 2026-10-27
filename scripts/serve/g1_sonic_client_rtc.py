@@ -74,10 +74,6 @@ from collections import deque
 import cv2
 import numpy as np
 
-# RTC neck-camera target, documented by the existing capture path.
-# Keep separate from the ordinary client, which forwards the original image.
-POLICY_IMAGE_RESOLUTION = (672, 384)
-
 # Import all hardware / protocol helpers from the proven non-RTC client so the
 # neck vs no-neck I/O, ZMQ wire formats, FSQ quantization and the websocket
 # policy client stay byte-for-byte identical and never drift. Importing this
@@ -90,6 +86,7 @@ from g1_sonic_client import (
     NeckStateReader,
     NeckPublisher,
     fsq_quantize,
+    pad_to_macro_block,
     _mujoco29_to_isaaclab29,
     ENCODER_MODEL,
     ENCODER_VERSION,
@@ -155,9 +152,8 @@ class RTCTokenPolicyClient:
         tick_log_every=1,
     ):
         self._include_neck = include_neck
-        # Neck-mounted RealSense outputs 640x480 natively; keep that size instead
-        # of stretching to the ZED-era 672x384 (must match the training data).
-        self._img_resolution = (640, 480) if use_realsense else POLICY_IMAGE_RESOLUTION
+        # Neck-mounted RealSense outputs 640x480 natively; keep that size.
+        self._use_realsense = use_realsense
         self._prompt = prompt
         self._action_dim = ACTION_DIM_NECK if include_neck else ACTION_DIM_DEFAULT
         self._tick_log_every = max(int(tick_log_every), 1)  # per-tick heartbeat throttle
@@ -257,11 +253,11 @@ class RTCTokenPolicyClient:
         if frame is None:
             return None
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB).astype(np.uint8)
-        # ZED (neck) outputs 672x376 -> resize to the server's expected 672x384.
-        # With --use-realsense the target is 640x480 (RealSense native) instead.
-        # RealSense (no-neck) frames are sent raw; the server transform resizes.
-        if self._include_neck:
-            rgb = cv2.resize(rgb, self._img_resolution)
+        # ZED (neck) outputs 672x376 -> pad 8 black rows to 672x384, as in the training data.
+        # With --use-realsense the neck frame is resized to 640x480 (RealSense native).
+        if self._include_neck and self._use_realsense:
+            rgb = cv2.resize(rgb, (640, 480))
+        rgb = pad_to_macro_block(rgb)
 
         state = self._state_reader.get_state()
         if state is None:
@@ -710,8 +706,8 @@ def main():
                              "(30 lines/s); events (trigger/swap/freeze/miss) always print.")
     parser.add_argument("--use-realsense", action="store_true",
                         help="Neck camera is a RealSense (640x480 native): resize the "
-                             "include-neck egocentric frame to 640x480 instead of the "
-                             "ZED-era 672x384. Use with checkpoints trained on RealSense data.")
+                             "include-neck egocentric frame to 640x480 instead of padding "
+                             "the ZED frame to 672x384. Use with checkpoints trained on RealSense data.")
     args = parser.parse_args()
 
     print(f"[RTC] include_neck={args.include_neck}, use_realsense={args.use_realsense}, "
