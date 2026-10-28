@@ -7,7 +7,7 @@ Real-robot runs combine the WE-Dream policy with the SONIC whole-body controller
 | Component | Runs on | Program | Environment | Setup |
 |---|---|---|---|---|
 | Camera and neck service | G1 onboard computer | `zed_server.py` (SONIC repo) | `zed` conda env on the G1 | [G1 camera and neck installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/neck/docs/source/getting_started/installation_g1_camera_neck.md) |
-| Whole-body controller | Desktop | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | `git submodule update --init third_party/GR00T-WholeBodyControl`, then [deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ed97053/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ed97053/docs/source/getting_started/download_models.md) |
+| Whole-body controller | Desktop | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | `git submodule update --init third_party/GR00T-WholeBodyControl`, then [deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c/docs/source/getting_started/download_models.md) |
 | Policy server | Desktop | `scripts/serve/serve.sh` | `we-dream-deploy` | [Environment](ENVIRONMENT.md#rtx-5090--blackwell-deployment) |
 | Robot client | Desktop | `scripts/serve/g1_sonic_client_rtc.py` or `g1_sonic_client.py` | `we-dream-deploy` | Same as the policy server |
 
