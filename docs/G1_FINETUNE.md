@@ -38,19 +38,19 @@ Raw recording frames (before conversion) contain `states.qpos`, `states.hand_joi
 
 > The neck convention in the deployment guide is Pico-compatible: when combining recordings, its documented SlimeVR convention negates both **action** yaw and pitch; measured neck states are unchanged. The downstream motor sign configuration must agree. Confirm the actual recording convention before applying a sign change; directory names alone are not reliable. No automatic sign correction is performed here.
 
+## Record demonstrations
+
+Teleoperate the G1 and record raw episodes as in [G1 teleoperation and recording](TELEOP.md).
+
 ## Convert selected training recordings
 
-```text
-data/g1/raw/demonstration_example/episode_0/
-  data.json
-  color/frame_000000.jpg
-  ...
-```
+Pass one or more recorded datasets (`outputs/<timestamp>/` from [TELEOP](TELEOP.md#4-recorded-dataset)):
 
 ```bash
-python scripts/data/convert_g1_sonic_to_lerobot.py \
-  --input-dir data/g1/raw --output-root data/g1_sonic_lerobot_we-dream-release \
-  --include-neck --fps 30 --task-text "pour water" \
+python scripts/data/convert_sonic_lerobot_to_we_dream.py \
+  --input-dir outputs/<session-1> outputs/<session-2> \
+  --output-root data/g1_sonic_lerobot_we-dream-release \
+  --include-neck \
   --train-ratio 1 --val-ratio 0 --test-ratio 0 --shuffle-seed 42
 python scripts/data/convert_lerobot_to_gear.py \
   --dataset-path data/g1_sonic_lerobot_we-dream-release --embodiment-tag g1_sonic_neck \
@@ -60,7 +60,7 @@ python scripts/data/convert_lerobot_to_gear.py \
 python examples/read_prepared_dataset.py --root data/g1_sonic_lerobot_we-dream-release --state-dim 45 --action-dim 80
 ```
 
-> `--fps` writes a regular timebase and controls video encoding; it does not synchronize or physically resample irregular recordings. Input images and state/action rows must already be aligned.
+Each episode keeps the task recorded with `--task-prompt`; `--task-text` overrides it.
 
 > `--shuffle-seed` mixes sessions before assigning episode IDs and records the mapping in `meta/episode_order.json`. This improves shard diversity and complements runtime shuffling.
 

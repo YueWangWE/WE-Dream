@@ -31,7 +31,7 @@ TODO: Add the project introduction.
 |---|---|
 | Setup and downloads | [Get started](#get-started) · [1. Setup](#1-setup) · [Environments](docs/ENVIRONMENT.md) · [Model downloads and conversion](docs/CHECKPOINTS.md) |
 | Pretraining | [2. Reproduce pretraining](#2-reproduce-pretraining) · [Processed datasets](docs/DATA.md) · [Training guide](docs/PRETRAIN.md) |
-| Robot finetuning | [3. Finetune on G1 data](#3-finetune-on-g1-data) · [Finetuning guide](docs/G1_FINETUNE.md) · [New embodiment](docs/NEW_EMBODIMENT.md) |
+| Robot finetuning | [3. Finetune on G1 data](#3-finetune-on-g1-data) · [Finetuning guide](docs/G1_FINETUNE.md) · [Teleoperation and recording](docs/TELEOP.md) · [New embodiment](docs/NEW_EMBODIMENT.md) |
 | Model and action representations | [Model and routed attention](docs/MODEL.md) · [Hand-action definition](docs/HAND_ACTION.md) · [Minimal LAM example](docs/LATENT_ACTION.md) |
 | Evaluation and deployment | [4. Run a G1 policy](#4-run-a-g1-policy) · [Open-loop evaluation](docs/DEPLOYMENT.md#open-loop-client-no-robot) · [Server and client](docs/DEPLOYMENT.md) · [SONIC robot stack](docs/SONIC.md) · [Hardware](docs/HARDWARE.md) |
 | Project maintenance | [Development checks](#development-checks) · [Release review](docs/RELEASE_REVIEW.md) · [Acknowledgments](#acknowledgments) · [License and attribution](#license-and-attribution) |

@@ -14,10 +14,8 @@
 
 ## Deployment-team checks
 
-<span style="color:red">🔴 TODO — deployment team: verify the [SONIC robot stack](SONIC.md) startup and stop sequence on the robot.</span>
-
 - [x] Complete the SONIC setup: [SONIC robot stack](SONIC.md) gives the repository, pinned commit, installation and model download. `encoder_client.py` is now bundled in `scripts/serve/`; `model_encoder.onnx` comes from `download_from_hf.py`.
-- [ ] Document G1 data collection in the [finetuning guide](G1_FINETUNE.md#convert-selected-training-recordings): recording tools and commands, synchronized `data.json` / `color/` output, and how `actions.token` is generated with the matching SONIC encoder.
+- [x] Document G1 data collection in the [teleoperation guide](TELEOP.md): recording tools and commands, the LeRobot output of `run_data_exporter.py`, and how `action.motion_token` is recorded with the matching SONIC encoder; `convert_sonic_lerobot_to_we_dream.py` converts it.
 - [x] Verify the final camera choice and multipart wire format. The SONIC `zed_server.py` replies `[rgb_jpeg, stereo_jpeg]` on 5558; the client pads missing parts and decodes only part 0, so the two-part reply works unchanged.
 - [x] Verify neck state and command channels: the client reads measured `[yaw,pitch]` on 5560 and publishes commands on 5570. In the G1 training data, `state.neck` pitch has the opposite sign of `action.neck` pitch (per-episode correlation −0.96; yaw +0.90), matching the motor-frame 5560 stream, so no client sign flip is needed.
 - [ ] Confirm Pico/SlimeVR action signs, radian units, state/action order, dataset time alignment and the motor-side sign settings. The paper's prose order “pitch/yaw” must not override code's serialized `[yaw,pitch]` order without checking.
@@ -31,6 +29,7 @@
 - Use the final neck-enabled interface (45-D state, 80-D action).
 - RTC always requests action-only; it needs no additional `--action-only` flag.
 - RTC uses `stride1` at both ends, with server `RTC_STRIDE1=1`.
+- The [SONIC robot stack](SONIC.md) startup and stop sequence was verified on the G1.
 - Both G1 clients pad the 672×376 ZED frame with 8 black bottom rows to 672×384, matching the training data converter.
 - The three LAM pipelines share adjacent-frame pairing, RGB crop/resize/normalization, checkpoint and encoder output; source readers and scheduling differ.
 - Training acceleration patches are already connected to startup. FSDP2 enables compiled attention; ZeRO-3 does not.
