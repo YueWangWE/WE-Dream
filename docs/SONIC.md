@@ -48,6 +48,16 @@ conda activate we-dream-deploy
 MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/serve.sh rtc-fp8
 ```
 
+For a faster start, export a prequantized snapshot once and serve from it:
+
+```bash
+conda activate we-dream-deploy
+PYTHONPATH=. python scripts/tools/export_prequant.py \
+  --model-path checkpoints/we-dream-g1-latent-2kh \
+  --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding
+MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/quant_serve.sh
+```
+
 Start the RTC client:
 
 ```bash
@@ -56,7 +66,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
   --policy-host 127.0.0.1 --policy-port 5000 --include-neck \
   --camera-host 192.168.123.164 --camera-port 5558 \
   --neck-state-zmq tcp://192.168.123.164:5560 \
-  --prompt "pick the white toy and turn left and walk and throw it into the trash can" \
+  --prompt "pick up the gray hippo toy and place it into the orange bowl" \
   --execution-horizon 12 --inference-delay 10 --guidance-weight 5.0 --kv-scheme stride1
 ```
 
