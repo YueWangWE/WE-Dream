@@ -79,7 +79,7 @@ export async function mountDatasetFilms(root) {
     if (!response.ok) throw new Error('Dataset information could not be loaded.');
     return response.json();
   };
-  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=v38'), read('data/dataset-distribution.json?v=v38')]);
+  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=egowe-20261102'), read('data/dataset-distribution.json?v=v38')]);
   const prefix = `dataset-explorer-${++serial}`, abort = new AbortController();
   const on = (node, type, handler, signal = abort.signal) => node.addEventListener(type, handler, { signal });
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -470,7 +470,7 @@ export async function mountDatasetFilms(root) {
     const tile = { id, title, source, clip, card, stage: card.querySelector('.df-stage'), video: card.querySelector('video'), play: card.querySelector('.df-play'), seek: card.querySelector('.df-seek'), loading: card.querySelector('.df-loading'), error: card.querySelector('.df-error'), abort: new AbortController(), loaded: false, queued: false, visible: false, near: false, paused: false, seeking: false, seekNumber: 0, timer: 0 };
     tile.video.dataset.clipId = id;
     tile.video.muted = true;
-    tile.video.setAttribute('aria-label', clip.media_kind === 'explicit_placeholder_from_other_dataset' ? `${title}, temporary preview from EgoVerse` : `${title}, ${mode === 'pretraining' ? 'human' : 'robot'} first-person dataset video`);
+    tile.video.setAttribute('aria-label', `${title}, ${mode === 'pretraining' ? 'human' : 'robot'} first-person dataset video`);
     tile.posterSrc = clip.preview?.poster || clip.poster;
     tile.seek.setAttribute('aria-label', `Seek ${title}`); tile.error.querySelector('a').href = sourceURL(clip, source);
     const fullscreen = card.querySelector('.df-fullscreen'); fullscreen.setAttribute('aria-label', `Show ${title} fullscreen`);
@@ -530,8 +530,8 @@ export async function mountDatasetFilms(root) {
       const item = distribution.pretraining.sources.find(row => row.id === source.id);
       if (!restored) source.clips.filter(clip => clip.mosaic_preview !== false).slice(0, 9).forEach(clip => createTile(clip.id, source, clip, clip.label || clip.title, item.color));
       $('.df-feature-title').textContent = source.name;
-      $('.df-feature-note').hidden = source.id !== 'egowe';
-      $('.df-feature-note').textContent = source.id === 'egowe' ? 'Temporary preview · EgoVerse footage' : '';
+      $('.df-feature-note').hidden = true;
+      $('.df-feature-note').textContent = '';
     }
     else {
       const source = media.posttraining.sources[0];

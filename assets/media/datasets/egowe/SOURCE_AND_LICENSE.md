@@ -1,4 +1,32 @@
-# EgoWE preview footage — EgoVerse placeholder
+# EgoWE website previews
+
+The nine active EgoWE gallery clips are derived from EgoWE recordings supplied by the project collaborator on 2026-11-02. They replace the previous EgoVerse illustrations. No public dataset license is inferred or asserted.
+
+## Delivery
+
+Each clip is a contiguous 10- or 18-second excerpt, shown at its original playback speed. The entire source field of view is retained, including the fisheye borders. Web copies use 960 × 720 H.264/yuv420p at 24 fps, area downscaling, CRF 28, a 1400 kb/s rate cap, one-second keyframes, no audio, and faststart. Posters are taken at output time 0.25 seconds. No spatial cropping, lens correction, stabilization, or speed change is applied.
+
+Original recordings are retained separately from the website checkout. Source IDs, excerpt boundaries, original and delivery hashes, dimensions, durations and byte sizes are recorded in `data/dataset-media.json`. Expiring signed download credentials are not included in the website. The gallery's direct-video fallback uses its local web copy.
+
+| Source recording | Excerpt (seconds) | Observed activity |
+| --- | ---: | --- |
+| `20260705_060006_UGXVVH/chunk_008` | 226–236 | Trim plastic housings |
+| `20260715_011833_ZWYKUS/chunk_013` | 60–78 | Package plastic items |
+| `20260718_023054_WKZZBU/chunk_006` | 100–118 | Assemble leafy stems |
+| `20260719_112142_DHBYKJ/chunk_012` | 54–72 | Fasten a plastic housing |
+| `20260723_004350_SEUPEV/chunk_013` | 65–83 | Shape cut pieces |
+| `20260815_011558_BKWMNJ/chunk_005` | 140–158 | Assemble device housings |
+| `20260823_061330_ZFRKUG/chunk_002` | 235–253 | Sort plastic components |
+| `20260910_072438_HMAEHB/chunk_005` | 258–276 | Precision work at a microscope |
+| `20260913_063838_KUFHVS/chunk_004` | 10–28 | Assemble cable connectors |
+
+The activity labels describe visible manipulation; they are not official dataset task annotations. The plastic-sorting recording has limited hand visibility near the lower edge of the original view.
+
+## Retained historical assets
+
+The old `egowe-human-wash-cloth.mp4` and matching poster are retained for historical versions and are not referenced by the current EgoWE gallery. Their original provenance is preserved below.
+
+### Former EgoVerse illustration
 
 This local video remains an explicitly labeled EgoVerse placeholder for the EgoWE mosaic. It is not presented as an EgoWE recording or an actual WE-Dream training example.
 
