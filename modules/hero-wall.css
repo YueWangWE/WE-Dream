@@ -98,12 +98,12 @@
 a.author-name{color:inherit;border-radius:2px;text-decoration-line:underline;text-decoration-color:transparent;text-decoration-thickness:1.5px;text-underline-offset:4px;transition:color .18s,text-decoration-color .18s}
 a.author-name:hover,a.author-name:focus-visible{color:#69559b;text-decoration-color:currentColor}
 a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
-.author-list sup{display:inline-flex;align-items:baseline;align-self:flex-start;gap:1px;margin-top:-1px;font-size:12px;line-height:1.4}
+.author-list sup{display:inline-flex;align-items:baseline;align-self:flex-start;gap:1px;margin-top:-1px;font-size:14px;line-height:1.4}
 .author-affil-index{color:#526b80;font-weight:400}
 .author-mark{display:inline-flex;align-items:baseline;justify-content:center;font-family:Georgia,"Times New Roman",serif;font-size:inherit;font-weight:400;line-height:inherit;text-shadow:none}
 .mark-coin{color:var(--mark-coin)}.mark-lead{color:var(--mark-lead)}.mark-equal{color:var(--mark-equal)}.mark-corresponding{color:var(--mark-corresponding)}
 .author-affiliations{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 20px;margin-top:13px;font-size:14px;line-height:1.5;color:#51677a;font-weight:400}
-.author-affiliations sup{font-size:11px;margin-right:2px}
+.author-affiliations sup{font-size:12.5px;margin-right:2px}
 .author-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 16px;margin:8px auto 0;font-size:12px;line-height:1.5;color:#4e6075;font-weight:400}
 .author-legend>span{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}
 .author-legend .author-mark{flex:none;font-size:16px;line-height:1}
@@ -116,7 +116,7 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
  .author-list{font-size:16px;gap:7px 12px;max-width:540px}
  .author-list::before{display:none}
  .author-list li:nth-child(n){order:0}
- .author-list sup{font-size:11px;gap:1px}
+ .author-list sup{font-size:12.5px;gap:1px}
  .author-affiliations{font-size:13px;gap:4px 14px;margin-top:12px}
  .author-legend{font-size:11px;gap:5px 12px;max-width:440px;margin-top:8px}
  .hero-actions{margin-top:25px}
