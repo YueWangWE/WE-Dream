@@ -22,7 +22,7 @@ export const METHOD_PARTS = [
     "key": "routing",
     "label": "Routed attention",
     "title": "Routed attention for action-only inference.",
-    "caption": "Video prediction provides dense supervision for a WAM, but generating future video adds cost during control. Our routed attention samples whether action queries can access noisy future-video tokens, with p = 0.5 in both training stages. Both routes retain observed context and both video and action losses. Mixing these attention routes lets the same model learn with and without future-video access, preparing it for action-only deployment while retaining video prediction as a training objective."
+    "caption": "Across human pretraining and robot post-training, a shared DiT learns to predict future video and actions. Routed attention samples whether action queries can access noisy future-video tokens, enabling this connection with probability p = 0.5 and masking it otherwise. Both routes retain the observed context and supervision for both video and actions. This lets the model learn from video prediction while preparing it for action-only deployment, where future-video generation is omitted."
   },
   {
     "key": "deploy",
@@ -313,7 +313,8 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     const video = layout.videos.execution;
     wire(g, `M${directCenter} ${bottom + 1} V${video.y - 4}`, 3, { id: 'direct-to-execution' });
     wire(g, `M${sonicCenter} ${controlsY + controlsH + 1} V${video.y - 4}`, 3, { id: 'sonic-to-execution' });
-    label(g, '30 Hz continuous control', center, video.y - (mobile ? 15 : 10), { class: 'wd-quiet', 'text-anchor': 'middle' });
+    const streamLabel = label(g, 'Continuous 30 Hz', center, video.y - (mobile ? 36 : 25), { class: 'wd-quiet', 'text-anchor': 'middle' });
+    element('tspan', { x: center, dy: mobile ? 21 : 15 }, streamLabel).textContent = 'command stream';
     videoSlot(g, 'execution');
   }
   function drawConnections() {

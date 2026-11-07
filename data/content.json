@@ -14,7 +14,7 @@
       "trialsPerCondition": 10,
       "gainPoints": 42.2,
       "progress": 96.0,
-      "paperPage": 6,
+      "paperPage": 7,
       "paperLocator": "Table I",
       "metric": "Success rate",
       "unit": "%",
@@ -35,7 +35,7 @@
       "trialsPerCondition": 10,
       "gainPoints": 51.7,
       "progress": 93.9,
-      "paperPage": 7,
+      "paperPage": 8,
       "paperLocator": "Figure 8a",
       "metric": "Success rate",
       "unit": "%",
@@ -56,7 +56,7 @@
       "trialsPerCondition": 10,
       "gainPoints": 65.0,
       "progress": 84.6,
-      "paperPage": 7,
+      "paperPage": 8,
       "paperLocator": "Figure 8b",
       "metric": "Success rate",
       "unit": "%",
@@ -68,7 +68,7 @@
   ],
   "resultNotes": {
     "public": "Results on our real-robot benchmark. Success requires completing every task stage. Each task or condition uses ten trials; averages weight them equally.",
-    "source": "WE-Dream paper draft, pages 6–8.",
+    "source": "WE-Dream final manuscript, Tables XIII–XIV, pages 15–16.",
     "metricDistinction": "Task progress measures the fraction of stages completed and is not a success rate."
   },
   "scaling": {
@@ -160,7 +160,7 @@
       "actionStreamHz": 30,
       "description": "Action-only inference with quantization and real-time chunking supports continuous whole-body action execution.",
       "sourcePage": 8,
-      "measurement": "Mean server-side latency as reported in the paper draft; the 30 Hz value is the action execution stream."
+      "measurement": "Mean server-side latency as reported in the final manuscript; the 30 Hz value is the action execution stream."
     }
   },
   "groups": {
@@ -179,7 +179,7 @@
         "result": {
           "successRate": 100,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -308,7 +308,7 @@
         "result": {
           "successRate": 90,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -441,7 +441,7 @@
         "result": {
           "successRate": 90,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -574,7 +574,7 @@
         "result": {
           "successRate": 90,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -708,7 +708,7 @@
         "result": {
           "successRate": 100,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -846,7 +846,7 @@
         "result": {
           "successRate": 90,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -983,7 +983,7 @@
         "result": {
           "successRate": 80,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -1117,7 +1117,7 @@
         "result": {
           "successRate": 90,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -1255,7 +1255,7 @@
         "result": {
           "successRate": 80,
           "trials": 10,
-          "paperPage": 6,
+          "paperPage": 7,
           "paperLocator": "Table I"
         },
         "clips": [
@@ -1839,7 +1839,7 @@
         "result": {
           "successRate": 60,
           "trials": 10,
-          "paperPage": 7,
+          "paperPage": 8,
           "paperLocator": "Figure 8b"
         },
         "clips": [
@@ -1887,7 +1887,7 @@
         "result": {
           "successRate": 60,
           "trials": 10,
-          "paperPage": 7,
+          "paperPage": 8,
           "paperLocator": "Figure 8b"
         },
         "clips": [
@@ -1926,7 +1926,7 @@
         "key": "pack-chips",
         "label": "Pack chips",
         "title": "Pack chips",
-        "description": "Combine a lateral grasp with placing a cylindrical chip container into a box.",
+        "description": "Combine a lateral grasp with placing a cylindrical chip container into the grocery bag.",
         "skills": [
           "Lateral grasp",
           "Container placement"
@@ -1934,7 +1934,7 @@
         "result": {
           "successRate": 90,
           "trials": 10,
-          "paperPage": 7,
+          "paperPage": 8,
           "paperLocator": "Figure 8b"
         },
         "clips": [
@@ -1980,7 +1980,7 @@
         "result": {
           "successRate": 80,
           "trials": 10,
-          "paperPage": 7,
+          "paperPage": 8,
           "paperLocator": "Figure 8b"
         },
         "clips": [

@@ -917,10 +917,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A2:AA2"
       }
@@ -1575,10 +1575,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A3:AA3"
       }
@@ -2233,10 +2233,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A4:AA4"
       }
@@ -2891,10 +2891,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A5:AA5"
       }
@@ -3549,10 +3549,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A6:AA6"
       }
@@ -4207,10 +4207,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A7:AA7"
       }
@@ -4865,10 +4865,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A8:AA8"
       }
@@ -5523,10 +5523,10 @@
         }
       },
       "source": {
-        "paperPage": 5,
+        "paperPage": 6,
         "paperLabel": "Figure 5",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A9:AA9"
       }
@@ -6181,10 +6181,10 @@
         }
       },
       "source": {
-        "paperPage": 5,
+        "paperPage": 6,
         "paperLabel": "Figure 5",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A10:AA10"
       }
@@ -6839,10 +6839,10 @@
         }
       },
       "source": {
-        "paperPage": 5,
+        "paperPage": 6,
         "paperLabel": "Figure 5",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A11:AA11"
       }
@@ -7497,10 +7497,10 @@
         }
       },
       "source": {
-        "paperPage": 5,
+        "paperPage": 6,
         "paperLabel": "Figure 5",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A12:AA12"
       }
@@ -8157,8 +8157,8 @@
       "source": {
         "paperPage": 8,
         "paperLabel": "Table II",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A13:AA13"
       }
@@ -8815,8 +8815,8 @@
       "source": {
         "paperPage": 8,
         "paperLabel": "Table II",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A14:AA14"
       }
@@ -9473,8 +9473,8 @@
       "source": {
         "paperPage": 8,
         "paperLabel": "Table II",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A15:AA15"
       }
@@ -10129,10 +10129,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Figure 6",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A16:AA16"
       }
@@ -10787,10 +10787,10 @@
         }
       },
       "source": {
-        "paperPage": 6,
+        "paperPage": 7,
         "paperLabel": "Table I",
-        "progressPage": 13,
-        "progressLabel": "Table X",
+        "progressPage": 15,
+        "progressLabel": "Table XIII",
         "sheetTab": "ID Summary",
         "sheetRange": "A17:AA17"
       }
@@ -11232,10 +11232,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A2:AA2"
       }
@@ -11677,10 +11677,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A3:AA3"
       }
@@ -12122,10 +12122,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A4:AA4"
       }
@@ -12567,10 +12567,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A5:AA5"
       }
@@ -13012,10 +13012,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A6:AA6"
       }
@@ -13457,10 +13457,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A7:AA7"
       }
@@ -13902,10 +13902,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A8:AA8"
       }
@@ -14347,10 +14347,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A9:AA9"
       }
@@ -14792,10 +14792,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A10:AA10"
       }
@@ -15237,10 +15237,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L1 Summary",
         "sheetRange": "A11:AA11"
       }
@@ -15479,10 +15479,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A2:AA2"
       }
@@ -15721,10 +15721,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A3:AA3"
       }
@@ -15963,10 +15963,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A4:AA4"
       }
@@ -16205,10 +16205,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A5:AA5"
       }
@@ -16447,10 +16447,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A6:AA6"
       }
@@ -16689,10 +16689,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A7:AA7"
       }
@@ -16931,10 +16931,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A8:AA8"
       }
@@ -17173,10 +17173,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A9:AA9"
       }
@@ -17415,10 +17415,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A10:AA10"
       }
@@ -17657,10 +17657,10 @@
         }
       },
       "source": {
-        "paperPage": 7,
+        "paperPage": 8,
         "paperLabel": "Figure 8",
-        "progressPage": 13,
-        "progressLabel": "Table XI",
+        "progressPage": 16,
+        "progressLabel": "Table XIV",
         "sheetTab": "L2 Summary",
         "sheetRange": "A11:AA11"
       }
@@ -17794,7 +17794,7 @@
         "value": 0.095034
       }
     ],
-    "paperPage": 6,
+    "paperPage": 7,
     "paperLabel": "Figure 6a"
   },
   "aggregation": "Each task or condition has 10 trials. Overall scores weight tasks or conditions equally.",
