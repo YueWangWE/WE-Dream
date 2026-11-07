@@ -1,0 +1,247 @@
+{
+  "clips": [
+    {
+      "id": "egowe-kufhvs-004-s10",
+      "label": "Assemble cable connectors",
+      "src": "assets/media/datasets/egowe/egowe-kufhvs-004-s10.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-kufhvs-004-s10.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-kufhvs-004-s10-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-kufhvs-004-s10-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 50,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        410,
+        390,
+        1520,
+        1140
+      ],
+      "crop16x9": [
+        410,
+        532.5,
+        1520,
+        855.0
+      ],
+      "cropTradeoff": "聚焦连接器与双手，减少上方零件堆和下方前臂。"
+    },
+    {
+      "id": "egowe-ugxvvh-008-s226",
+      "label": "Trim plastic housings",
+      "src": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226-crop20261108.jpg",
+      "duration": 10.0,
+      "objectPositionY": 40,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        540,
+        700,
+        1280,
+        960
+      ],
+      "crop16x9": [
+        540,
+        796.0,
+        1280,
+        720.0
+      ],
+      "cropTradeoff": "保留居中的外壳操作；最后抬头时，底部手腕会更靠边。"
+    },
+    {
+      "id": "egowe-zwykus-013-s60",
+      "label": "Package plastic items",
+      "src": "assets/media/datasets/egowe/egowe-zwykus-013-s60.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-zwykus-013-s60.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-zwykus-013-s60-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-zwykus-013-s60-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 60,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        350,
+        300,
+        1560,
+        1170
+      ],
+      "crop16x9": [
+        350,
+        475.5,
+        1560,
+        877.5
+      ],
+      "cropTradeoff": "聚焦双手包装操作，减少上方物料和下方躯干。"
+    },
+    {
+      "id": "egowe-wkzzbu-006-s100",
+      "label": "Assemble leafy stems",
+      "src": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 100,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        340,
+        390,
+        1584,
+        1188
+      ],
+      "crop16x9": [
+        340,
+        687.0,
+        1584,
+        891.0
+      ],
+      "cropTradeoff": "保留下方双手和枝叶，裁去上方布背景。"
+    },
+    {
+      "id": "egowe-dhbykj-012-s54",
+      "label": "Fasten a plastic housing",
+      "src": "assets/media/datasets/egowe/egowe-dhbykj-012-s54.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-dhbykj-012-s54.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-dhbykj-012-s54-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-dhbykj-012-s54-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 100,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        500,
+        400,
+        1536,
+        1152
+      ],
+      "crop16x9": [
+        500,
+        688.0,
+        1536,
+        864.0
+      ],
+      "cropTradeoff": "保留底部装配位置；举起工具时，右手上缘可能短暂出框。"
+    },
+    {
+      "id": "egowe-seupev-013-s65",
+      "label": "Shape cut pieces",
+      "src": "assets/media/datasets/egowe/egowe-seupev-013-s65.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-seupev-013-s65.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-seupev-013-s65-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-seupev-013-s65-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 100,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        520,
+        700,
+        1280,
+        960
+      ],
+      "crop16x9": [
+        520,
+        940.0,
+        1280,
+        720.0
+      ],
+      "cropTradeoff": "保留锤击和手持裁片，裁去上方桌面杂物。"
+    },
+    {
+      "id": "egowe-bkwmnj-005-s140",
+      "label": "Assemble device housings",
+      "src": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 20,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        544,
+        320,
+        1504,
+        1128
+      ],
+      "crop16x9": [
+        544,
+        376.4,
+        1504,
+        846.0
+      ],
+      "cropTradeoff": "兼顾主要装配位置和向上取放；极端伸手和底部工具边缘可能出框。"
+    },
+    {
+      "id": "egowe-zfrkug-002-s235",
+      "label": "Sort plastic components",
+      "src": "assets/media/datasets/egowe/egowe-zfrkug-002-s235.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-zfrkug-002-s235.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 100,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        690,
+        900,
+        1040,
+        780
+      ],
+      "crop16x9": [
+        690,
+        1095.0,
+        1040,
+        585.0
+      ],
+      "cropTradeoff": "保留最下方偶尔入镜的手；原片大部分时间本就主要显示零件堆。"
+    },
+    {
+      "id": "egowe-hmaehb-005-s258",
+      "label": "Precision work at a microscope",
+      "src": "assets/media/datasets/egowe/egowe-hmaehb-005-s258.mp4",
+      "poster": "assets/media/datasets/egowe/egowe-hmaehb-005-s258.jpg",
+      "croppedSrc": "assets/media/datasets/egowe/egowe-hmaehb-005-s258-crop20261108.mp4",
+      "croppedPoster": "assets/media/datasets/egowe/egowe-hmaehb-005-s258-crop20261108.jpg",
+      "duration": 18.0,
+      "objectPositionY": 70,
+      "sourceSize": {
+        "width": 2328,
+        "height": 1748
+      },
+      "safeCrop": [
+        500,
+        470,
+        1440,
+        1080
+      ],
+      "crop16x9": [
+        500,
+        659.0,
+        1440,
+        810.0
+      ],
+      "cropTradeoff": "保留双手和精细操作区域，减少上方显微镜外壳和下方躯干。"
+    }
+  ]
+}
