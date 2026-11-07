@@ -4,7 +4,7 @@ The nine active EgoWE gallery clips are derived from EgoWE recordings supplied b
 
 ## Delivery
 
-Each clip is a contiguous 10- or 18-second excerpt, shown at its original playback speed. The entire source field of view is retained, including the fisheye borders. Web copies use 960 × 720 H.264/yuv420p at 24 fps, area downscaling, CRF 28, a 1400 kb/s rate cap, one-second keyframes, no audio, and faststart. Posters are taken at output time 0.25 seconds. No spatial cropping, lens correction, stabilization, or speed change is applied.
+Each clip is a contiguous 10- or 18-second excerpt at its original playback speed. The selected B framing removes lens borders and fills a 16:9 frame. A source-pixel safe crop was first downscaled to 960 × 720; the approved comparison-page framing is then exported as a fixed 960 × 540 crop, with no further scaling. Final copies use H.264/yuv420p at 24 fps, CRF 21 medium, one-second keyframes, no audio, and faststart. Posters are taken at output time 0.25 seconds. No lens correction, stabilization, or speed change is applied. Every file passes full decoding, preserved duration/frame-count, and faststart checks.
 
 Original recordings are retained separately from the website checkout. Source IDs, excerpt boundaries, original and delivery hashes, dimensions, durations and byte sizes are recorded in `data/dataset-media.json`. Expiring signed download credentials are not included in the website. The gallery's direct-video fallback uses its local web copy.
 
@@ -21,6 +21,24 @@ Original recordings are retained separately from the website checkout. Source ID
 | `20260913_063838_KUFHVS/chunk_004` | 10–28 | Assemble cable connectors |
 
 The activity labels describe visible manipulation; they are not official dataset task annotations. The plastic-sorting recording has limited hand visibility near the lower edge of the original view.
+
+## Selected B framing
+
+Active files end in `-b16x9-20261108`. The original full-view and safe 4:3 copies remain retained.
+
+| Clip | Crop within the 960 × 720 safe preview |
+| --- | --- |
+| `egowe-ugxvvh-008-s226` | 960 × 540 at (0, 72) |
+| `egowe-zwykus-013-s60` | 960 × 540 at (0, 108) |
+| `egowe-wkzzbu-006-s100` | 960 × 540 at (0, 180) |
+| `egowe-dhbykj-012-s54` | 960 × 540 at (0, 180) |
+| `egowe-seupev-013-s65` | 960 × 540 at (0, 180) |
+| `egowe-bkwmnj-005-s140` | 960 × 540 at (0, 36) |
+| `egowe-zfrkug-002-s235` | 960 × 540 at (0, 180) |
+| `egowe-hmaehb-005-s258` | 960 × 540 at (0, 126) |
+| `egowe-kufhvs-004-s10` | 960 × 540 at (0, 90) |
+
+The narrower framing can exclude peripheral wrists or tools during large reaches; the comparison crops were reviewed over each complete excerpt.
 
 ## Retained historical assets
 
