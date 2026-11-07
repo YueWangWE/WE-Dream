@@ -1,25 +1,41 @@
 {
-  "version": 2,
+  "version": 3,
   "pretraining": {
     "metric": "hours",
-    "approximate": true,
-    "source_label": "Paper · §III-D",
-    "note": "Duration shares use the paper’s rounded post-processing amounts: approximately 822 h EgoDex + 1,166 h EgoVerse, plus nested 3,000 h or 8,000 h EgoWE subsets. The scale names 2k / 5k / 10k are nominal.",
+    "approximate": false,
+    "source_label": "Final paper · Appendix I, Tables III, VI and VII",
+    "note": "Duration shares are calculated from processed training frame counts at 30 Hz after adjacent-frame latent-action alignment. Displayed hours are rounded to one decimal place. The 2k / 5k / 10k scale names are nominal; EgoWE subsets are nested with matched recording-session-duration strata.",
     "sources": [
       {
         "id": "egodex",
         "label": "EgoDex",
-        "color": "#79a9c6"
+        "color": "#79a9c6",
+        "training_frames": 88736505,
+        "episodes": 325778,
+        "source_label": "Final paper · Table III, latent-action row"
       },
       {
         "id": "egoverse",
         "label": "EgoVerse",
-        "color": "#8cbbac"
+        "color": "#8cbbac",
+        "training_frames": 125921805,
+        "episodes": 57134,
+        "source_label": "Final paper · Table VI, latent-action total"
       },
       {
         "id": "egowe",
         "label": "EgoWE",
-        "color": "#b2a1cf"
+        "color": "#b2a1cf",
+        "training_frames": 869375293,
+        "clips": 96480,
+        "recording_sessions": 17564,
+        "distinct_caption_strings": 89889,
+        "source_resolution": [
+          1280,
+          720
+        ],
+        "source_label": "Final paper · Appendix I-A.3 and Table VII",
+        "note": "Corpus counts describe the complete EgoWE set used in the 10k setting. Each clip has a segment-level English caption. The 5k setting uses a nested subset; its clip and session counts are not specified in the paper."
       }
     ],
     "scales": [
@@ -28,38 +44,60 @@
         "label": "2k",
         "nominal_hours": 2000,
         "hours": {
-          "egodex": 822,
-          "egoverse": 1166,
+          "egodex": 821.6343055555556,
+          "egoverse": 1165.942638888889,
+          "egowe": 0.0
+        },
+        "frames": {
+          "egodex": 88736505,
+          "egoverse": 125921805,
           "egowe": 0
-        }
+        },
+        "total_frames": 214658310,
+        "total_hours": 1987.5769444444445
       },
       {
         "id": "5k",
         "label": "5k",
         "nominal_hours": 5000,
         "hours": {
-          "egodex": 822,
-          "egoverse": 1166,
-          "egowe": 3000
-        }
+          "egodex": 821.6343055555556,
+          "egoverse": 1165.942638888889,
+          "egowe": 3049.5177777777776
+        },
+        "frames": {
+          "egodex": 88736505,
+          "egoverse": 125921805,
+          "egowe": 329347920
+        },
+        "total_frames": 544006230,
+        "total_hours": 5037.094722222222
       },
       {
         "id": "10k",
         "label": "10k",
         "nominal_hours": 10000,
         "hours": {
-          "egodex": 822,
-          "egoverse": 1166,
-          "egowe": 8000
-        }
+          "egodex": 821.6343055555556,
+          "egoverse": 1165.942638888889,
+          "egowe": 8049.771231481482
+        },
+        "frames": {
+          "egodex": 88736505,
+          "egoverse": 125921805,
+          "egowe": 869375293
+        },
+        "total_frames": 1084033603,
+        "total_hours": 10037.348175925927
       }
-    ]
+    ],
+    "fps": 30
   },
   "posttraining": {
     "metric": "hours",
     "approximate": true,
-    "source_label": "Paper · Table IX",
-    "hours": 4.02,
+    "source_label": "Final paper · Table IX",
+    "hours": 5.07,
     "families": 9,
     "instructions": 53,
     "note": "Robot post-training duration and instruction counts from Table IX. Task hours are rounded independently. Preview footage provenance is recorded separately in media_snapshot.",
@@ -70,7 +108,7 @@
         "color": "#79a9c6",
         "instructions": 4,
         "clip_id": "g1-pov-pick-place",
-        "hours": 0.2
+        "hours": 0.43
       },
       {
         "id": "chair",
@@ -86,7 +124,7 @@
         "color": "#b2a1cf",
         "instructions": 8,
         "clip_id": "g1-pov-pillow",
-        "hours": 0.54
+        "hours": 1.36
       },
       {
         "id": "clothes",
@@ -150,8 +188,8 @@
       "segments": 563,
       "instructions": 53,
       "families": 9,
-      "paper_hours": 4.02,
-      "note": "Distribution describes the public 0917 repository snapshot. It contains 563 episode segments (not 563 independent demonstrations). The paper reports a different, 4.02 h training set; the 0917 snapshot restores 85 additional segments.",
+      "paper_hours": 5.07,
+      "note": "This public 0917 repository snapshot contains 563 episode segments (not 563 independent demonstrations). Its 547,327 frames at 30 Hz and per-task durations match the final paper’s rounded 5.07 h total and Table IX breakdown.",
       "method": "Task families are mapped from source_dataset prefixes in meta/merge_manifest.json. Frame counts are summed per family and divided by the constant 30 FPS. All 563 episode indices, task strings and lengths match meta/episodes.jsonl; total frames match meta/info.json.",
       "items": [
         {

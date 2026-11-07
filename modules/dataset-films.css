@@ -66,6 +66,8 @@
 .dataset-films .df-feature-title{margin:0!important;font-size:29px;line-height:1.2;font-family:inherit;letter-spacing:-.8px;font-weight:600;color:var(--df-ink)}
 .dataset-films[data-mode=posttraining] .df-feature-title{font-size:24px}
 .dataset-films .df-feature-note{margin:0;font-size:12px;line-height:1.5;color:#65577d}
+/* Exact training-hour totals need room beside the nominal-scale controls. */
+@media(max-width:540px){.dataset-films .df-composition .df-composition-head{flex-wrap:wrap}}
 .dataset-films .df-sr-only{position:absolute!important;overflow:hidden!important;width:1px!important;height:1px!important;clip-path:inset(50%)!important;white-space:nowrap!important;padding:0!important}
 .dataset-films .df-card:focus-within .df-video-controls,.dataset-films .df-card.has-controls .df-video-controls{opacity:1;pointer-events:auto}
 @media(hover:hover) and (pointer:fine){.dataset-films .df-card:hover .df-video-controls{opacity:1;pointer-events:auto}}

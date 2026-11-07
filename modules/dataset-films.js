@@ -4,7 +4,7 @@ import { seekVideo } from './video-seek.js?v=v38';
 const instances = new WeakMap();
 let serial = 0;
 const ns = 'http://www.w3.org/2000/svg';
-const format = value => Math.round(value).toLocaleString('en-US');
+const formatHours = value => value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const clock = value => `${Math.floor((value || 0) / 60)}:${String(Math.floor((value || 0) % 60)).padStart(2, '0')}`;
 const shortNames = { 'pick-place': 'Pick & place', chair: 'Push a chair', pillow: 'Arrange a pillow', clothes: 'Collect clothes', rubbish: 'Dispose of rubbish', shoes: 'Retrieve shoes', sweep: 'Sweep a table', cabinet: 'Cabinet retrieval', drawer: 'Drawer storage' };
 const svgNode = (tag, attrs, text) => {
@@ -79,7 +79,7 @@ export async function mountDatasetFilms(root) {
     if (!response.ok) throw new Error('Dataset information could not be loaded.');
     return response.json();
   };
-  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=egowe-20261102'), read('data/dataset-distribution.json?v=v38')]);
+  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=final20261108'), read('data/dataset-distribution.json?v=final20261108')]);
   const prefix = `dataset-explorer-${++serial}`, abort = new AbortController();
   const on = (node, type, handler, signal = abort.signal) => node.addEventListener(type, handler, { signal });
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -129,9 +129,15 @@ export async function mountDatasetFilms(root) {
   function graphRows() {
     if (mode === 'posttraining') return distribution.posttraining.items.map(item => ({ ...item, value: item.hours }));
     const setting = distribution.pretraining.scales.find(item => item.id === scale);
-    return distribution.pretraining.sources.filter(item => setting.hours[item.id] > 0).map(item => ({ ...item, value: setting.hours[item.id] }));
+    return distribution.pretraining.sources.filter(item => setting.frames[item.id] > 0).map(item => ({ ...item, value: setting.frames[item.id] / (distribution.pretraining.fps * 3600) }));
   }
-  const amount = item => mode === 'pretraining' ? `≈${format(item.value)} h` : `${item.value.toFixed(2)} h`;
+  const amount = item => mode === 'pretraining' ? `${formatHours(item.value)} h` : `${item.value.toFixed(2)} h`;
+  function updateFeatureNote() {
+    const note = $('.df-feature-note');
+    const item = mode === 'pretraining' && sourceId === 'egowe' ? graphItems.find(row => row.id === 'egowe') : null;
+    note.hidden = !item;
+    note.textContent = item ? `${formatHours(item.value)} hours · ${scale === '10k' ? `${item.clips.toLocaleString('en-US')} clips` : 'nested subset'}` : '';
+  }
   function highlight(id) {
     const item = graphItems.find(row => row.id === id);
     $('.df-donut-value').textContent = item ? `${(item.value / graphTotal * 100).toFixed(1)}%` : mode === 'pretraining' ? `${graphItems.length} sources` : `${distribution.posttraining.hours.toFixed(2)} h`;
@@ -217,7 +223,7 @@ export async function mountDatasetFilms(root) {
     let angle = -Math.PI / 2;
     const transitions = [];
     // Keep zero-width sources in the geometry so adjacent boundaries stay shared.
-    const visualItems = mode === 'pretraining' ? distribution.pretraining.sources.map(item => ({ ...item, value: distribution.pretraining.scales.find(setting => setting.id === scale).hours[item.id] || 0 })) : graphItems;
+    const visualItems = mode === 'pretraining' ? distribution.pretraining.sources.map(item => ({ ...item, value: distribution.pretraining.scales.find(setting => setting.id === scale).frames[item.id] / (distribution.pretraining.fps * 3600) })) : graphItems;
     visualItems.forEach(item => {
       const gradientId = `${prefix}-${mode}-${item.id}`;
       const gradient = svgNode('linearGradient', { id: gradientId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
@@ -530,15 +536,13 @@ export async function mountDatasetFilms(root) {
       const item = distribution.pretraining.sources.find(row => row.id === source.id);
       if (!restored) source.clips.filter(clip => clip.mosaic_preview !== false).slice(0, 9).forEach(clip => createTile(clip.id, source, clip, clip.label || clip.title, item.color));
       $('.df-feature-title').textContent = source.name;
-      $('.df-feature-note').hidden = true;
-      $('.df-feature-note').textContent = '';
     }
     else {
       const source = media.posttraining.sources[0];
       if (!restored) distribution.posttraining.items.forEach(item => createTile(item.id, source, source.clips.find(clip => clip.id === item.clip_id), shortNames[item.id] || item.label, item.color));
       $('.df-feature-title').textContent = 'Unitree G1 demonstrations';
-      $('.df-feature-note').hidden = true;
     }
+    updateFeatureNote();
     $('.df-grid').dataset.count = tiles.length;
     $('.df-grid').setAttribute('aria-label', mode === 'pretraining' ? `${$('.df-feature-title').textContent}, ${tiles.length} independent preview videos` : 'Nine first-person robot training videos');
     refreshSelection();
@@ -547,7 +551,8 @@ export async function mountDatasetFilms(root) {
     cancelSourceHover();
     const pre = mode === 'pretraining';
     $('.df-eyebrow').textContent = pre ? 'Egocentric human video' : 'Humanoid demonstrations';
-    $('.df-total').textContent = pre ? `≈${scale} hours` : `${distribution.posttraining.hours.toFixed(2)} hours`;
+    const setting = pre && distribution.pretraining.scales.find(item => item.id === scale);
+    $('.df-total').textContent = pre ? `${formatHours(setting.total_frames / (distribution.pretraining.fps * 3600))} hours` : `${distribution.posttraining.hours.toFixed(2)} hours`;
     $('.df-legend').setAttribute('aria-label', pre ? 'Choose a human-video source' : 'Highlight a robot task family');
     $('.df-scales').hidden = !pre; $('.df-scales').replaceChildren();
     if (pre) distribution.pretraining.scales.forEach(item => {
@@ -555,6 +560,7 @@ export async function mountDatasetFilms(root) {
       button.setAttribute('aria-label', `${item.label}-hour nominal pretraining setting`); button.setAttribute('aria-pressed', String(item.id === scale)); $('.df-scales').append(button);
     });
     buildGraph();
+    updateFeatureNote();
   }
   function renderMode() {
     cancelSourceHover(); stopDatasetChange();

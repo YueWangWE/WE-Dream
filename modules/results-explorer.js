@@ -8,7 +8,7 @@ export async function mountResultsExplorer(root) {
   root.innerHTML = '<p class="rx-loading">Loading results…</p>';
   let data;
   try {
-    const response = await fetch('data/results-detail.json?copy=v59&v=v38');
+    const response = await fetch('data/results-detail.json?copy=final20261108&v=v38');
     if (!response.ok) throw new Error('Results unavailable');
     data = await response.json();
   } catch {
