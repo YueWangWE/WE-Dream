@@ -1,4 +1,5 @@
 import { mountHeroWall } from './modules/hero-wall.js?v=v38';
+import { mountHeroResources } from './modules/hero-resources.js';
 import { createStreamVideo } from './modules/stream-video.js?v=v38';
 import { createDemoDeck } from './modules/demo-deck.js?v=v38';
 import { createStagePlayer } from './modules/stage-player.js?v=v38';
@@ -21,6 +22,7 @@ let skillMedia;
 const galleries=[];
 const mediaDebug=new URLSearchParams(location.search).get('mediaDebug')==='1';
 const scrollReveal=mountScrollReveal();
+mountHeroResources($('.hero-actions'));
 
 function canWarmNearGallery() {
   return !galleries.some(gallery=>gallery.visible);

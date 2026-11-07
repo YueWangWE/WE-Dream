@@ -20,12 +20,20 @@
 .hero-brand-dream{background-image:linear-gradient(105deg,#8b80bb,#bf87a7);font-style:italic;padding-right:.05em}
 .hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(28px,3.2vw,48px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.28;margin:0}
 .hero-paper-title{margin-bottom:3px}
-.hero-actions{display:flex;justify-content:center;gap:12px;margin:27px 0 0;flex-wrap:wrap}
-/* Equal resource buttons keep the project identity, rather than one action, prominent. */
-.hero .button-resource{gap:10px;min-height:52px;padding:13px 25px;border-color:#58749e;background:#58749e;color:#fff;font-size:17px;font-weight:550;line-height:1.4;box-shadow:0 3px 12px #3247660d;text-shadow:none;transition:background .2s,border-color .2s,box-shadow .2s,transform .2s}
-.hero .button-resource:not([aria-disabled=true]):hover{background:#48648e;border-color:#48648e;box-shadow:0 5px 15px #3247661c;transform:translateY(-2px)}
+.hero-actions{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;width:fit-content;max-width:100%;margin:27px auto 0;flex-wrap:nowrap}
+/* Independent glass buttons, with the wall kept in the same resource row. */
+.hero .button-resource{gap:8px;min-height:48px;padding:11px 20px;border-color:#fffffff0;border-radius:28px;background:linear-gradient(125deg,#ffffffe0,#f5f9fbc2);color:#31516e;font-size:16px;font-weight:550;line-height:1.4;white-space:nowrap;box-shadow:inset 0 1px 0 #fffffff2,0 5px 18px #4b678c0c;text-shadow:none;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:background .22s,border-color .22s,box-shadow .22s,transform .22s}
+.hero .button-resource:not([aria-disabled=true]):hover,.hero .button-resource[aria-expanded=true]{background:linear-gradient(115deg,#e2f0f9ed,#eee5f8ed);border-color:#fff;box-shadow:inset 0 1px 0 #fff,0 7px 24px #7b93be30;transform:translateY(-2px)}
+.hero .button-explore{background:linear-gradient(115deg,#d3e8f5ed,#e5dcf3ed);color:#365575;box-shadow:inset 0 1px 0 #ffffffed,0 5px 20px #7a8db526}
+.hero .button-explore:not([aria-disabled=true]):hover{background:linear-gradient(115deg,#c8e2f3f5,#dfd0eff5);box-shadow:inset 0 1px 0 #fff,0 8px 26px #8c97c13b}
 .hero .button-resource:focus-visible{outline:2px solid #54658c;outline-offset:4px}
 .hero .button-resource[aria-disabled=true]{cursor:default}
+.hero-resource-picker{position:relative;flex:none}
+.hero-resource-panel{position:absolute;z-index:6;left:50%;bottom:calc(100% + 13px);transform:translateX(-50%);width:330px;max-height:min(440px,60svh);overflow-y:auto;padding:14px;border:1px solid #fff;border-radius:22px;background:linear-gradient(125deg,#f6fafff7,#faf7fff5);box-shadow:0 12px 40px #405a8026,inset 0 1px 0 #fff;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);pointer-events:auto;text-align:left;text-shadow:none}
+.hero-resource-heading{margin:2px 10px 8px;color:#698299;font-size:12px;font-weight:500;line-height:1.5}
+.hero-resource-panel a{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:42px;padding:10px;border-radius:12px;color:#31516e;font-size:14px;line-height:1.45;transition:background .2s}
+.hero-resource-panel a:hover,.hero-resource-panel a:focus-visible{background:linear-gradient(115deg,#e3eff9,#ede6f6)}
+.hero-resource-panel a>span:last-child{color:#7a92aa}
 .button-icon{display:block;flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .button-icon-github{fill:currentColor;stroke:none}
 .hero-bottom{position:absolute;bottom:28px;left:36px;right:36px;display:flex;align-items:center;gap:28px;font-size:11px;letter-spacing:.09em;z-index:3}
@@ -122,8 +130,9 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
  .hero-actions{margin-top:25px}
 }
 
-/* A comfortable tap target without crowding the narrow hero. */
-@media(max-width:460px){.hero-actions{max-width:310px;margin-inline:auto}.hero-actions .button-resource:last-child{margin-inline:40px}}
+/* Keep all five on desktop; narrow screens retain Explore beside Datasets. */
+@media(max-width:960px){.hero .button-resource{gap:7px;min-height:46px;padding:10px 15px;font-size:14px}.hero-actions{gap:8px}.hero-actions .button-icon{width:18px;height:18px}}
+@media(max-width:650px){.hero-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:min(420px,100%);gap:8px}.hero .button-resource{width:100%;padding:10px 8px;font-size:13px;gap:6px}.hero-resource-picker{position:static;min-width:0}.hero .button-explore{grid-column:span 2}.hero-resource-panel{width:min(350px,100%)}.hero-actions .button-icon{width:16px;height:16px}}
 
 /* One light frame groups navigation without giving every link its own button. */
 @media(min-width:761px){
