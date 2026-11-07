@@ -22,7 +22,7 @@ export const METHOD_PARTS = [
     "key": "routing",
     "label": "Routed attention",
     "title": "Routed attention for action-only inference.",
-    "caption": "Training jointly optimizes future-video and action prediction in a shared DiT, conditioned on visual context, instructions and state. Video prediction provides dense supervision, but generating future video adds cost during control. Routed attention therefore samples whether action queries can access noisy future-video tokens, with p = 0.5. Both routes retain video and action losses, preserving video supervision while preparing the model for action-only deployment without generating future video."
+    "caption": "Training jointly optimizes future-video and action prediction in a shared DiT, conditioned on visual context, instructions and state. Video prediction provides dense supervision, but generating future video adds cost during control. Routed attention therefore samples whether action queries can access noisy future-video tokens, with p = 0.5. Both routes retain video and action supervision. At deployment, the same model predicts actions from observed context without generating future video."
   },
   {
     "key": "deploy",
