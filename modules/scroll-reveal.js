@@ -19,8 +19,8 @@ export function mountScrollReveal(root = document) {
     ['.demo-chapter h2', 60],
     ['.demo-chapter .wrap > p:not(.eyebrow)', 120],
     ['.chapter-links', 180],
-    ['.resources-inner > div', 0],
-    ['.resources-inner > .paper-card', 120]
+    ['.resources-inner > .section-heading', 0],
+    ['.resources-inner > .citation-card', 120]
   ];
 
   function finish(element) {
