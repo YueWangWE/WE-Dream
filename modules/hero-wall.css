@@ -137,7 +137,6 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
 /* A concise summary stays with the opening project overview. */
 .hero-tldr{max-width:1240px;margin:22px auto 0;color:#38536d;font-size:16px;line-height:1.65;text-wrap:pretty}
 .hero-tldr strong{font-size:13px;font-weight:750;letter-spacing:.065em;color:#5c5684;margin-right:7px;white-space:nowrap}
-/* Keep the title lower in the wall; let the summary settle near its foot.
-   A flowing column can grow on short screens without overlapping the controls. */
-@media(min-width:761px){.hero{height:auto;min-height:max(860px,100svh);max-height:none}.hero-content{display:flex;flex-direction:column;min-height:max(860px,100svh);padding-top:clamp(160px,24svh,280px);padding-bottom:64px}.hero-tldr{margin-top:auto;padding-top:32px}}
+/* Shift the entire overview lower while keeping its summary in the same flow. */
+@media(min-width:761px){.hero{height:auto;min-height:max(860px,100svh);max-height:none}.hero-content{padding-top:clamp(160px,24svh,280px);padding-bottom:64px}}
 @media(max-width:760px){.hero-tldr{font-size:15px;line-height:1.65;margin-top:23px;text-align:left;max-width:480px}.hero-tldr strong{font-size:12px}.hero-content{padding-bottom:52px}}
