@@ -79,7 +79,7 @@ export async function mountDatasetFilms(root) {
     if (!response.ok) throw new Error('Dataset information could not be loaded.');
     return response.json();
   };
-  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=egowe-b16x9-20261108'), read('data/dataset-distribution.json?v=final20261108')]);
+  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=egowe-hands-20261108'), read('data/dataset-distribution.json?v=final20261108')]);
   const prefix = `dataset-explorer-${++serial}`, abort = new AbortController();
   const on = (node, type, handler, signal = abort.signal) => node.addEventListener(type, handler, { signal });
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');

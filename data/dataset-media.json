@@ -1237,14 +1237,14 @@
           {
             "id": "egowe-zfrkug-002-s235",
             "label": "Sort plastic components",
-            "src": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-b16x9-20261108.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-b16x9-20261108.jpg",
+            "src": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-b16x9-hands20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-b16x9-hands20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 540,
             "fps": 24,
-            "bytes": 3690626,
-            "sha256": "e12696beb675e6ba8e7fe9296c5fedf84c80a6d135f9c75d90ad4642111bea13",
+            "bytes": 4990141,
+            "sha256": "bb7e30155458a6e82157b9d471aaceb691f6474cb1a82ee23d6fbbd95f4996e3",
             "source_sha256": "26a946c7b4c8126a73cbaadaa5e3cea702895d18a2b394ee75eff308a5c19d78",
             "source_bytes": 334694163,
             "source_duration": 359.8,
@@ -1253,7 +1253,7 @@
             "source_fps": 30.01,
             "episode_id": "20260823_061330_ZFRKUG/chunk_002",
             "title": "Sort plastic components",
-            "source_url": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-b16x9-20261108.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-b16x9-hands20261108.mp4",
             "description": "Sort plastic components in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1267,28 +1267,16 @@
             "source_storage_path": "20260823_061330_ZFRKUG/chunk_002/vst_left/vst_left_video.mp4",
             "source_interval_seconds": [
               235,
-              253.0
+              253
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Approved B framing: contiguous original-speed excerpt, lens-border-safe source crop downscaled to 960x720, then a fixed 960x540 crop matching the comparison view. Final H.264/yuv420p, CRF 21 medium, 24 fps, one-second keyframes, no audio, faststart. No lens correction, stabilization, playback-speed change, or scaling after the 16:9 crop.",
-            "poster_sha256": "9fd4ecb824309c4e7174fdad9a095021ba652b4eb48ac7f974000475ebe53655",
+            "delivery_transformation": "Original-speed 235–253s excerpt cropped directly from the source at x=680, y=1154, width=1056, height=594, then area-downscaled to 960x540. The 16:9 crop retains the original bottom edge at y=1748, restoring 68 pixels omitted by the prior B framing. H.264/yuv420p, CRF 21 medium, 24 fps, one-second keyframes, no audio, faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "5cd06643345e8f7f41bfc804456f2c3b741fac8b903677b8aa8327b69a60b61a",
             "crop_source_pixels": {
-              "x": 690,
-              "y": 1095.0,
-              "width": 1040,
-              "height": 585.0
-            },
-            "intermediate_safe_crop_source_pixels": {
-              "x": 690,
-              "y": 900,
-              "width": 1040,
-              "height": 780
-            },
-            "crop_from_960x720_preview": {
-              "x": 0,
-              "y": 180,
-              "width": 960,
-              "height": 540
+              "x": 680,
+              "y": 1154,
+              "width": 1056,
+              "height": 594
             }
           },
           {

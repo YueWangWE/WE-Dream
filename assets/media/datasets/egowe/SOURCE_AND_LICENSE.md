@@ -4,7 +4,7 @@ The nine active EgoWE gallery clips are derived from EgoWE recordings supplied b
 
 ## Delivery
 
-Each clip is a contiguous 10- or 18-second excerpt at its original playback speed. The selected B framing removes lens borders and fills a 16:9 frame. A source-pixel safe crop was first downscaled to 960 × 720; the approved comparison-page framing is then exported as a fixed 960 × 540 crop, with no further scaling. Final copies use H.264/yuv420p at 24 fps, CRF 21 medium, one-second keyframes, no audio, and faststart. Posters are taken at output time 0.25 seconds. No lens correction, stabilization, or speed change is applied. Every file passes full decoding, preserved duration/frame-count, and faststart checks.
+Each clip is a contiguous 10- or 18-second excerpt at its original playback speed. The selected B framing removes lens borders and fills a 16:9 frame. For eight clips, a source-pixel safe crop was first downscaled to 960 × 720, then exported as the selected 960 × 540 comparison-page crop. The plastic-sorting clip is cropped directly from its original recording to retain the bottom of the source view, as described below. Final copies use H.264/yuv420p at 24 fps, CRF 21 medium, one-second keyframes, no audio, and faststart. Posters are taken at output time 0.25 seconds. No lens correction, stabilization, or speed change is applied. Every file passes full decoding, preserved duration/frame-count, and faststart checks.
 
 Original recordings are retained separately from the website checkout. Source IDs, excerpt boundaries, original and delivery hashes, dimensions, durations and byte sizes are recorded in `data/dataset-media.json`. Expiring signed download credentials are not included in the website. The gallery's direct-video fallback uses its local web copy.
 
@@ -24,7 +24,7 @@ The activity labels describe visible manipulation; they are not official dataset
 
 ## Selected B framing
 
-Active files end in `-b16x9-20261108`. The original full-view and safe 4:3 copies remain retained.
+Active files end in `-b16x9-20261108`, except the corrected plastic-sorting clip, which ends in `-b16x9-hands20261108`. The original full-view, safe 4:3, and previous B copies remain retained.
 
 | Clip | Crop within the 960 × 720 safe preview |
 | --- | --- |
@@ -34,11 +34,11 @@ Active files end in `-b16x9-20261108`. The original full-view and safe 4:3 copie
 | `egowe-dhbykj-012-s54` | 960 × 540 at (0, 180) |
 | `egowe-seupev-013-s65` | 960 × 540 at (0, 180) |
 | `egowe-bkwmnj-005-s140` | 960 × 540 at (0, 36) |
-| `egowe-zfrkug-002-s235` | 960 × 540 at (0, 180) |
+| `egowe-zfrkug-002-s235` | Direct source crop: 1056 × 594 at (680, 1154), scaled to 960 × 540 |
 | `egowe-hmaehb-005-s258` | 960 × 540 at (0, 126) |
 | `egowe-kufhvs-004-s10` | 960 × 540 at (0, 90) |
 
-The narrower framing can exclude peripheral wrists or tools during large reaches; the comparison crops were reviewed over each complete excerpt.
+The plastic-sorting correction retains the same 235–253 second interval and reaches the original image's bottom edge at y = 1748. Its previous B crop ended at y = 1680, unnecessarily removing 68 pixels where the hands enter. This correction restores that visible content; it cannot restore hands that were outside the original camera view. The narrower framing of the other clips can exclude peripheral wrists or tools during large reaches.
 
 ## Retained historical assets
 
