@@ -12,13 +12,13 @@
 .wall-tile video.wall-preview.is-presented{opacity:1}
 .wall-tile:focus-visible{outline:3px solid #5f8ec2;outline-offset:-3px}
 .hero-shade{position:absolute;inset:0;background:radial-gradient(ellipse 85% 62% at 50% 49%,rgba(250,251,253,.92),rgba(250,251,253,.76) 46%,transparent 100%),linear-gradient(135deg,rgba(234,243,255,.59),rgba(255,255,255,.48) 40%,rgba(242,235,255,.59));z-index:-1;pointer-events:none;transition:opacity .7s}
-.hero-content{text-align:center;padding:96px 28px 92px;width:min(1600px,94%);max-width:1600px;transition:opacity .5s,transform .8s;pointer-events:none;text-shadow:0 2px 26px rgba(255,255,255,.8)}
+.hero-content{text-align:center;padding:96px 28px 92px;width:min(1840px,96%);max-width:1840px;transition:opacity .5s,transform .8s;pointer-events:none;text-shadow:0 2px 26px rgba(255,255,255,.8)}
 .hero-content a,.hero-content button{pointer-events:auto}
-.hero h1{font-family:Nunito,var(--sans);font-weight:800;letter-spacing:-.025em;font-size:clamp(84px,10vw,160px);line-height:1.08;margin:0 0 25px;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 3px 18px #ffffffa6)}
+.hero h1{font-family:Nunito,var(--sans);font-weight:800;letter-spacing:-.025em;font-size:clamp(90px,11.2vw,180px);line-height:1.08;margin:0 0 20px;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 3px 18px #ffffffa6)}
 .hero-brand-we,.hero-brand-dream{display:inline-block;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 .hero-brand-we{background-image:linear-gradient(105deg,#6486bd,#8b80bb)}
 .hero-brand-dream{background-image:linear-gradient(105deg,#8b80bb,#bf87a7);font-style:italic;padding-right:.05em}
-.hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(28px,2.8vw,42px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.4;margin:0}
+.hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(28px,3.2vw,48px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.28;margin:0}
 .hero-paper-title{margin-bottom:3px}
 .hero-actions{display:flex;justify-content:center;gap:12px;margin:27px 0 0;flex-wrap:wrap}
 /* Equal resource buttons keep the project identity, rather than one action, prominent. */
@@ -89,8 +89,8 @@
 @media(prefers-reduced-motion:reduce){.wall-focus-moving .wall-camera,.wall-focus-arrow{transition:none}}
 
 /* Authorship stays readable on the opening wall without competing with the title. */
-.hero-authorship{margin:30px auto 0;max-width:1320px;color:#292c43;--mark-coin:#526b80;--mark-lead:#526b80;--mark-equal:#526b80;--mark-corresponding:#526b80}
-.author-list{display:flex;justify-content:center;flex-wrap:wrap;gap:7px clamp(18px,2vw,34px);list-style:none;padding:0;margin:0 auto;max-width:1320px;font-size:18px;line-height:1.4;text-wrap:balance}
+.hero-authorship{margin:24px auto 0;max-width:1000px;color:#292c43;--mark-coin:#526b80;--mark-lead:#526b80;--mark-equal:#526b80;--mark-corresponding:#526b80}
+.author-list{display:flex;justify-content:center;flex-wrap:wrap;gap:5px 18px;list-style:none;padding:0;margin:0 auto;max-width:1000px;font-size:18px;line-height:1.4;text-wrap:balance}
 .author-list::before{content:"";flex-basis:100%;height:0;order:1}
 .author-list li:nth-child(n+7){order:2}
 .author-list li{display:inline-flex;align-items:baseline;white-space:nowrap;gap:1px}
@@ -137,5 +137,7 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
 /* A concise summary stays with the opening project overview. */
 .hero-tldr{max-width:1240px;margin:22px auto 0;color:#38536d;font-size:16px;line-height:1.65;text-wrap:pretty}
 .hero-tldr strong{font-size:13px;font-weight:750;letter-spacing:.065em;color:#5c5684;margin-right:7px;white-space:nowrap}
-@media(min-width:761px){.hero{height:auto;min-height:max(860px,100svh);max-height:none}.hero-content{padding-top:112px;padding-bottom:88px}}
+/* Keep the title lower in the wall; let the summary settle near its foot.
+   A flowing column can grow on short screens without overlapping the controls. */
+@media(min-width:761px){.hero{height:auto;min-height:max(860px,100svh);max-height:none}.hero-content{display:flex;flex-direction:column;min-height:max(860px,100svh);padding-top:clamp(160px,24svh,280px);padding-bottom:64px}.hero-tldr{margin-top:auto;padding-top:32px}}
 @media(max-width:760px){.hero-tldr{font-size:15px;line-height:1.65;margin-top:23px;text-align:left;max-width:480px}.hero-tldr strong{font-size:12px}.hero-content{padding-bottom:52px}}
