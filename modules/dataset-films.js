@@ -79,7 +79,7 @@ export async function mountDatasetFilms(root) {
     if (!response.ok) throw new Error('Dataset information could not be loaded.');
     return response.json();
   };
-  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=final20261108'), read('data/dataset-distribution.json?v=final20261108')]);
+  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=egowe-crop20261108'), read('data/dataset-distribution.json?v=final20261108')]);
   const prefix = `dataset-explorer-${++serial}`, abort = new AbortController();
   const on = (node, type, handler, signal = abort.signal) => node.addEventListener(type, handler, { signal });
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -465,6 +465,7 @@ export async function mountDatasetFilms(root) {
   }
   function createTile(id, source, clip, title, color) {
     const card = element('article', 'df-card'); card.tabIndex = -1; card.dataset.cardId = id;
+    card.dataset.source = source.id;
     card.setAttribute('aria-labelledby', `${prefix}-card-${id}`); card.style.setProperty('--card-color', color);
     card.innerHTML = `<div class="df-stage"><video class="df-video" muted playsinline loop preload="none"></video>
       <div class="df-loading" hidden aria-label="Loading video"><span class="df-loader" aria-hidden="true"></span></div>

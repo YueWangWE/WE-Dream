@@ -895,14 +895,14 @@
           {
             "id": "egowe-ugxvvh-008-s226",
             "label": "Trim plastic housings",
-            "src": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226.jpg",
+            "src": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226-crop20261108.jpg",
             "duration": 10.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 788637,
-            "sha256": "03fb1bc59ecbfaa67e8ac923ea2babd69064fa59a1ca9a8f36a9e675a7e19953",
+            "fps": 24,
+            "bytes": 753355,
+            "sha256": "72867fad75a5d1c7015aabb1bf47315cfba4c3026dc80bc7fd8c8599c3a161a0",
             "source_sha256": "ac368d3149f225c0ed83876f1258e7c74136891ef2976200fa2a3a3cc8eec1fa",
             "source_bytes": 359827521,
             "source_duration": 359.8,
@@ -911,7 +911,7 @@
             "source_fps": 30.01,
             "episode_id": "20260705_060006_UGXVVH/chunk_008",
             "title": "Trim plastic housings",
-            "source_url": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-ugxvvh-008-s226-crop20261108.mp4",
             "description": "Trim plastic housings in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -928,19 +928,26 @@
               236.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "56f7948e231ce448d534c40cdb1c1882b58e913d132125eb23364bb630d33095",
+            "crop": {
+              "x": 540,
+              "y": 700,
+              "width": 1280,
+              "height": 960
+            }
           },
           {
             "id": "egowe-zwykus-013-s60",
             "label": "Package plastic items",
-            "src": "assets/media/datasets/egowe/egowe-zwykus-013-s60.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-zwykus-013-s60.jpg",
+            "src": "assets/media/datasets/egowe/egowe-zwykus-013-s60-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-zwykus-013-s60-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 2068797,
-            "sha256": "1749a3092f388cd010c60afad54c9d7cb7082d93612194dcc1bb873ec5fc46ed",
+            "fps": 24,
+            "bytes": 2459786,
+            "sha256": "a62a2f535a9b3ae851e60ee54caf3c0d63c747f2369e391fb0b6666a7f26e9dc",
             "source_sha256": "025653681d7078db257d3e7b7e91f03d79c96d678dcfdd2fe462462281e1c0b7",
             "source_bytes": 359794935,
             "source_duration": 359.7,
@@ -949,7 +956,7 @@
             "source_fps": 30.01,
             "episode_id": "20260715_011833_ZWYKUS/chunk_013",
             "title": "Package plastic items",
-            "source_url": "assets/media/datasets/egowe/egowe-zwykus-013-s60.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-zwykus-013-s60-crop20261108.mp4",
             "description": "Package plastic items in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -966,19 +973,26 @@
               78.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "501958f838927a8c03e5ccb4f090d1f463ffd5c1982d2acba3b529d1482a9536",
+            "crop": {
+              "x": 350,
+              "y": 300,
+              "width": 1560,
+              "height": 1170
+            }
           },
           {
             "id": "egowe-wkzzbu-006-s100",
             "label": "Assemble leafy stems",
-            "src": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100.jpg",
+            "src": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 1559901,
-            "sha256": "88ef651f62aa4ec96e3d2b51106720e6e3a8b5055a917cd4cd92213c94c7376b",
+            "fps": 24,
+            "bytes": 1733834,
+            "sha256": "b812d2bea2a80b23ac5e80e429c0556ee7024e826ccf1b38c4f6e86080e96f32",
             "source_sha256": "6901a930369eae949cca831cb2cf885551563688e32c7e7ed22d3fd9dad41aaa",
             "source_bytes": 359780445,
             "source_duration": 359.57,
@@ -987,7 +1001,7 @@
             "source_fps": 31.0,
             "episode_id": "20260718_023054_WKZZBU/chunk_006",
             "title": "Assemble leafy stems",
-            "source_url": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-wkzzbu-006-s100-crop20261108.mp4",
             "description": "Assemble leafy stems in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1004,19 +1018,26 @@
               118.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "229d974ffad59ed6d4f1333705ea531c526df17f63f017fc32f2427350953d16",
+            "crop": {
+              "x": 340,
+              "y": 390,
+              "width": 1584,
+              "height": 1188
+            }
           },
           {
             "id": "egowe-dhbykj-012-s54",
             "label": "Fasten a plastic housing",
-            "src": "assets/media/datasets/egowe/egowe-dhbykj-012-s54.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-dhbykj-012-s54.jpg",
+            "src": "assets/media/datasets/egowe/egowe-dhbykj-012-s54-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-dhbykj-012-s54-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 1987086,
-            "sha256": "17433a36285b373c6675e0ea638f03a1485158d43211d931eec5233903344ba3",
+            "fps": 24,
+            "bytes": 1849717,
+            "sha256": "815eb852197865378ff801f2fe916d0de84c5c55f59191e00fe9b5631147b81a",
             "source_sha256": "484c191fff992c94863a4d2d3c08445d19c44a67069b70019563e2156e5316b6",
             "source_bytes": 359836262,
             "source_duration": 359.73,
@@ -1025,7 +1046,7 @@
             "source_fps": 30.01,
             "episode_id": "20260719_112142_DHBYKJ/chunk_012",
             "title": "Fasten a plastic housing",
-            "source_url": "assets/media/datasets/egowe/egowe-dhbykj-012-s54.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-dhbykj-012-s54-crop20261108.mp4",
             "description": "Fasten a plastic housing in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1042,19 +1063,26 @@
               72.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "a7c63e7fc3912f239e01316b9435288bd92fe1799ebac316b9676e7161acdad5",
+            "crop": {
+              "x": 500,
+              "y": 400,
+              "width": 1536,
+              "height": 1152
+            }
           },
           {
             "id": "egowe-seupev-013-s65",
             "label": "Shape cut pieces",
-            "src": "assets/media/datasets/egowe/egowe-seupev-013-s65.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-seupev-013-s65.jpg",
+            "src": "assets/media/datasets/egowe/egowe-seupev-013-s65-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-seupev-013-s65-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 2283904,
-            "sha256": "be0695dac6b5f93b9a87d10936ca7642332f9794cf2ce12bc552dfb238277bee",
+            "fps": 24,
+            "bytes": 1912317,
+            "sha256": "ba8098f804e595e6530aeff442a867ff2021c4c281ece4c552b1e209031685c7",
             "source_sha256": "69a9535c65c77d37a9d36b77d2745c5e9234ff0a4ef415e29fe87a0e9777582e",
             "source_bytes": 359878782,
             "source_duration": 359.8,
@@ -1063,7 +1091,7 @@
             "source_fps": 30.01,
             "episode_id": "20260723_004350_SEUPEV/chunk_013",
             "title": "Shape cut pieces",
-            "source_url": "assets/media/datasets/egowe/egowe-seupev-013-s65.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-seupev-013-s65-crop20261108.mp4",
             "description": "Shape cut pieces in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1080,19 +1108,26 @@
               83.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "e73b34e2e8dcd5e2a1cb1c19d1141bea8aef11ac628df7e5571fb088b72e09ce",
+            "crop": {
+              "x": 520,
+              "y": 700,
+              "width": 1280,
+              "height": 960
+            }
           },
           {
             "id": "egowe-bkwmnj-005-s140",
             "label": "Assemble device housings",
-            "src": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140.jpg",
+            "src": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 2110843,
-            "sha256": "fb811b8fbe8a37f7a85cf4589ab45553a5f6145f8fb58f1bfc1746c6bc732c36",
+            "fps": 24,
+            "bytes": 2177424,
+            "sha256": "8d4b3c211b97db0814876cbac0d38459afead2647c0e81effe3bc1a8e4dfe886",
             "source_sha256": "477bd557e44eb3ad36a243cd369599979a7d0e3438ec10024b4eecab1aef763a",
             "source_bytes": 359872143,
             "source_duration": 359.8,
@@ -1101,7 +1136,7 @@
             "source_fps": 30.01,
             "episode_id": "20260815_011558_BKWMNJ/chunk_005",
             "title": "Assemble device housings",
-            "source_url": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-bkwmnj-005-s140-crop20261108.mp4",
             "description": "Assemble device housings in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1118,19 +1153,26 @@
               158.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "d50c11b6a06ae4507a779626abb09395da8b7f9ac75ebb282daf42272d772767",
+            "crop": {
+              "x": 544,
+              "y": 320,
+              "width": 1504,
+              "height": 1128
+            }
           },
           {
             "id": "egowe-zfrkug-002-s235",
             "label": "Sort plastic components",
-            "src": "assets/media/datasets/egowe/egowe-zfrkug-002-s235.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-zfrkug-002-s235.jpg",
+            "src": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 2183037,
-            "sha256": "74d8d1b0fcfcec7c31633d3febcfc6c347b6a631aa3e4d46ee64faae93fc52c2",
+            "fps": 24,
+            "bytes": 2449440,
+            "sha256": "e45840500855525fe55e9b12e0d0f9e106dcc172711c3235ee68b5619713a926",
             "source_sha256": "26a946c7b4c8126a73cbaadaa5e3cea702895d18a2b394ee75eff308a5c19d78",
             "source_bytes": 334694163,
             "source_duration": 359.8,
@@ -1139,7 +1181,7 @@
             "source_fps": 30.01,
             "episode_id": "20260823_061330_ZFRKUG/chunk_002",
             "title": "Sort plastic components",
-            "source_url": "assets/media/datasets/egowe/egowe-zfrkug-002-s235.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-zfrkug-002-s235-crop20261108.mp4",
             "description": "Sort plastic components in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1156,19 +1198,26 @@
               253.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "78af72804940a12cb7733b458f11e7a92d2da386e34e353b7ec7c00f87a40329",
+            "crop": {
+              "x": 690,
+              "y": 900,
+              "width": 1040,
+              "height": 780
+            }
           },
           {
             "id": "egowe-hmaehb-005-s258",
             "label": "Precision work at a microscope",
-            "src": "assets/media/datasets/egowe/egowe-hmaehb-005-s258.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-hmaehb-005-s258.jpg",
+            "src": "assets/media/datasets/egowe/egowe-hmaehb-005-s258-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-hmaehb-005-s258-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 2226625,
-            "sha256": "41d98d6ef6869d4a1768196ddf74281cd2d8e801dab3a0c04e1491cf021e4f06",
+            "fps": 24,
+            "bytes": 2068056,
+            "sha256": "293c7e23e83188629760a136a85929e28bc84aa51064ae309458b1ed54b7e392",
             "source_sha256": "57849330b98bcd6db99ed8c5721890dbe79f2bf4d0beec4034dc9de7593377fa",
             "source_bytes": 359952687,
             "source_duration": 359.53,
@@ -1177,7 +1226,7 @@
             "source_fps": 30.01,
             "episode_id": "20260910_072438_HMAEHB/chunk_005",
             "title": "Precision work at a microscope",
-            "source_url": "assets/media/datasets/egowe/egowe-hmaehb-005-s258.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-hmaehb-005-s258-crop20261108.mp4",
             "description": "Precision work at a microscope in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1194,19 +1243,26 @@
               276.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "97d56250062e731fb78698f5ebeecb62af4d50b6af306434a5d641a89141ac8c",
+            "crop": {
+              "x": 500,
+              "y": 470,
+              "width": 1440,
+              "height": 1080
+            }
           },
           {
             "id": "egowe-kufhvs-004-s10",
             "label": "Assemble cable connectors",
-            "src": "assets/media/datasets/egowe/egowe-kufhvs-004-s10.mp4",
-            "poster": "assets/media/datasets/egowe/egowe-kufhvs-004-s10.jpg",
+            "src": "assets/media/datasets/egowe/egowe-kufhvs-004-s10-crop20261108.mp4",
+            "poster": "assets/media/datasets/egowe/egowe-kufhvs-004-s10-crop20261108.jpg",
             "duration": 18.0,
             "width": 960,
             "height": 720,
-            "fps": 24.0,
-            "bytes": 2880194,
-            "sha256": "1fc9ff6766ae5e3d077274f1bd03ae5cd315c4bffc2f6bae6c0e4dd54f0fe045",
+            "fps": 24,
+            "bytes": 2827242,
+            "sha256": "c42ffb59bc4186ff4ccd3eece20e8b483177828d5de09b5bbfc061c84793f3ef",
             "source_sha256": "0cbcef551589d752a3073e4c4f6531a319c35859167f23e9b0ae79b5b51239ea",
             "source_bytes": 358919985,
             "source_duration": 359.47,
@@ -1215,7 +1271,7 @@
             "source_fps": 30.01,
             "episode_id": "20260913_063838_KUFHVS/chunk_004",
             "title": "Assemble cable connectors",
-            "source_url": "assets/media/datasets/egowe/egowe-kufhvs-004-s10.mp4",
+            "source_url": "assets/media/datasets/egowe/egowe-kufhvs-004-s10-crop20261108.mp4",
             "description": "Assemble cable connectors in a project-provided EgoWE egocentric recording.",
             "codec": "h264",
             "pixel_format": "yuv420p",
@@ -1232,7 +1288,14 @@
               28.0
             ],
             "poster_time_seconds": 0.25,
-            "delivery_transformation": "Contiguous original-speed excerpt; complete field of view retained, including the original fisheye border. Area downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No spatial crop, stabilization, or playback-speed change."
+            "delivery_transformation": "Contiguous original-speed excerpt; fixed 4:3 action-region crop in source pixels removes lens borders. Downscaling to 960x720, 24 fps resampling, H.264 CRF 28 with a 1400 kb/s rate cap, yuv420p, one-second keyframes, silent MP4 with faststart. No lens correction, stabilization, or playback-speed change.",
+            "poster_sha256": "b75b4607b613824f170be1f7eacccdbbcf940bef9e6430589e14d0378ed9e7cb",
+            "crop": {
+              "x": 410,
+              "y": 390,
+              "width": 1520,
+              "height": 1140
+            }
           }
         ]
       }

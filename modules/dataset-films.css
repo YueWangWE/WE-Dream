@@ -36,6 +36,9 @@
 .dataset-films .df-card.is-selected::before{opacity:1}
 .dataset-films .df-stage{position:relative;isolation:isolate;aspect-ratio:16/9;overflow:hidden;border-radius:15px;background:#e9f0f4}
 .dataset-films .df-video{display:block;width:100%;height:100%;object-fit:contain;background:#203442;max-width:none}
+/* Match EgoWE's cropped frames instead of adding bars inside a 16:9 stage. */
+.dataset-films .df-card[data-source=egowe] .df-stage:not(:fullscreen){aspect-ratio:4/3}
+.dataset-films .df-card[data-source=egowe] .df-video,.dataset-films .df-card[data-source=egowe] .df-stage:fullscreen{background:#e9f0f4}
 .dataset-films .df-card-caption{padding:9px 7px 10px;min-height:43px}
 .dataset-films .df-card h4{margin:0;font-family:inherit;font-size:14px;line-height:1.3;font-weight:600;letter-spacing:-.35px;color:var(--df-ink)}
 .dataset-films[data-mode=pretraining] .df-card h4{font-size:23px}
