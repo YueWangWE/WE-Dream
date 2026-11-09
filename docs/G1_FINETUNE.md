@@ -6,11 +6,9 @@
 
 ## Post-train on G1
 
-Download the [processed G1 data](DATA.md#g1-real-robot-data) and a [WE-Dream pretrained model](CHECKPOINTS.md#we-dream-pretrained-models). The default data root is `data/g1_sonic_lerobot_we-dream-release/`, containing `meta/`, `data/` and `videos/`.
+Install the [training environment](ENVIRONMENT.md#h100-training) and download the [base model files](CHECKPOINTS.md#base-model-files), [G1 dataset](DATA.md#g1-real-robot-data), and a [WE-Dream pretrained model](CHECKPOINTS.md#we-dream-pretrained-models).
 
-> **Data:** neck-enabled GEAR, 45-D state / 80-D action. Keep the supplied normalization metadata; see [dataset layout](DATA.md#dataset-layout).
-
-After installing the [training environment](ENVIRONMENT.md#h100-training) and downloading the [base model files](CHECKPOINTS.md#base-model-files):
+The example uses the 10k latent-action model at `checkpoints/we-dream-latent-10kh/` and G1 data at `data/g1_sonic_lerobot_we-dream-release/`, containing `meta/`, `data/` and `videos/`.
 
 ```bash
 conda activate we-dream-train
@@ -21,13 +19,11 @@ PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
   sbatch scripts/train/finetune_g1.sh
 ```
 
-This command initializes from the 10k latent-action model. Change `PRETRAINED_MODEL_PATH` or `G1_DATA_ROOT` as needed.
-
 > The default is **1 node × 8 GPUs with ZeRO-3**. The compiled FSDP2 recipe may run out of GPU memory on a single node.
 
-Released pretrained models load directly. For weights from your own FSDP2 run, follow [checkpoint export](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning) first and point `PRETRAINED_MODEL_PATH` at the exported directory. Omit `PRETRAINED_MODEL_PATH` to initialize directly from the Wan base model files.
+Set `PRETRAINED_MODEL_PATH` to a released model or your own [exported FSDP2 checkpoint](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning); leave it unset to initialize from Wan. Set `G1_DATA_ROOT` if the data is stored elsewhere.
 
-Only the defaults that differ from pretraining are listed here. See [command syntax](PRETRAIN.md#launch), [shared recipe parameters](PRETRAIN.md#recipe-parameters) and [resource/environment options](PRETRAIN.md#allocation-and-environment) for the remaining settings.
+The table below lists G1 post-training defaults. See [command syntax](PRETRAIN.md#launch), [training parameters](PRETRAIN.md#recipe-parameters) and [resource options](PRETRAIN.md#allocation-and-environment) for the remaining settings.
 
 | Option | Finetuning default |
 |---|---|
