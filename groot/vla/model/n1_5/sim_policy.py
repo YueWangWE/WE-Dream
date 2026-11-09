@@ -6,6 +6,7 @@ from typing import Any, Callable
 import gymnasium as gym
 from hydra.utils import instantiate
 from groot.vla.utils.config_compat import normalize_model_targets
+from groot.vla.utils.inference_paths import resolve_inference_paths
 import numpy as np
 from omegaconf import OmegaConf
 from tianshou.data import Batch
@@ -245,9 +246,9 @@ class GrootSimPolicy(BaseGrootSimPolicy):
 
         exp_cfg_dir = model_dir / "experiment_cfg"
         train_cfg_path = exp_cfg_dir / "conf.yaml"
-        train_cfg = OmegaConf.create(normalize_model_targets(
+        train_cfg = OmegaConf.create(resolve_inference_paths(normalize_model_targets(
             OmegaConf.to_container(OmegaConf.load(train_cfg_path), resolve=False)
-        ))
+        ), require_wan_files=False))
         self.train_cfg = train_cfg
         self.lazy_load = lazy_load
 
@@ -291,7 +292,8 @@ class GrootSimPolicy(BaseGrootSimPolicy):
             model_config_class = model_class.config_class
 
             # Load the model config from the model directory
-            model_config = json.load(open(model_dir / "config.json", "r"))
+            with open(model_dir / "config.json", "r") as config_file:
+                model_config = json.load(config_file)
             model_config = OmegaConf.create(model_config)
             model_config.merge_with_dotlist(list(model_config_overrides))
             model_config = OmegaConf.to_container(
@@ -302,7 +304,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
             # Instantiate the model
             if hasattr(train_cfg, "save_lora_only") and train_cfg.save_lora_only is True:
                 print(f"Loading LoRA weights from pretrained")
-                model = model_class.load_lora(model_path)
+                model = model_class.load_lora(model_path, config=model_config)
             else:
                 print(f"Loading model from pretrained directly")
                 model = model_class.from_pretrained(model_path, config=model_config)

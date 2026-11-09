@@ -3,6 +3,7 @@ from typing import Tuple
 
 from hydra.utils import instantiate
 from groot.vla.utils.config_compat import normalize_model_targets
+from groot.vla.utils.inference_paths import resolve_inference_paths
 import numpy as np
 import torch
 import torch.distributed as dist
@@ -384,7 +385,8 @@ class VLA(PreTrainedModel):
     @classmethod
     def load_lora(
         cls, 
-        pretrained_model_name_or_path: str
+        pretrained_model_name_or_path: str,
+        config: VLAConfig = None,
     ): 
         from safetensors.torch import load_file
         import os
@@ -418,9 +420,12 @@ class VLA(PreTrainedModel):
         # Load config
         print("loading config@@")
         config_path = os.path.join(pretrained_model_name_or_path, "config.json")
-        with open(config_path, "r") as f:
-            config_dict = json.load(f)
-        config = VLAConfig(**config_dict)
+        if config is None:
+            with open(config_path, "r") as f:
+                config_dict = json.load(f)
+        else:
+            config_dict = config.to_dict()
+        config = cls.config_class(**resolve_inference_paths(config_dict))
         print("loading model")
 
         # Disable defer_lora_injection so LoRA layers are created during init,
@@ -548,8 +553,6 @@ class VLA(PreTrainedModel):
         pretrained_model_name_or_path: str,
         config: VLAConfig = None
     ):
-        del config
-
         from safetensors.torch import load_file
         import os
         import json
@@ -580,9 +583,12 @@ class VLA(PreTrainedModel):
         # Load config
         print("loading config@@")
         config_path = os.path.join(pretrained_model_name_or_path, "config.json")
-        with open(config_path, "r") as f:
-            config_dict = json.load(f)
-        config = VLAConfig(**config_dict)
+        if config is None:
+            with open(config_path, "r") as f:
+                config_dict = json.load(f)
+        else:
+            config_dict = config.to_dict()
+        config = cls.config_class(**resolve_inference_paths(config_dict))
         print("loading model")
         print("config.action_head_cfg", config.action_head_cfg)
         # Always disable defer_lora_injection
@@ -663,7 +669,7 @@ class VLA(PreTrainedModel):
         config_path = os.path.join(pretrained_model_name_or_path, "config.json")
         with open(config_path, "r") as f:
             config_dict = json.load(f)
-        config = VLAConfig(**config_dict)
+        config = cls.config_class(**resolve_inference_paths(config_dict, require_wan_files=False))
 
         ah_cfg = config.action_head_cfg
         if "config" in ah_cfg and isinstance(ah_cfg["config"], dict):

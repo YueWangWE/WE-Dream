@@ -44,7 +44,12 @@ WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through 
 
 ## 🚀 Installation
 
-Run commands from the repository root:
+Clone the repository, then run the following steps from its root:
+
+```bash
+git clone https://github.com/YueWangWE/WE-Dream.git
+cd WE-Dream
+```
 
 1. [Install the environment](docs/ENVIRONMENT.md) for training or inference.
 2. [Download the base model files](docs/CHECKPOINTS.md#base-model-files): the Wan2.1 components and UMT5-XXL tokenizer are also required when loading WE-Dream checkpoints.

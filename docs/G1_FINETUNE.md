@@ -34,9 +34,9 @@ The G1 dataset is already processed. The conversion instructions below are only 
 | | `[14:16]` | Neck `[yaw,pitch]`, radians |
 | | `[16:80]` | SONIC token, 64-D |
 
-Raw recording frames (before conversion) contain `states.qpos`, `states.hand_joints`, `states.neck`, `actions.hand_joints`, `actions.neck`, `actions.token`, and an `image` path under `color/`. `states.quat`, `actions.qpos` and the top-level `token` are not used as training action/state fields. Training uses absolute actions (`relative_action=false`), notwithstanding the historical YAML filename.
+The [teleoperation recorder](TELEOP.md#4-recorded-dataset) writes LeRobot v2.1 episodes. Conversion reorders `observation.state` into body and hand state, appends `observation.neck_state`, and combines hand targets from `action.wbc` with `action.neck` and `action.motion_token`. Images come from `observation.images.ego_view`. Training uses absolute actions (`relative_action=false`).
 
-> The neck convention in the deployment guide is Pico-compatible: when combining recordings, its documented SlimeVR convention negates both **action** yaw and pitch; measured neck states are unchanged. The downstream motor sign configuration must agree. Confirm the actual recording convention before applying a sign change; directory names alone are not reliable. No automatic sign correction is performed here.
+> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md#neck).
 
 ## Record demonstrations
 

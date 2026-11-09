@@ -80,57 +80,53 @@ class ShardedLeRobotSingleDataset(LeRobotSingleDataset):
         }
 
     def generate_shards(self) -> tuple[list[list[int]], np.ndarray]:
-        """Generate shards of trajectories. We recommend num_steps_per_shard >> average trajectory length.
+        """Group whole trajectories using the existing cumulative step cutoffs.
 
-        Args:
-            num_steps_per_shard (int): The number of steps per shard.
-
-        Returns:
-            list[list[str]]: The shards of trajectories.
+        ``num_steps_per_shard`` is a target, not a hard limit: an episode is
+        never split, so long episodes can produce fewer shards than the
+        frame-based estimate. Episodes with no eligible steps are omitted.
         """
-        sharded_trajectories = [[]]
-        curr_num_steps = 0
-        curr_shard_index = 0
-        discarded_episode_indices = []
-        trajectory_ids = self.trajectory_ids
-        if self.discard_bad_trajectories:
-            discarded_episode_indices = self._lerobot_info_meta.get("discarded_episode_indices", [])
-            trajectory_ids = [
-                trajectory_id
-                for trajectory_id in trajectory_ids
-                if trajectory_id not in discarded_episode_indices
-            ]
+        if self.num_steps_per_shard <= 0:
+            raise ValueError("num_steps_per_shard must be positive")
+        discarded_episode_indices = (
+            self._lerobot_info_meta.get("discarded_episode_indices", [])
+            if self.discard_bad_trajectories else []
+        )
+        trajectory_ids = [
+            trajectory_id
+            for trajectory_id in self.trajectory_ids
+            if trajectory_id not in discarded_episode_indices
+            and len(self.step_filter[trajectory_id]) > 0
+        ]
+        if not trajectory_ids:
+            raise ValueError(
+                f"No valid trajectories with eligible steps found for dataset {self.dataset_path}"
+            )
 
-        assert (
-            len(trajectory_ids) > 0
-        ), f"No valid trajectories found for dataset {self.dataset_path}"
-        total_steps = np.sum(
-            [len(self.step_filter[trajectory_id]) for trajectory_id in trajectory_ids]
-        ).astype(int)
-        num_shards = np.ceil(total_steps / self.num_steps_per_shard).astype(int)
-        cutoffs = np.linspace(0, total_steps, num_shards + 1)[1:]  # Exclude the first cutoff (0)
+        total_steps = sum(len(self.step_filter[trajectory_id]) for trajectory_id in trajectory_ids)
+        target_num_shards = int(np.ceil(total_steps / self.num_steps_per_shard))
+        cutoffs = np.linspace(0, total_steps, target_num_shards + 1)[1:]
+        sharded_trajectories = []
         shard_lengths = []
-        last_num_steps = 0
+        current_shard = []
+        curr_num_steps = last_num_steps = curr_shard_index = 0
         for trajectory_id in trajectory_ids:
-            sharded_trajectories[-1].append(trajectory_id)
+            current_shard.append(trajectory_id)
             curr_num_steps += len(self.step_filter[trajectory_id])
+            # Keep the historical strict cutoff and episode order for existing
+            # datasets. The resulting count need not equal the frame estimate.
             if curr_num_steps > cutoffs[curr_shard_index]:
-                sharded_trajectories.append([])
-                curr_shard_index += 1
+                sharded_trajectories.append(current_shard)
                 shard_lengths.append(curr_num_steps - last_num_steps)
+                current_shard = []
+                curr_shard_index += 1
                 last_num_steps = curr_num_steps
-        shard_lengths.append(curr_num_steps - last_num_steps)
-        assert (
-            curr_num_steps == total_steps
-        ), "Total steps not equal to the sum of trajectory lengths"
-        assert (
-            len(shard_lengths) == num_shards
-        ), "Number of shards not equal to the number of cutoffs"
-        assert (
-            len(sharded_trajectories) == num_shards
-        ), "Number of shards not equal to the number of cutoffs"
+        if current_shard:
+            sharded_trajectories.append(current_shard)
+            shard_lengths.append(curr_num_steps - last_num_steps)
+        assert curr_num_steps == total_steps, "Total steps not equal to the sum of trajectory lengths"
         print(f"Generated {len(sharded_trajectories)} shards for dataset {self.dataset_path}")
-        return sharded_trajectories, np.array(shard_lengths)
+        return sharded_trajectories, np.array(shard_lengths, dtype=int)
 
     def get_all_frames_to_load(self):
         """Generate a map of video frame indices to trajectory indices."""
@@ -396,55 +392,53 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
         }
 
     def generate_shards(self) -> tuple[list[list[int]], np.ndarray]:
-        """Generate shards of trajectories. We recommend num_steps_per_shard >> average trajectory length.
+        """Group whole trajectories using the existing cumulative step cutoffs.
 
-        Args:
-            num_steps_per_shard (int): The number of steps per shard.
-
-        Returns:
-            list[list[str]]: The shards of trajectories.
+        ``num_steps_per_shard`` is a target, not a hard limit: an episode is
+        never split, so long episodes can produce fewer shards than the
+        frame-based estimate. Episodes with no eligible steps are omitted.
         """
-        sharded_trajectories = [[]]
-        curr_num_steps = 0
-        curr_shard_index = 0
-        discarded_episode_indices = []
-        trajectory_ids = self.trajectory_ids
-        if self.discard_bad_trajectories:
-            discarded_episode_indices = self._lerobot_info_meta.get("discarded_episode_indices", [])
-            trajectory_ids = [
-                trajectory_id
-                for trajectory_id in trajectory_ids
-                if trajectory_id not in discarded_episode_indices
-            ]
+        if self.num_steps_per_shard <= 0:
+            raise ValueError("num_steps_per_shard must be positive")
+        discarded_episode_indices = (
+            self._lerobot_info_meta.get("discarded_episode_indices", [])
+            if self.discard_bad_trajectories else []
+        )
+        trajectory_ids = [
+            trajectory_id
+            for trajectory_id in self.trajectory_ids
+            if trajectory_id not in discarded_episode_indices
+            and len(self.step_filter[trajectory_id]) > 0
+        ]
+        if not trajectory_ids:
+            raise ValueError(
+                f"No valid trajectories with eligible steps found for dataset {self.dataset_path}"
+            )
 
-        assert len(trajectory_ids) > 0, "No valid trajectories found for dataset"
-        total_steps = np.sum(
-            [len(self.step_filter[trajectory_id]) for trajectory_id in trajectory_ids]
-        ).astype(int)
-        num_shards = np.ceil(total_steps / self.num_steps_per_shard).astype(int)
-        cutoffs = np.linspace(0, total_steps, num_shards + 1)[1:]  # Exclude the first cutoff (0)
+        total_steps = sum(len(self.step_filter[trajectory_id]) for trajectory_id in trajectory_ids)
+        target_num_shards = int(np.ceil(total_steps / self.num_steps_per_shard))
+        cutoffs = np.linspace(0, total_steps, target_num_shards + 1)[1:]
+        sharded_trajectories = []
         shard_lengths = []
-        last_num_steps = 0
+        current_shard = []
+        curr_num_steps = last_num_steps = curr_shard_index = 0
         for trajectory_id in trajectory_ids:
-            sharded_trajectories[-1].append(trajectory_id)
+            current_shard.append(trajectory_id)
             curr_num_steps += len(self.step_filter[trajectory_id])
+            # Keep the historical strict cutoff and episode order for existing
+            # datasets. The resulting count need not equal the frame estimate.
             if curr_num_steps > cutoffs[curr_shard_index]:
-                sharded_trajectories.append([])
-                curr_shard_index += 1
+                sharded_trajectories.append(current_shard)
                 shard_lengths.append(curr_num_steps - last_num_steps)
+                current_shard = []
+                curr_shard_index += 1
                 last_num_steps = curr_num_steps
-        shard_lengths.append(curr_num_steps - last_num_steps)
-        assert (
-            curr_num_steps == total_steps
-        ), "Total steps not equal to the sum of trajectory lengths"
-        assert (
-            len(shard_lengths) == num_shards
-        ), "Number of shards not equal to the number of cutoffs"
-        assert (
-            len(sharded_trajectories) == num_shards
-        ), "Number of shards not equal to the number of cutoffs"
+        if current_shard:
+            sharded_trajectories.append(current_shard)
+            shard_lengths.append(curr_num_steps - last_num_steps)
+        assert curr_num_steps == total_steps, "Total steps not equal to the sum of trajectory lengths"
         print(f"Generated {len(sharded_trajectories)} shards for dataset {self.dataset_path}")
-        return sharded_trajectories, np.array(shard_lengths)
+        return sharded_trajectories, np.array(shard_lengths, dtype=int)
 
     @staticmethod
     def get_shard(

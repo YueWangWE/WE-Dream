@@ -2,6 +2,8 @@
 
 Real-robot runs combine the WE-Dream policy with the SONIC whole-body controller. WE-Dream predicts hand joints, neck angles and a 64-D SONIC motion token; SONIC's deploy decodes the token into whole-body joint targets on the G1. Policy server/client options are in [Deployment](DEPLOYMENT.md); hardware details are in [Hardware](HARDWARE.md).
 
+The released WE-Dream G1 model uses **SONIC 1.0**: the `policy/release` controller and its `v1` encoder. Use the default commands below. The SONIC 1.1 alternatives apply only to policies trained with 1.1 data.
+
 ## 0. Components
 
 Initialize the pinned SONIC submodule from the WE-Dream repository root:
@@ -67,10 +69,12 @@ PYTHONPATH=. python scripts/tools/export_prequant.py \
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/quant_serve.sh
 ```
 
-Start the RTC client:
+Start the RTC client with the SONIC 1.0 encoder:
 
 ```bash
 conda activate we-dream-deploy
+export SONIC_ENCODER_MODEL=third_party/GR00T-WholeBodyControl/gear_sonic_deploy/policy/release/model_encoder.onnx
+export SONIC_ENCODER_VERSION=v1
 PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
   --policy-host 127.0.0.1 --policy-port 5000 --include-neck \
   --camera-host 192.168.123.164 --camera-port 5558 \

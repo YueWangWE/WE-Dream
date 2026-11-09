@@ -2,6 +2,7 @@
 """Read-only checks for the shipped 8-D, 30-Hz, single-camera finetuning example."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -51,21 +52,44 @@ def validate(root: Path, relative_joints: bool = False) -> dict:
             if values.shape != (7,) or not np.isfinite(values).all():
                 raise ValueError(f'joint_position: invalid relative {stat} statistics')
 
-    start, end = map(int, info['splits']['train'].split(':'))
-    checked = frames = 0
-    seen = set()
+    split = info.get('splits', {}).get('train')
+    if not isinstance(split, str) or not re.fullmatch(r'[0-9]+:[0-9]+', split):
+        raise ValueError('Train split must have the form start:end with nonnegative integer bounds')
+    start, end = map(int, split.split(':'))
+    if start >= end:
+        raise ValueError('Train split must be nonempty with start < end')
+
+    # Split bounds select episode IDs, not row offsets. IDs can be sparse, so
+    # compare the full metadata count with the declared count instead of
+    # assuming that every integer between start and end is an episode.
+    episodes = {}
     for line in (meta / 'episodes.jsonl').read_text().splitlines():
         episode = json.loads(line)
-        ep = int(episode['episode_index'])
+        ep = episode['episode_index']
+        if type(ep) is not int or ep < 0:
+            raise ValueError(f'Invalid episode_index in metadata: {ep!r}')
+        if ep in episodes:
+            raise ValueError(f'Episode {ep}: duplicate metadata entry')
+        episodes[ep] = episode
+    total_episodes = info.get('total_episodes')
+    if type(total_episodes) is not int or total_episodes < 0:
+        raise ValueError('info.json total_episodes must be a nonnegative integer')
+    if len(episodes) != total_episodes:
+        raise ValueError(
+            f'Episode metadata count mismatch: info.json declares {total_episodes} episodes, '
+            f'episodes.jsonl contains {len(episodes)} unique episode IDs'
+        )
+
+    checked = frames = 0
+    for ep, episode in episodes.items():
         if not start <= ep < end:
             continue
-        if ep in seen:
-            raise ValueError(f'Episode {ep}: duplicate metadata entry')
-        seen.add(ep)
         fields = dict(episode_index=ep, episode_chunk=ep // info['chunks_size'],
                       video_key='observation.images.front')
         parquet = root / info['data_path'].format(**fields)
         video = root / info['video_path'].format(**fields)
+        if not parquet.is_file():
+            raise ValueError(f'Episode {ep}: missing parquet file {parquet}')
         if not video.is_file():
             raise ValueError(f'Episode {ep}: missing front-camera video')
         data = pd.read_parquet(parquet)

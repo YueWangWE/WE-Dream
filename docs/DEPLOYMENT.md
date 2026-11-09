@@ -1,12 +1,52 @@
 # G1 inference
 
-> **Default:** one RTX 5090 · RTC + FP8 · neck enabled · stride1 · 45-D state / 80-D action.
+> **Real-robot default:** one RTX 5090 · RTC + FP8 · SONIC 1.0 · neck enabled · stride1 · 45-D state / 80-D action.
 
-Install the [deployment environment](ENVIRONMENT.md), download the [G1 model](CHECKPOINTS.md#g1-finetuned-models) and [G1 dataset](DATA.md), and run the server and client in separate terminals from the repository root. Examples use `checkpoints/we-dream-g1-latent-10kh`.
+Examples use the released G1 model at `checkpoints/we-dream-g1-latent-10kh`.
 
 Start with [inference on a recorded episode](#open-loop-client-no-robot) to run inference on recorded observations without connecting a robot. For real-robot execution, follow the [SONIC robot stack](SONIC.md) setup and [hardware guide](HARDWARE.md).
 
-## 1. RTC + quantization (default)
+<a id="open-loop-client-no-robot"></a>
+
+## 1. Inference on a recorded episode (no robot)
+
+Install the [deployment environment](ENVIRONMENT.md#rtx-5090--blackwell-deployment) and download the [base model files](CHECKPOINTS.md#base-model-files), [G1 model](CHECKPOINTS.md#g1-finetuned-models), and [G1 dataset](DATA.md#g1-real-robot-data). Run both terminals from the repository root.
+
+Use episode 21 of the released G1 dataset: picking up a banana and placing it into a wooden box. The client feeds recorded images and robot states to the model and compares predicted actions with the recorded actions. It does not connect to or control a robot; the errors are not task success rates.
+
+Keep the dataset's `data/` and `videos/` folders under the same root:
+
+```text
+data/g1_sonic_lerobot_we-dream-release/
+  data/chunk-000/episode_000021.parquet
+  videos/chunk-000/observation.images.head/episode_000021.mp4
+```
+
+Start the **ordinary** server in one terminal:
+
+```bash
+conda activate we-dream-deploy
+MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh fp8
+```
+
+Once it is ready, run the client in a second terminal:
+
+```bash
+PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
+  --host 127.0.0.1 --port 5000 \
+  --video-dir data/g1_sonic_lerobot_we-dream-release/videos/chunk-000/observation.images.head \
+  --video-name episode_000021.mp4 --num-chunks 24 \
+  --prompt "pick up the banana and place it into the wooden box" \
+  --action-only --include-neck
+```
+
+The client reads states and reference actions from the matching Parquet file and reports overall and per-component L1/MSE. This episode has 600 frames at 30 Hz (20 seconds); the initial prediction and 24 subsequent action chunks cover the episode.
+
+For RTC replay, pair `g1_sonic_test_client_rtc.py` with the RTC server; see the client's `--help` for its options.
+
+<a id="1-rtc--quantization-default"></a>
+
+## 2. Real-robot inference: RTC + quantization
 
 ```bash
 conda activate we-dream-deploy
@@ -39,7 +79,9 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
 
 > RTC always sends `action_only_inference=True`. **No `--action-only` flag is required or accepted by this RTC client.** `--kv-scheme stride1` must match server `RTC_STRIDE1=1`.
 
-## 2. Quantization without RTC
+<a id="2-quantization-without-rtc"></a>
+
+## 3. Quantization without RTC
 
 ```bash
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh fp8
@@ -53,7 +95,9 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
   --prompt "pick up the banana and place it into the wooden box"
 ```
 
-## 3. BF16 without RTC
+<a id="3-bf16-without-rtc"></a>
+
+## 4. BF16 without RTC
 
 > Use a sufficiently large GPU such as an H100 80 GB; **the BF16 model does not fit a 32 GB RTX 5090**.
 
@@ -104,42 +148,6 @@ DRY_RUN=1 bash scripts/serve/serve.sh bf16
 | `--neck-pub-host/port`, `--neck-state-zmq` | Neck command publisher and measured-state subscriber |
 
 > Use each client's `--help` for ancillary logging/stabilization options. The client rounds/clips the **SONIC token slice only** to steps of 0.0625 in [-0.625,0.625]; hand/neck channels retain their own interpretation. This control-token quantization is separate from model FP8 quantization.
-
-<a id="open-loop-client-no-robot"></a>
-
-## Inference on a recorded episode (no robot)
-
-Use episode 21 of the released G1 dataset: picking up a banana and placing it into a wooden box. The client feeds recorded images and robot states to the model and compares predicted actions with the recorded actions. It does not connect to or control a robot; the errors are not task success rates.
-
-Keep the dataset's `data/` and `videos/` folders under the same root:
-
-```text
-data/g1_sonic_lerobot_we-dream-release/
-  data/chunk-000/episode_000021.parquet
-  videos/chunk-000/observation.images.head/episode_000021.mp4
-```
-
-Start the **ordinary** server in one terminal:
-
-```bash
-conda activate we-dream-deploy
-MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh fp8
-```
-
-Once it is ready, run the client in a second terminal:
-
-```bash
-PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
-  --host 127.0.0.1 --port 5000 \
-  --video-dir data/g1_sonic_lerobot_we-dream-release/videos/chunk-000/observation.images.head \
-  --video-name episode_000021.mp4 --num-chunks 24 \
-  --prompt "pick up the banana and place it into the wooden box" \
-  --action-only --include-neck
-```
-
-The client reads states and reference actions from the matching Parquet file and reports overall and per-component L1/MSE. This episode has 600 frames at 30 Hz (20 seconds); the initial prediction and 24 subsequent action chunks cover the episode.
-
-For RTC replay, pair `g1_sonic_test_client_rtc.py` with the RTC server; see the client's `--help` for its options.
 
 ## Server startup and troubleshooting
 

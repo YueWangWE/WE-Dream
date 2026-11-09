@@ -39,7 +39,7 @@ XRoboToolkit service:
 sudo bash /opt/apps/roboticsservice/runService.sh
 ```
 
-Whole-body controller (release SONIC model):
+Whole-body controller (SONIC 1.0, matching the released WE-Dream G1 model):
 
 ```bash
 cd third_party/GR00T-WholeBodyControl/gear_sonic_deploy
