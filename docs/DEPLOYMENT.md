@@ -4,7 +4,7 @@
 
 Examples use the released G1 model at `checkpoints/we-dream-g1-latent-10kh`.
 
-Start with [inference on a recorded episode](#open-loop-client-no-robot) to run inference on recorded observations without connecting a robot. For real-robot execution, follow the [SONIC robot stack](SONIC.md) setup and [hardware guide](HARDWARE.md).
+Before real-robot deployment, complete the [SONIC setup](SONIC.md) and [hardware configuration](HARDWARE.md).
 
 <a id="open-loop-client-no-robot"></a>
 
@@ -12,7 +12,7 @@ Start with [inference on a recorded episode](#open-loop-client-no-robot) to run 
 
 Install the [deployment environment](ENVIRONMENT.md#rtx-5090--blackwell-deployment) and download the [base model files](CHECKPOINTS.md#base-model-files), [G1 model](CHECKPOINTS.md#g1-finetuned-models), and [G1 dataset](DATA.md#g1-real-robot-data). Run both terminals from the repository root.
 
-Use episode 21 of the released G1 dataset: picking up a banana and placing it into a wooden box. The client feeds recorded images and robot states to the model and compares predicted actions with the recorded actions. It does not connect to or control a robot; the errors are not task success rates.
+This example uses episode 21 of the released G1 dataset: picking up a banana and placing it into a wooden box. The client uses recorded images and the robot states stored in the matching Parquet file to predict actions, then reports overall and per-component L1/MSE against the reference actions.
 
 Keep the dataset's `data/` and `videos/` folders under the same root:
 
@@ -39,8 +39,6 @@ PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
   --prompt "pick up the banana and place it into the wooden box" \
   --action-only --include-neck
 ```
-
-The client reads states and reference actions from the matching Parquet file and reports overall and per-component L1/MSE. This episode has 600 frames at 30 Hz (20 seconds); the initial prediction and 24 subsequent action chunks cover the episode.
 
 For RTC replay, pair `g1_sonic_test_client_rtc.py` with the RTC server; see the client's `--help` for its options.
 
@@ -81,8 +79,6 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh fp8
 ```
 
-This starts `g1_sonic_server.py` with FP8 quantization, `NUM_DIT_STEPS=8`, `RTC_STRIDE1=0`, neck enabled and action-only warmup.
-
 **Client**
 
 ```bash
@@ -112,7 +108,7 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
   --prompt "pick up the banana and place it into the wooden box"
 ```
 
-> This uses the ordinary server, no quantization flags, `NUM_DIT_STEPS=8` and `--warmup-mode both`. For joint video/action inference, omit `--action-only` on the ordinary client and warm up `both` or `normal` on a server with adequate memory. The default 5090 recipe targets action-only inference; do not assume joint inference fits under the same allocation.
+> For joint video/action inference, omit `--action-only` on the ordinary client and use `--warmup-mode both` or `normal` on the server. Joint inference needs additional GPU memory; the default 5090 preset targets action-only inference.
 
 </details>
 
@@ -184,7 +180,3 @@ PY
 ```
 
 </details>
-
-## Robot services
-
-SONIC installation, camera and neck services, ports, and the start/stop sequence are in [SONIC robot stack](SONIC.md); interfaces and camera preprocessing are described in [Hardware](HARDWARE.md).

@@ -1,6 +1,6 @@
 # G1 hardware
 
-Robot services and their startup order are in [SONIC robot stack](SONIC.md). Install the [inference environment](ENVIRONMENT.md#rtx-5090--blackwell-deployment) and download the [G1 model](CHECKPOINTS.md#g1-finetuned-models). Policy-server/client commands and model settings are in [Deployment](DEPLOYMENT.md). For inference without robot hardware, use the [recorded-data client](DEPLOYMENT.md#open-loop-client-no-robot).
+See [SONIC robot stack](SONIC.md) for service startup and [G1 inference](DEPLOYMENT.md) for inference commands.
 
 ## Hardware configuration
 

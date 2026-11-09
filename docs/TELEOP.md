@@ -82,7 +82,7 @@ python third_party/GR00T-WholeBodyControl/gear_sonic/scripts/run_data_exporter.p
   --neck-state-zmq-host 192.168.123.164
 ```
 
-`--data-collection-frequency 30` matches the ZED frame rate, and `--ego-view-*` matches its VGA resolution. Without the neck (`--no_neck` on the teleop), drop `--record-neck --neck-state-zmq-host ...`.
+To record without the neck, add `--no_neck` to the teleop command and remove `--record-neck` and `--neck-state-zmq-host <address>` from the recorder command.
 
 Optional live view:
 

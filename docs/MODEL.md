@@ -34,7 +34,7 @@ The ordinary client sends `action_only_inference=true` with `--action-only`; omi
 | `--fp8-kv-cache` | Self-attention KV stored in FP8 with scales; attention math remains BF16 |
 | `RTC_STRIDE1=1` + client `--kv-scheme stride1` | Matching RTC observation/cache layout |
 
-> Cross-attention KV remains BF16. These switches cover different allocations and are all enabled in the 5090 recipe. BF16-only loading does not fit a 32 GB 5090. Joint inference has a larger activation footprint; use sufficient-memory hardware and compile its path explicitly when testing it.
+> Cross-attention KV remains BF16; the 5090 preset enables all quantization options listed above.
 
 > **Step counts:** with `NUM_DIT_STEPS=4`, action-only uses four denoising forwards; joint CFG uses two per position, eight total. Observation-KV writes are additional. The solver still performs 16 updates. Use supported schedules.
 >

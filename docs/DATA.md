@@ -38,7 +38,7 @@ egoverse_mecka_bimanual_360_handaction
 egoverse_aria_scale_480_handaction
 ```
 
-> Downloads verify files; rerun the same command to resume. `MAX_WORKERS` defaults to **128** concurrent loose-file downloads; `--workers` overrides it. `--data-root` defaults to `data/pretrain`; if changed, use the same `DATA_ROOT` when training. Use the ModelScope.ai links above; the downloader defaults to the `.ai` endpoint.
+> Downloads verify files; rerun the same command to resume. Loose-file downloads default to **128** workers, set by `MAX_WORKERS` or `--workers`; the latter takes precedence. The download directory defaults to `data/pretrain`; if changed with `--data-root`, set the same `DATA_ROOT` for training.
 
 ### G1 real-robot data
 

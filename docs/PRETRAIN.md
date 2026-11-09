@@ -104,7 +104,7 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 <details>
 <summary>Common training parameters</summary>
 
-> Each row gives two ways to set the same parameter: for example, `LEARNING_RATE=1e-5` before `sbatch`, or `learning_rate=1e-5` after the script. Use either; if both are supplied, the Hydra value takes precedence.
+> If both an environment variable and a Hydra override are supplied, the Hydra value takes precedence.
 
 | Environment variable | Hydra key | Default | Meaning |
 |---|---|---|---|

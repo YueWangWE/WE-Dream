@@ -91,4 +91,4 @@ The recording converters and both G1 clients pad ZED frames from 672×376 to 672
 
 ## Adapt to another robot
 
-The [custom embodiment guide](NEW_EMBODIMENT.md) describes how to register a robot's camera, state, and action interface. Its 8-D arm example illustrates the required code changes; it is not a G1 policy or a reported robot evaluation.
+For another robot, see the [custom embodiment guide](NEW_EMBODIMENT.md) for camera, state, and action configuration and an 8-D arm example.

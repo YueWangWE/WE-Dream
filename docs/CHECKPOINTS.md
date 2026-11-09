@@ -84,7 +84,7 @@ checkpoints/
   LAM_400k.ckpt                          # optional
 ```
 
-`WAN_CKPT_DIR` and `TOKENIZER_DIR` select local asset directories for training and inference, including FP8 and prequantized models. Inference applies explicit overrides to the saved configuration without modifying checkpoint files. Without `TOKENIZER_DIR`, the public `google/umt5-xxl` tokenizer uses `checkpoints/umt5-xxl/` if present; other saved paths remain unchanged. Run from the repository root, or use absolute paths:
+Training and inference share the model directories above. For files stored elsewhere, set absolute paths with `WAN_CKPT_DIR` and `TOKENIZER_DIR`:
 
 ```bash
 WAN_CKPT_DIR=/path/to/Wan2.1-I2V-14B-480P \

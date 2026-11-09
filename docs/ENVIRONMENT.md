@@ -2,8 +2,6 @@
 
 Use separate environments for H100 training and RTX 5090 deployment. Run commands from the repository root.
 
-> `.[train]` and `.[deploy]` select the corresponding dependencies in `pyproject.toml`.
-
 ## H100 training
 
 ```bash
@@ -17,9 +15,7 @@ python -m pip install torchao==0.17.0
 python -m pip check
 ```
 
-> **Installation notes**
-> - Training uses Torch 2.8.0 / torchvision 0.23.0; torchao supports H100 quantization experiments.
-> - Install the optional conda toolchain **before** pip Torch. FlashAttention compilation needs sufficient CPU/RAM.
+> **Training stack:** Torch 2.8.0 · torchvision 0.23.0 · torchao 0.17.0.
 
 ## RTX 5090 / Blackwell deployment
 

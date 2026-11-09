@@ -1,15 +1,13 @@
 # Add a new embodiment
 
-The repository includes **`example_embodiment`**, using a **Franka Panda/FR3 with a parallel gripper** as the concrete example: one front RGB camera, seven arm joints and one gripper-opening value. Its standalone launcher uses the G1 optimizer settings with a 20,000-step schedule and an 8-D interface; the data config enables independent sampling for small custom datasets.
+Using a **Franka Panda/FR3 with a parallel gripper**, **`example_embodiment`** takes one front RGB camera, seven joint angles and the total gripper opening. See libfranka's [joint state](https://frankarobotics.github.io/libfranka/latest/structfranka_1_1RobotState.html) and [gripper state](https://frankarobotics.github.io/libfranka/0.20.4/structfranka_1_1GripperState.html) definitions.
 
-> **Example contract:** 30 Hz; 8-D state and 8-D **absolute** action; one front RGB camera. Supply synchronized LeRobot-v2 data under `data/example_embodiment/`; see [dataset layout](DATA.md#dataset-layout). Use **at least 50 frames and one nonempty instruction per episode**. The inherited sampler checks language at block anchors, so split instruction changes into separate episodes before conversion.
+> Supply synchronized **30 Hz LeRobot-v2 data with 8-D state and 8-D absolute action** under `data/example_embodiment/`. Each episode must have at least 50 frames and one nonempty instruction throughout; split episodes when the instruction changes. See [dataset layout](DATA.md#dataset-layout).
 
 | Slice | State | Action | Unit |
 |---|---|---|---|
 | `[0:7]` | Measured arm joints `q[0:7]` | Target arm joint positions | radians |
 | `[7:8]` | Measured total gripper opening | Target total gripper opening | metres |
-
-This follows libfranka's [seven measured joint positions](https://frankarobotics.github.io/libfranka/latest/structfranka_1_1RobotState.html) and [gripper opening width](https://frankarobotics.github.io/libfranka/0.20.4/structfranka_1_1GripperState.html). The example selects these eight state values; joint velocities and end-effector poses are available on the robot but are not inputs to this recipe. The two gripper fingers are represented by one opening width.
 
 ## 1. Register the tag
 
@@ -83,13 +81,11 @@ PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh \
   sbatch scripts/train/finetune_example_embodiment.sh
 ```
 
-The validator scans the training split without changing data; it checks metadata, all state/action rows, instruction boundaries and timestamps. It does not establish physical camera/action synchronization or decode every video frame.
-
 Without Slurm, replace `sbatch` with `bash`. For a short check, set `MAX_STEPS=2 SAVE_STEPS=2 PER_DEVICE_BS=1 OUTPUT_DIR=checkpoints/example-smoke`; use a fresh output directory for the full run to avoid resuming that short scheduler. Shared options are in [Pretraining](PRETRAIN.md#recipe-parameters).
 
 > **Keep the temporal layout together.** With padding enabled, the current model expects four blocks; keep `num_frames=33`, `max_chunk_size=4`, `num_frame_per_block=2`, `num_action_per_block=24` and `frame_seqlen=220`. Shorter valid samples are padded and excluded from the loss using `num_valid_chunks`. Adding cameras also requires an explicit view layout, prompt and token-count update; `num_views` alone is insufficient.
 
-> **Weight loading:** the loader skips **individual shape-mismatched tensors**, not whole modules. From the released 1-D-state / 32-D-latent model to this 8-D example, four tensors keep their initialization: `state_encoder.layer1.W`, `action_encoder.W1.W`, and `action_decoder.layer2.W` / `.b`. Matching hidden layers and input biases load. Check `experiment_cfg/skipped_mismatched_keys.json`. Same-sized tensors also load when their meanings differ; another robot's 8-D head is not automatically reset.
+> **Weight loading:** tensors with matching shapes load; the rest retain their initialization and are listed in `experiment_cfg/skipped_mismatched_keys.json`. Same-shaped tensors load even when their meanings differ, so another robot's 8-D head is not automatically reset.
 
 ## 4. If some channels should be relative
 

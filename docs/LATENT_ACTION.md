@@ -14,6 +14,6 @@ python examples/extract_latent_pair.py \
 
 > Use two consecutive frames on the 30 Hz timebase. Each image is converted to RGB, centre-cropped to 4:3, resized to **320×240** with bilinear interpolation, converted to float32 and divided by 255. Input shape is `[B,2,240,320,3]`. This resolution belongs to LAM, not the WE-Dream training video transform.
 
-The example loads the architecture and weights from the checkpoint and runs `encode()` in evaluation mode. It saves a **32-D float32 `z_rep`** vector (the deterministic posterior mean) as a NumPy `.npy` file.
+The output is a **32-D float32 `z_rep`** vector (the deterministic posterior mean), saved as a NumPy `.npy` file.
 
 > **Alignment:** pair `(t,t+1)` produces label `t`; N frames yield N−1 labels. Use consecutive 30 Hz frames, never cross episode boundaries, and keep frame/label indices aligned.
