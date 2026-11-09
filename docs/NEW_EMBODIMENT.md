@@ -53,7 +53,7 @@ python scripts/data/convert_lerobot_to_gear.py \
 > **Conversion notes**
 > - Use `observation.images.front`, measured state and commanded targets at matching timestamps. Changing `fps` alone does not resample data.
 > - Conversion writes metadata; it does not repair recordings. Existing metadata is preserved unless `--force` is supplied. After changing slices, tags or data, regenerate it with `--force`. Keep the in-place form above: forcing an existing separate `--output-path` replaces that destination.
-> - Statistics must come from your training data; setting a split does not recompute them. Shuffle episodes before numbering to improve shard diversity; whole-episode shards may still contain only one long recording. See [G1 conversion/merge guidance](G1_FINETUNE.md#convert-selected-training-recordings).
+> - Statistics must come from your training data; setting a split does not recompute them. Shuffle episodes before numbering to improve shard diversity; whole-episode shards may still contain only one long recording. See [G1 conversion guidance](G1_FINETUNE.md#convert-selected-training-recordings).
 
 ## 3. Configure and launch finetuning
 

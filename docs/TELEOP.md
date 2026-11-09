@@ -1,6 +1,6 @@
 # G1 teleoperation and recording
 
-Initialize and install the pinned SONIC submodule as described in [SONIC robot stack](SONIC.md#0-components). Use that checkout for the teleoperation and recording programs below.
+Install the pinned [SONIC components](SONIC.md#0-components), [Pico teleoperation environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/vr_teleop_setup.md) and [recording environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/tutorials/data_collection.md#one-time-setup-workstation) before running the programs below.
 
 The desktop reaches the G1 over wired Ethernet (desktop `192.168.123.222`, G1 `192.168.123.164`). The Pico and the G1 share a WiFi network with the desktop for body tracking and the headset video stream.
 

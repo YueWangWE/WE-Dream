@@ -46,7 +46,7 @@ This checkpoint was saved at **32,000 post-training steps** and occupies about 4
 
 ## Base model files
 
-Download the **Wan2.1 model** files and **UMT5-XXL** tokenizer to the paths below. Run commands from the repository root.
+Training and inference share the **Wan2.1 model** files (including T5, CLIP and VAE) and **UMT5-XXL** tokenizer at the paths below. Download them once and run commands from the repository root.
 
 > **LAM** is optional and only needed for the extraction example.
 

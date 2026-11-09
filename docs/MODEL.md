@@ -1,6 +1,8 @@
 # Model and inference controls
 
-WE-Dream uses a Wan2.1 I2V-14B video backbone with action/state projections and action/video flow-matching heads. The VAE, text encoder and image encoder are frozen during the released full-parameter DiT training recipes. Human pretraining uses either 32-D LAM actions, 48-D hand poses or action-free video supervision; G1 finetuning changes the state/action interface to 45/80 dimensions.
+WE-Dream uses a Wan2.1 I2V-14B video backbone with action/state projections and action/video flow-matching heads. The VAE, text encoder and image encoder are frozen during the released full-parameter DiT training recipes.
+
+Human pretraining supports latent actions, 48-D hand poses or action-free video supervision. LAM encodes video frame pairs into 32-D latent actions as pretraining targets. G1 post-training uses 45-D states and 80-D actions: 14 hand targets, 2 neck angles and a 64-D SONIC motion token, which the SONIC controller decodes into whole-body joint targets.
 
 ## Routed attention
 

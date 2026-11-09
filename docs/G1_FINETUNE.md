@@ -2,6 +2,8 @@
 
 <a id="processed-example-dataset"></a>
 
+<a id="finetune"></a>
+
 ## Post-train on G1
 
 Download the [processed G1 data](DATA.md#g1-real-robot-data) and a [WE-Dream pretrained model](CHECKPOINTS.md#we-dream-pretrained-models). The default data root is `data/g1_sonic_lerobot_we-dream-release/`, containing `meta/`, `data/` and `videos/`.
@@ -21,67 +23,6 @@ PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
 
 This command uses 1 node × 8 GPUs with ZeRO-3 and initializes from the 10k latent-action model. Change `PRETRAINED_MODEL_PATH` or `G1_DATA_ROOT` as needed. The sample reader checks the data layout; `DRY_RUN=1` prints the launch command without starting training.
 
-The G1 dataset is already processed. The conversion instructions below are only needed for your own recordings.
-
-## State and action format
-
-| Vector | Slice | Contents |
-|---|---|---|
-| State, 45-D | `[0:29]` | Body qpos |
-| | `[29:43]` | Left/right hand joints |
-| | `[43:45]` | Neck `[yaw,pitch]`, radians |
-| Action, 80-D | `[0:14]` | Left/right hand targets |
-| | `[14:16]` | Neck `[yaw,pitch]`, radians |
-| | `[16:80]` | SONIC token, 64-D |
-
-The [teleoperation recorder](TELEOP.md#4-recorded-dataset) writes LeRobot v2.1 episodes. Conversion reorders `observation.state` into body and hand state, appends `observation.neck_state`, and combines hand targets from `action.wbc` with `action.neck` and `action.motion_token`. Images come from `observation.images.ego_view`. Training uses absolute actions (`relative_action=false`).
-
-> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md#neck).
-
-## Record demonstrations
-
-Teleoperate the G1 and record raw episodes as in [G1 teleoperation and recording](TELEOP.md).
-
-## Convert selected training recordings
-
-Pass one or more recorded datasets (`outputs/<timestamp>/` from [TELEOP](TELEOP.md#4-recorded-dataset)):
-
-```bash
-python scripts/data/convert_sonic_lerobot_to_we_dream.py \
-  --input-dir outputs/<session-1> outputs/<session-2> \
-  --output-root data/g1_sonic_lerobot_we-dream-release \
-  --include-neck \
-  --train-ratio 1 --val-ratio 0 --test-ratio 0 --shuffle-seed 42
-python scripts/data/convert_lerobot_to_gear.py \
-  --dataset-path data/g1_sonic_lerobot_we-dream-release --embodiment-tag g1_sonic_neck \
-  --state-keys '{"qpos":[0,29],"hand_joints":[29,43],"neck":[43,45]}' \
-  --action-keys '{"hand_joints":[0,14],"neck":[14,16],"token":[16,80]}' \
-  --task-key annotation.task
-python examples/read_prepared_dataset.py --root data/g1_sonic_lerobot_we-dream-release --state-dim 45 --action-dim 80
-```
-
-Each episode keeps the task recorded with `--task-prompt`; `--task-text` overrides it.
-
-> `--shuffle-seed` mixes sessions before assigning episode IDs and records the mapping in `meta/episode_order.json`. This improves shard diversity and complements runtime shuffling.
-
-For multiple tasks, convert each task to a separate root under `data/g1/tasks/`, with its correct `--task-text` and GEAR metadata, then merge:
-
-```bash
-python scripts/data/merge_lerobot_multitask.py \
-  --input-root data/g1/tasks --output-root data/g1_sonic_lerobot_we-dream-release \
-  --ordering stratified --seed 42 --video-mode copy --quantile-mode mixture-minmax
-```
-
-The merge utility supports stratified or random episode ordering before renumbering and preserves Parquet/video correspondence. `mixture-minmax` preserves multi-root normalization bounds; `global` recomputes quantiles over the merged data.
-
-## Finetune
-
-```bash
-conda activate we-dream-train
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
-  sbatch scripts/train/finetune_g1.sh
-```
-
 > The default is **1 node × 8 GPUs with ZeRO-3**. The compiled FSDP2 recipe may run out of GPU memory on a single node.
 
 Released pretrained models load directly. For weights from your own FSDP2 run, follow [checkpoint export](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning) first and point `PRETRAINED_MODEL_PATH` at the exported directory. Omit `PRETRAINED_MODEL_PATH` to initialize directly from the Wan base model files.
@@ -100,6 +41,49 @@ Only the defaults that differ from pretraining are listed here. See [command syn
 The training schedule is 40,000 steps; the published G1 model uses the checkpoint at step 32,000.
 
 > **Mixture and statistics:** one merged G1 root, weight 1, `balance_dataset_weights=false`. With `use_global_metadata=false`, all tasks share that root's statistics. Deployment uses the saved G1 metadata.
+
+## State and action format
+
+| Vector | Slice | Contents |
+|---|---|---|
+| State, 45-D | `[0:29]` | Body qpos |
+| | `[29:43]` | Left/right hand joints |
+| | `[43:45]` | Neck `[yaw,pitch]`, radians |
+| Action, 80-D | `[0:14]` | Left/right hand targets |
+| | `[14:16]` | Neck `[yaw,pitch]`, radians |
+| | `[16:80]` | SONIC token, 64-D |
+
+The [teleoperation recorder](TELEOP.md#4-recorded-dataset) writes LeRobot v2.1 episodes. Conversion reorders `observation.state` into body and hand state, appends `observation.neck_state`, and combines hand targets from `action.wbc` with `action.neck` and `action.motion_token`. Images come from `observation.images.ego_view`. Training uses absolute actions (`relative_action=false`).
+
+> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md#neck).
+
+<a id="record-demonstrations"></a>
+<a id="convert-selected-training-recordings"></a>
+
+## Use your own recordings
+
+The G1 dataset is already processed. The conversion instructions below are only needed for your own recordings.
+
+[Record demonstrations](TELEOP.md), then convert all selected recording directories together:
+
+```bash
+python scripts/data/convert_sonic_lerobot_to_we_dream.py \
+  --input-dir outputs/<session-1> outputs/<session-2> \
+  --output-root data/g1_sonic_lerobot_we-dream-release \
+  --include-neck \
+  --train-ratio 1 --val-ratio 0 --test-ratio 0 --shuffle-seed 42
+python scripts/data/convert_lerobot_to_gear.py \
+  --dataset-path data/g1_sonic_lerobot_we-dream-release --embodiment-tag g1_sonic_neck \
+  --state-keys '{"qpos":[0,29],"hand_joints":[29,43],"neck":[43,45]}' \
+  --action-keys '{"hand_joints":[0,14],"neck":[14,16],"token":[16,80]}' \
+  --task-key annotation.task
+# Optional: validate the data and build one CPU training batch.
+python examples/validate_g1_dataset.py --root data/g1_sonic_lerobot_we-dream-release
+```
+
+The input directories may contain different tasks; each episode keeps the instruction recorded with `--task-prompt`.
+
+> `--shuffle-seed` mixes sessions before assigning episode IDs and records the mapping in `meta/episode_order.json`. This improves shard diversity and complements runtime shuffling.
 
 ## Image preprocessing
 

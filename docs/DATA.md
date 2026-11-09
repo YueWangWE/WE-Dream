@@ -25,19 +25,18 @@ export MODELSCOPE_API_TOKEN
 > Downloads verify SHA256 and produce the training directories below. Rerun the command to resume. EgoDex archives are unpacked and removed one at a time; EgoVerse downloads directly. Both 480p releases include the video seek fix.
 
 ```bash
-# Download all six datasets
-python scripts/data/download_pretrain_dataset.py all
-
-# Download one dataset
-python scripts/data/download_pretrain_dataset.py <dataset>
+python scripts/data/download_pretrain_dataset.py egodex_latentaction
 ```
 
-Replace `<dataset>` with one of:
+Replace `egodex_latentaction` with the datasets needed for your recipe:
 
 ```text
+# Latent / action-free
 egodex_latentaction
 egoverse_360_latentaction
 egoverse_480_latentaction
+
+# Hand-action
 egodex_handaction
 egoverse_mecka_bimanual_360_handaction
 egoverse_aria_scale_480_handaction
