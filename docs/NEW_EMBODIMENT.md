@@ -1,6 +1,6 @@
 # Add a new embodiment
 
-The repository includes **`example_embodiment`**, using a **Franka Panda/FR3 with a parallel gripper** as the concrete example: one front RGB camera, seven arm joints and one gripper-opening value. Its standalone launcher uses the G1 optimizer settings with a 20,000-step schedule and an 8-D interface; the data config enables independent sampling for small custom datasets.
+The repository includes **`example_embodiment`**, using a **Franka Panda/FR3 with a parallel gripper** as the concrete example: one front RGB camera, seven arm joints and one gripper-opening value. Its standalone launcher uses the G1 optimization settings with an 8-D interface; the data config enables independent sampling for small custom datasets.
 
 > **Example contract:** 30 Hz; 8-D state and 8-D **absolute** action; one front RGB camera. Supply synchronized LeRobot-v2 data under `data/example_embodiment/`; see [dataset layout](DATA.md#dataset-layout). Use **at least 50 frames and one nonempty instruction per episode**. The inherited sampler checks language at block anchors, so split instruction changes into separate episodes before conversion.
 

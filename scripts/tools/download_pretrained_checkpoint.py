@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Download one of the four WE-Dream pretraining mirrors on ModelScope.
-
-For the complete release, including action-free pretraining and the G1 model,
-use the Hugging Face download commands in docs/CHECKPOINTS.md.
-"""
+"""Download a verified WE-Dream pretrained checkpoint, ready for finetuning."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
