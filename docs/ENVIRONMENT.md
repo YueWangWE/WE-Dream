@@ -39,7 +39,7 @@ python -m pip check
 
 > **Deployment stack:** Python 3.11 · Torch 2.11.0+cu128 · Triton 3.6.0 · torchao 0.17.0 · FlashAttention 2.8.3.post1.
 
-> **Robot client:** the real robot also needs the SONIC whole-body controller; see [SONIC robot stack](SONIC.md).
+> **Robot client:** install the SONIC whole-body controller and encoder using the [SONIC robot stack guide](SONIC.md); hardware details are described in [Hardware](HARDWARE.md).
 
 ## Base model files
 

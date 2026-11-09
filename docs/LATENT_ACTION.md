@@ -1,8 +1,8 @@
-# Minimal LAM extraction example
+# Latent-action extraction
 
-The bundled core model is under `external/lam_project/lam/modules/`. Download `LAM_400k.ckpt` to `checkpoints/` using the [LAM entry in the model download guide](CHECKPOINTS.md#base-model-files).
+Use the frozen latent-action model (LAM) to extract a 32-D action representation from two consecutive frames. The supplied latent-action datasets already contain these labels, so this step is only needed when preparing new videos.
 
-> **Optional:** processed latent-action training does not require LAM. This example extracts a label from two consecutive frames.
+The model is under `external/lam_project/lam/modules/`. Download `LAM_400k.ckpt` to `checkpoints/` using the [LAM entry in the model download guide](CHECKPOINTS.md#base-model-files).
 
 ```bash
 python examples/extract_latent_pair.py \

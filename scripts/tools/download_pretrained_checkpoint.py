@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Download a verified WE-Dream pretrained checkpoint, ready for finetuning."""
+"""Download one of the four original WE-Dream model releases from ModelScope.
+
+For the complete model collection on Hugging Face, see docs/CHECKPOINTS.md.
+"""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor

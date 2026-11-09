@@ -16,7 +16,7 @@ export PYTHONPATH=".:${PYTHONPATH:-}"
 export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-cache/inductor/$mode-step$NUM_DIT_STEPS}"
 cmd=("${PYTHON:-python}" -m torch.distributed.run --standalone --nproc_per_node=1 --local-addr 127.0.0.1
      "scripts/serve/$server" --host "${POLICY_HOST:-127.0.0.1}" --port "${POLICY_PORT:-5000}"
-     --model-path "${MODEL_PATH:-checkpoints/we-dream-g1/checkpoint-20000}"
+     --model-path "${MODEL_PATH:-checkpoints/we-dream-g1-latent-10kh}"
      --include-neck --warmup-mode "${WARMUP_MODE:-$warmup}" "${quant[@]}" "$@")
 if [[ "${DRY_RUN:-0}" == 1 ]]; then
   printf 'NUM_DIT_STEPS=%q RTC_STRIDE1=%q ' "$NUM_DIT_STEPS" "$RTC_STRIDE1"

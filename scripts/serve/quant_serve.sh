@@ -3,7 +3,7 @@
 # Export the snapshot once with scripts/tools/export_prequant.py.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-model_path="${MODEL_PATH:-checkpoints/we-dream-g1/checkpoint-20000}"
+model_path="${MODEL_PATH:-checkpoints/we-dream-g1-latent-10kh}"
 export MODEL_PATH="$model_path"
 export REGIONAL_COMPILE="${REGIONAL_COMPILE:-true}"
 exec bash scripts/serve/serve.sh rtc-fp8 \

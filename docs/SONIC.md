@@ -4,10 +4,19 @@ Real-robot runs combine the WE-Dream policy with the SONIC whole-body controller
 
 ## 0. Components
 
+Initialize the pinned SONIC submodule from the WE-Dream repository root:
+
+```bash
+git submodule update --init --recursive third_party/GR00T-WholeBodyControl
+git -C third_party/GR00T-WholeBodyControl lfs pull
+```
+
+Follow the installation and model-download guides below using this checkout at `third_party/GR00T-WholeBodyControl`. Skip the guides' standalone repository-cloning step. Paths in those guides are relative to the SONIC checkout; commands below start from the WE-Dream repository root.
+
 | Component | Runs on | Program | Environment | Setup |
 |---|---|---|---|---|
-| Camera and neck service | G1 onboard computer | `zed_server.py` (SONIC repo) | `zed` conda env on the G1 | [G1 camera and neck installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/neck/docs/source/getting_started/installation_g1_camera_neck.md) |
-| Whole-body controller | Desktop | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | `git submodule update --init third_party/GR00T-WholeBodyControl`, then [deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c/docs/source/getting_started/download_models.md) |
+| Camera and neck service | G1 onboard computer | `zed_server.py` (SONIC repo) | `zed` conda env on the G1 | [G1 camera and neck installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/installation_g1_camera_neck.md) |
+| Whole-body controller | Desktop | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | [Deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/download_models.md) |
 | Policy server | Desktop | `scripts/serve/serve.sh` | `we-dream-deploy` | [Environment](ENVIRONMENT.md#rtx-5090--blackwell-deployment) |
 | Robot client | Desktop | `scripts/serve/g1_sonic_client_rtc.py` or `g1_sonic_client.py` | `we-dream-deploy` | Same as the policy server |
 
@@ -45,7 +54,7 @@ Start the policy server and wait until it listens on port 5000:
 
 ```bash
 conda activate we-dream-deploy
-MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/serve.sh rtc-fp8
+MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh rtc-fp8
 ```
 
 For a faster start, export a prequantized snapshot once and serve from it:
@@ -53,9 +62,9 @@ For a faster start, export a prequantized snapshot once and serve from it:
 ```bash
 conda activate we-dream-deploy
 PYTHONPATH=. python scripts/tools/export_prequant.py \
-  --model-path checkpoints/we-dream-g1-latent-2kh \
+  --model-path checkpoints/we-dream-g1-latent-10kh \
   --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding
-MODEL_PATH=checkpoints/we-dream-g1-latent-2kh bash scripts/serve/quant_serve.sh
+MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/quant_serve.sh
 ```
 
 Start the RTC client:

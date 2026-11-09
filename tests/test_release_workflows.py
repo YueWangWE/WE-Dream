@@ -45,7 +45,7 @@ class EntrypointTests(unittest.TestCase):
                     self.assertEqual(cfg.training_args.learning_rate,1e-5 if g1 else 3e-5)
                     self.assertEqual(cfg.training_args.warmup_ratio,0.05 if g1 else 0.03)
                     self.assertEqual(cfg.training_args.weight_decay,1e-5 if g1 else 0.01)
-                    self.assertEqual(cfg.training_args.max_steps,20000 if g1 else 50000)
+                    self.assertEqual(cfg.training_args.max_steps,20000 if example else 40000 if g1 else 50000)
                     self.assertEqual(cfg.training_args.save_steps,2000)
                     self.assertEqual(cfg.training_backend,'deepspeed' if backend=='zero3' else 'fsdp2')
                     self.assertEqual(cfg.training_patches.compile_attention,backend=='fsdp2')

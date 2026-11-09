@@ -1,5 +1,7 @@
 # G1 teleoperation and recording
 
+Initialize and install the pinned SONIC submodule as described in [SONIC robot stack](SONIC.md#0-components). Use that checkout for the teleoperation and recording programs below.
+
 The desktop reaches the G1 over wired Ethernet (desktop `192.168.123.222`, G1 `192.168.123.164`). The Pico and the G1 share a WiFi network with the desktop for body tracking and the headset video stream.
 
 | Port | From → to | Content |
@@ -29,7 +31,7 @@ python zed_server.py \
 
 ## 2. Desktop
 
-Start each program in its own terminal, from the we-dream-dev root, in this order.
+Start each program in its own terminal, from the WE-Dream repository root, in this order.
 
 XRoboToolkit service:
 
