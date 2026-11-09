@@ -1,14 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="130" height="46" viewBox="0 0 130 46" role="img" aria-labelledby="title">
-  <title id="title">Models</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="125" height="20" viewBox="0 0 125 20" role="img" aria-labelledby="title">
+  <title id="title">models: HuggingFace</title>
   <defs>
-    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#eee8f6"/>
+    <linearGradient id="label" x2="0" y2="1">
+      <stop stop-color="#5f748b"/>
+      <stop offset="1" stop-color="#536980"/>
     </linearGradient>
+    <clipPath id="badge"><rect width="125" height="20" rx="3"/></clipPath>
   </defs>
-  <rect x="2" y="5" width="126" height="38" rx="19" fill="#547391" opacity=".07"/>
-  <rect x="2" y="2" width="126" height="39" rx="19.5" fill="url(#glass)" stroke="#cbd9e6"/>
-  <rect x="3" y="3" width="124" height="37" rx="18.5" fill="none" stroke="#ffffff" stroke-opacity=".8"/>
-  <g transform="translate(19 12) scale(.8)" fill="none" stroke="#567590" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10v8M3 8l9 5 9-5M7.5 5.5l9 5V18"/></g>
-  <text x="48" y="26.5" fill="#35516d" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Models</text>
+  <g clip-path="url(#badge)">
+    <rect width="47" height="20" fill="url(#label)"/>
+    <rect x="47" width="78" height="20" fill="#dde2f4"/>
+  </g>
+  <g font-family="Verdana, Arial, sans-serif" font-size="11" text-anchor="middle">
+    <text x="23.5" y="14" fill="#ffffff">models</text>
+    <text x="86" y="14" fill="#344d63">HuggingFace</text>
+  </g>
 </svg>
