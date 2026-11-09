@@ -21,7 +21,7 @@ PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
   sbatch scripts/train/finetune_g1.sh
 ```
 
-This command uses 1 node × 8 GPUs with ZeRO-3 and initializes from the 10k latent-action model. Change `PRETRAINED_MODEL_PATH` or `G1_DATA_ROOT` as needed. The sample reader checks the data layout; `DRY_RUN=1` prints the launch command without starting training.
+This command initializes from the 10k latent-action model. Change `PRETRAINED_MODEL_PATH` or `G1_DATA_ROOT` as needed.
 
 > The default is **1 node × 8 GPUs with ZeRO-3**. The compiled FSDP2 recipe may run out of GPU memory on a single node.
 

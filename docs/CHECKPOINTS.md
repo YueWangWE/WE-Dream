@@ -94,11 +94,9 @@ bash scripts/serve/serve.sh rtc-fp8
 
 ## Exporting your own checkpoints
 
-Released WE-Dream checkpoints use safetensors and load directly; checkpoints from FSDP2 pretraining use DCP (`model_dcp/`) by default and need the export step below.
-
 ### Export FSDP2 checkpoints for finetuning
 
-For checkpoints from your own FSDP2 training run, export `model_dcp/` to safetensors for finetuning or deployment. Run these commands in the training environment on a host with sufficient CPU RAM and disk space:
+Released WE-Dream checkpoints load directly. For your own FSDP2 checkpoints, export `model_dcp/` to safetensors for finetuning or deployment. Run in the training environment with enough CPU RAM and disk space:
 
 ```bash
 python scripts/tools/export_fsdp2_dcp_to_hf.py \

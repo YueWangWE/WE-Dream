@@ -2,7 +2,7 @@
 
 Real-robot runs combine the WE-Dream policy with the SONIC whole-body controller. WE-Dream predicts hand joints, neck angles and a 64-D SONIC motion token; SONIC's deploy decodes the token into whole-body joint targets on the G1. Policy server/client options are in [Deployment](DEPLOYMENT.md); hardware details are in [Hardware](HARDWARE.md).
 
-The released WE-Dream G1 model uses **SONIC 1.0**: the `policy/release` controller and its `v1` encoder. Use the default commands below. The SONIC 1.1 alternatives apply only to policies trained with 1.1 data.
+The released WE-Dream G1 model uses **SONIC 1.0**: the `policy/release` controller and its `v1` encoder.
 
 ## 0. Components
 
@@ -42,17 +42,9 @@ source scripts/setup_env.sh
 ./deploy.sh --input-type zmq real
 ```
 
-If the training data was collected with SONIC v1.1, run the v1.1 model instead:
-
-```bash
-cd third_party/GR00T-WholeBodyControl/gear_sonic_deploy
-source scripts/setup_env.sh
-./deploy.sh --input-type zmq --cp policy/sonic_v1_1/model --obs-config policy/sonic_v1_1/observation_config.yaml real
-```
-
 ## 3. Policy server and client
 
-Start the policy server and wait until it listens on port 5000:
+**Server**
 
 ```bash
 conda activate we-dream-deploy
@@ -69,7 +61,7 @@ PYTHONPATH=. python scripts/tools/export_prequant.py \
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/quant_serve.sh
 ```
 
-Start the RTC client with the SONIC 1.0 encoder:
+**Client — SONIC 1.0**
 
 ```bash
 conda activate we-dream-deploy
@@ -83,19 +75,24 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
   --execution-horizon 12 --inference-delay 10 --guidance-weight 5.0 --kv-scheme stride1
 ```
 
-If the training data was collected with SONIC v1.1, start the client with the v1.1 encoder instead:
+<details>
+<summary>SONIC 1.1</summary>
+
+For policies trained with SONIC 1.1 data, replace the controller's `./deploy.sh` command with:
 
 ```bash
-conda activate we-dream-deploy
+./deploy.sh --input-type zmq --cp policy/sonic_v1_1/model \
+  --obs-config policy/sonic_v1_1/observation_config.yaml real
+```
+
+In the RTC client command, replace the two encoder `export` lines with:
+
+```bash
 export SONIC_ENCODER_MODEL=third_party/GR00T-WholeBodyControl/gear_sonic_deploy/policy/sonic_v1_1/model_encoder.onnx
 export SONIC_ENCODER_VERSION=v1_1
-PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
-  --policy-host 127.0.0.1 --policy-port 5000 --include-neck \
-  --camera-host 192.168.123.164 --camera-port 5558 \
-  --neck-state-zmq tcp://192.168.123.164:5560 \
-  --prompt "pick the white toy and turn left and walk and throw it into the trash can" \
-  --execution-horizon 12 --inference-delay 10 --guidance-weight 5.0 --kv-scheme stride1
 ```
+
+</details>
 
 ## 4. Start and stop sequence
 

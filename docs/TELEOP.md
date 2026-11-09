@@ -47,15 +47,18 @@ source scripts/setup_env.sh
 ./deploy.sh --input-type zmq_manager real
 ```
 
-For SONIC v1.1:
+<details>
+<summary>SONIC 1.1</summary>
+
+To record SONIC 1.1 data, replace the `./deploy.sh` command above with:
 
 ```bash
-cd third_party/GR00T-WholeBodyControl/gear_sonic_deploy
-source scripts/setup_env.sh
 ./deploy.sh --cp policy/sonic_v1_1/model \
   --obs-config policy/sonic_v1_1/observation_config.yaml \
   --input-type zmq_manager real
 ```
+
+</details>
 
 Body, hand and neck teleop:
 

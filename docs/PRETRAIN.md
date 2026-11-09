@@ -41,7 +41,10 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 - `--backend fsdp2|zero3` after the script: training backend; default `fsdp2`.
 - `key=value` after the script: Hydra configuration overrides, using the keys in the tables below.
 
-### Allocation and environment
+<a id="allocation-and-environment"></a>
+
+<details>
+<summary>Allocation and environment</summary>
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -68,7 +71,12 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 
 > For single-node training, select `--backend zero3`; compiled FSDP2 may run out of GPU memory. Changing the node count does not automatically switch the backend. G1 finetuning defaults to single-node ZeRO-3.
 
-### Data and model paths
+</details>
+
+<a id="data-and-model-paths"></a>
+
+<details>
+<summary>Data and model paths</summary>
 
 | Environment variable | Default | Meaning |
 |---|---|---|
@@ -89,7 +97,12 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 > - Set it: load matching WE-Dream weights; shape-mismatched layers retain their initialization. Wan components and the tokenizer are still needed during construction.
 > - An existing checkpoint in `OUTPUT_DIR` resumes its optimizer and scheduler too.
 
+</details>
+
 ## Recipe parameters
+
+<details>
+<summary>Common training parameters</summary>
 
 > Each row gives two ways to set the same parameter: for example, `LEARNING_RATE=1e-5` before `sbatch`, or `learning_rate=1e-5` after the script. Use either; if both are supplied, the Hydra value takes precedence.
 
@@ -108,6 +121,11 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 | `ACTION_ATTEND_VIDEO_RATIO` | `++action_head_cfg.config.action_attend_video_ratio` | `0.5` | Probability of enabling action-to-noisy-video attention on a training forward pass (`0`–`1`) |
 
 > Global batch = nodes × GPUs per node × batch per GPU × gradient accumulation; the default is **128**.
+
+</details>
+
+<details>
+<summary>Other training parameters</summary>
 
 Other recipe settings can be overridden with the Hydra keys below:
 
@@ -138,6 +156,8 @@ Other recipe settings can be overridden with the Hydra keys below:
 > **Statistics:** `use_global_metadata=false` reads each dataset's metadata. EgoDex, EgoVerse 360p and 480p have distinct tags and separate bounds; same-tag roots share merged bounds. `true` requires per-tag presets under `groot/vla/data/metadata/`, which are not included.
 
 > **Scaling up:** For larger datasets and more nodes (e.g., 19 × 8 GPUs, global batch 608), start from `LEARNING_RATE=6e-5`, `dataset_shard_sampling_rate=0.05`, and `training_patches.compile_attention=false`. If communication memory is limiting, also try `NCCL_ALGO=Ring` and `NCCL_BUFFSIZE=1048576` (1 MiB); throughput depends on hardware. Keep `num_steps_per_shard=10000`.
+
+</details>
 
 ## Use the trained checkpoint
 

@@ -20,11 +20,7 @@ Open each dataset link you need, sign in to **ModelScope.ai**, and request acces
 python -m pip install modelscope-hub==0.4.6
 read -rsp "ModelScope.ai token: " MODELSCOPE_API_TOKEN
 export MODELSCOPE_API_TOKEN
-```
 
-> Downloads verify SHA256 and produce the training directories below. Rerun the command to resume. EgoDex archives are unpacked and removed one at a time; EgoVerse downloads directly. Both 480p releases include the video seek fix.
-
-```bash
 python scripts/data/download_pretrain_dataset.py egodex_latentaction
 ```
 
@@ -42,7 +38,7 @@ egoverse_mecka_bimanual_360_handaction
 egoverse_aria_scale_480_handaction
 ```
 
-> `MAX_WORKERS` defaults to **128** concurrent loose-file downloads; `--workers` overrides it. `--data-root` defaults to `data/pretrain`; if changed, use the same `DATA_ROOT` when training. Use the ModelScope.ai links above; the downloader defaults to the `.ai` endpoint.
+> Downloads verify files; rerun the same command to resume. `MAX_WORKERS` defaults to **128** concurrent loose-file downloads; `--workers` overrides it. `--data-root` defaults to `data/pretrain`; if changed, use the same `DATA_ROOT` when training. Use the ModelScope.ai links above; the downloader defaults to the `.ai` endpoint.
 
 ### G1 real-robot data
 

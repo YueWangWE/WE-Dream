@@ -91,12 +91,6 @@ Without Slurm, replace `sbatch` with `bash`. For a short check, set `MAX_STEPS=2
 
 > **Weight loading:** the loader skips **individual shape-mismatched tensors**, not whole modules. From the released 1-D-state / 32-D-latent model to this 8-D example, four tensors keep their initialization: `state_encoder.layer1.W`, `action_encoder.W1.W`, and `action_decoder.layer2.W` / `.b`. Matching hidden layers and input biases load. Check `experiment_cfg/skipped_mismatched_keys.json`. Same-sized tensors also load when their meanings differ; another robot's 8-D head is not automatically reset.
 
-The CPU integration check exercises registration, metadata conversion, the actual sharded reader/transforms, prompt collation and the 8-D model interface:
-
-```bash
-python -m unittest discover -s tests -p '*embodiment*.py' -v
-```
-
 ## 4. If some channels should be relative
 
 The released G1 recipe and this example use absolute targets. The reader also supports relative actions. To make only the arm joints relative:

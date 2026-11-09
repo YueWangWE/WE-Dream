@@ -22,14 +22,14 @@ data/g1_sonic_lerobot_we-dream-release/
   videos/chunk-000/observation.images.head/episode_000021.mp4
 ```
 
-Start the **ordinary** server in one terminal:
+**Server — terminal 1**
 
 ```bash
 conda activate we-dream-deploy
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh fp8
 ```
 
-Once it is ready, run the client in a second terminal:
+**Client — terminal 2, after the server is ready**
 
 ```bash
 PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
@@ -48,27 +48,15 @@ For RTC replay, pair `g1_sonic_test_client_rtc.py` with the RTC server; see the 
 
 ## 2. Real-robot inference: RTC + quantization
 
+**Server**
+
 ```bash
 conda activate we-dream-deploy
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh \
   bash scripts/serve/serve.sh rtc-fp8
 ```
 
-The server preset expands to:
-
-```bash
-ulimit -s 1048576
-export TORCHINDUCTOR_CACHE_DIR=cache/inductor/rtc-fp8-step4
-CUDA_VISIBLE_DEVICES=0 NUM_DIT_STEPS=4 RTC_STRIDE1=1 PYTHONPATH=. \
-python -m torch.distributed.run --standalone --nproc_per_node=1 --local-addr 127.0.0.1 \
-  scripts/serve/g1_sonic_server_rtc.py \
-  --host 127.0.0.1 --port 5000 --include-neck \
-  --model-path checkpoints/we-dream-g1-latent-10kh \
-  --warmup-mode action_only \
-  --fp8 --fp8-mode dynamic --fp8-text-encoder --fp8-token-embedding --fp8-kv-cache
-```
-
-Client:
+**Client**
 
 ```bash
 PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
@@ -79,15 +67,23 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client_rtc.py \
 
 > RTC always sends `action_only_inference=True`. **No `--action-only` flag is required or accepted by this RTC client.** `--kv-scheme stride1` must match server `RTC_STRIDE1=1`.
 
-<a id="2-quantization-without-rtc"></a>
+<details>
+<summary><strong>3. Other inference modes</strong></summary>
 
-## 3. Quantization without RTC
+<a id="2-quantization-without-rtc"></a>
+<a id="3-quantization-without-rtc"></a>
+
+### Quantization without RTC
+
+**Server**
 
 ```bash
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh fp8
 ```
 
-This starts `g1_sonic_server.py` with the same four quantization flags, `NUM_DIT_STEPS=8`, `RTC_STRIDE1=0`, neck enabled and action-only warmup. Use the ordinary client:
+This starts `g1_sonic_server.py` with FP8 quantization, `NUM_DIT_STEPS=8`, `RTC_STRIDE1=0`, neck enabled and action-only warmup.
+
+**Client**
 
 ```bash
 PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
@@ -96,13 +92,21 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
 ```
 
 <a id="3-bf16-without-rtc"></a>
+<a id="4-bf16-without-rtc"></a>
 
-## 4. BF16 without RTC
+### BF16 without RTC
 
 > Use a sufficiently large GPU such as an H100 80 GB; **the BF16 model does not fit a 32 GB RTX 5090**.
 
+**Server**
+
 ```bash
 MODEL_PATH=checkpoints/we-dream-g1-latent-10kh bash scripts/serve/serve.sh bf16
+```
+
+**Client**
+
+```bash
 PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
   --policy-host 127.0.0.1 --policy-port 5000 --include-neck --action-only \
   --prompt "pick up the banana and place it into the wooden box"
@@ -110,15 +114,17 @@ PYTHONPATH=. python scripts/serve/g1_sonic_client.py \
 
 > This uses the ordinary server, no quantization flags, `NUM_DIT_STEPS=8` and `--warmup-mode both`. For joint video/action inference, omit `--action-only` on the ordinary client and warm up `both` or `normal` on a server with adequate memory. The default 5090 recipe targets action-only inference; do not assume joint inference fits under the same allocation.
 
-Preview any server preset without loading the model:
+</details>
+
+## Parameter reference
+
+**Server preset preview**
 
 ```bash
 DRY_RUN=1 bash scripts/serve/serve.sh rtc-fp8
 DRY_RUN=1 bash scripts/serve/serve.sh fp8
 DRY_RUN=1 bash scripts/serve/serve.sh bf16
 ```
-
-## Parameter reference
 
 | Server setting | Effect |
 |---|---|
@@ -151,19 +157,17 @@ DRY_RUN=1 bash scripts/serve/serve.sh bf16
 
 ## Server startup and troubleshooting
 
-The `rtc-fp8` preset includes the 5090 startup settings:
+The `rtc-fp8` launcher configures the stack limit, compile cache, quantization and action-only warmup. The Blackwell compatibility patch runs on model import; no manual Triton edit is needed.
 
-| Setting | Purpose |
-| --- | --- |
-| `ulimit -s 1048576` | Raise the process stack limit to 1 GiB for the recorded deep-recursion failure during Inductor cold compilation; this is not GPU memory allocation |
-| `TORCHINDUCTOR_CACHE_DIR=cache/inductor/rtc-fp8-step4` | Keep compiled artifacts for reuse across starts |
-| `NUM_DIT_STEPS=4` | Select the four-evaluation DiT schedule |
-| `RTC_STRIDE1=1` | Enable the server side of the client's `--kv-scheme stride1` |
-| Quantization flags and `--warmup-mode action_only` | Load the quantized model and warm up the default inference mode |
+- **5090 compilation segfault:** use the launcher so the stack limit is set, then check the Blackwell patch below. Leave repeated timed `faulthandler` stack dumps disabled during deep cold compilation.
+- **Cold start appears stuck:** VAE/DiT compilation can take substantial time. Reuse the compile cache for subsequent starts; select a fresh cache directory after changing Torch/Triton or graph settings.
+- **CUDA OOM on 5090:** use the complete action-only quantized preset and quantize blockwise during loading. Loading the full BF16 model first does not fit. Joint inference and diagnostic video dumps require additional memory.
+- **Extension import failures:** follow the [environment installation troubleshooting](ENVIRONMENT.md#installation-troubleshooting).
 
-> **Blackwell patch:** `_patch_triton_sm120()` runs on model import, before compilation. It changes `sm_120a` to `sm_120` in-process, skips an already-correct installation, and does not edit `site-packages`.
+<details>
+<summary>Check the Blackwell compilation patch</summary>
 
-If diagnosing a compilation failure, check the same process before and after importing the model module. This imports code without loading checkpoint weights:
+This imports code without loading checkpoint weights. The after-import result should be `sm_120`, and the final assertion should pass.
 
 ```bash
 python - <<'PY'
@@ -179,12 +183,7 @@ assert tc.sm_arch_from_capability(120) == "sm_120"
 PY
 ```
 
-> Check the **after-import** result. No manual edit to Triton is required.
-
-- **5090 compilation segfault:** use the launcher so the stack limit is set, and check the import-time patch above. Upgrading Torch alone did not resolve the recorded failure. Leave repeated timed `faulthandler` stack dumps disabled during deep cold compilation.
-- **Cold start appears stuck:** VAE/DiT compilation can take substantial time. Reuse the compile cache for subsequent starts; select a fresh cache directory after changing Torch/Triton or graph settings.
-- **CUDA OOM on 5090:** use the complete action-only quantized preset. Loading must quantize blockwise; loading the full BF16 model first does not fit. Joint inference and diagnostic video dumps require additional memory.
-- **Extension import failures:** follow the [environment installation troubleshooting](ENVIRONMENT.md#installation-troubleshooting).
+</details>
 
 ## Robot services
 
