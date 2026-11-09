@@ -2,11 +2,13 @@
 
 By default, pretraining initializes from the Wan2.1 checkpoint.
 
-Use the [training environment](ENVIRONMENT.md) and [processed EgoDex/EgoVerse datasets](DATA.md#pretraining-data). These three recipes cover the `2kh` public-data setup (approximately 2,000 hours).
+Use the [training environment](ENVIRONMENT.md) and [processed EgoDex/EgoVerse datasets](DATA.md#pretraining-data). These three recipes cover the `2kh` public-data setup (approximately 2,000 hours). The released 5k and 10k latent-action models also use EgoWE, which is not included in the public datasets.
+
+See [routed attention](MODEL.md#routed-attention) for the training attention routes and their relation to action-only inference.
 
 ## Launch
 
-> The scripts default to **4 nodes × 8 GPUs, with FSDP2**, optimized for faster multi-node training. This is a configurable default; the optimization settings below are configured for this allocation.
+The scripts default to **4 nodes × 8 GPUs with FSDP2**. The parameters below correspond to this allocation.
 
 | Script | Target |
 |---|---|
@@ -136,3 +138,7 @@ Other recipe settings can be overridden with the Hydra keys below:
 > **Statistics:** `use_global_metadata=false` reads each dataset's metadata. EgoDex, EgoVerse 360p and 480p have distinct tags and separate bounds; same-tag roots share merged bounds. `true` requires per-tag presets under `groot/vla/data/metadata/`, which are not included.
 
 > **Scaling up:** For larger datasets and more nodes (e.g., 19 × 8 GPUs, global batch 608), start from `LEARNING_RATE=6e-5`, `dataset_shard_sampling_rate=0.05`, and `training_patches.compile_attention=false`. If communication memory is limiting, also try `NCCL_ALGO=Ring` and `NCCL_BUFFSIZE=1048576` (1 MiB); throughput depends on hardware. Keep `num_steps_per_shard=10000`.
+
+## Use the trained checkpoint
+
+[Export an FSDP2 checkpoint to safetensors](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning) before loading it for [G1 post-training](G1_FINETUNE.md). The published pretrained models are already exported and can be loaded directly.

@@ -218,6 +218,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         quantize_text_encoder: str | None = None,
         quantize_token_embedding: bool = False,
         quantize_kv_cache: bool = False,
+        prequant_path: str | None = None,
     ):
         """
         Initialize the GrootSimPolicy.
@@ -233,6 +234,10 @@ class GrootSimPolicy(BaseGrootSimPolicy):
                 (fp8 weight, bf16 activation). None disables quantization. The DiT
                 is quantized block-by-block on the GPU so the full bf16 model is
                 never materialized at once (fits 32GB). Attention/KV-cache stay bf16.
+            prequant_path (str | None): Prequantized snapshot from
+                scripts/tools/export_prequant.py. Replaces the checkpoint load, the
+                eval_bf16 cast and the quantize_* steps; the quantize_* arguments must
+                match the modes the snapshot was exported with.
         """
         super().__init__(embodiment_tag=embodiment_tag, model_path=model_path, device=device)
         model_dir = Path(model_path)
@@ -263,7 +268,17 @@ class GrootSimPolicy(BaseGrootSimPolicy):
             
         self.model_target = model_target
         
-        if model_config_overrides is not None and len(model_config_overrides) != 0:
+        if prequant_path is not None and not lazy_load:
+            # Meta skeleton + assign of the already-quantized tensors: skips the fp32
+            # skeleton, the checkpoint streaming and the quantize_* steps below.
+            if model_config_overrides:
+                print(f"[prequant] WARNING: model_config_overrides {model_config_overrides} ignored with prequant_path")
+            cls_module, cls_name = model_target.rsplit(".", 1)
+            if "lora" in cls_name:
+                cls_module, cls_name = cls_module.rsplit(".", 1)
+            model_cls = getattr(importlib.import_module(cls_module), cls_name)
+            model = model_cls.from_prequantized(model_path, prequant_path)
+        elif model_config_overrides is not None and len(model_config_overrides) != 0:
             print(f"Applying model config overrides: {model_config_overrides}")
             # Only apply new logic if there are config overrides
 
@@ -318,7 +333,9 @@ class GrootSimPolicy(BaseGrootSimPolicy):
             print(f"Skipping merging LoRA weights into main model weights")
 
         self.eval_bf16 = self.train_cfg.get("eval_bf16", False)
-        if self.eval_bf16 and not lazy_load:
+        # A prequantized snapshot already has the cast and the quantization baked in;
+        # redoing them would corrupt the torchao subclass tensors.
+        if self.eval_bf16 and not lazy_load and prequant_path is None:
             model = model.to(dtype=torch.bfloat16)
 
         # Low-precision quantization (before the blanket .to(device)): stream the
@@ -330,7 +347,7 @@ class GrootSimPolicy(BaseGrootSimPolicy):
         self.quantize = quantize
         self.quantize_text_encoder = quantize_text_encoder
         self.quantize_token_embedding = quantize_token_embedding
-        if (quantize or quantize_text_encoder or quantize_token_embedding) and not lazy_load:
+        if (quantize or quantize_text_encoder or quantize_token_embedding) and not lazy_load and prequant_path is None:
             from groot.vla.model.we_dream.modules.fp8_quantization import (
                 quantize_dit_streaming,
                 quantize_embedding_int8,

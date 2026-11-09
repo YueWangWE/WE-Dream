@@ -20,14 +20,14 @@ import numpy as np
 import zmq
 import msgpack
 
-_GROOT_ROOT = os.environ.get("SONIC_ROOT", "external/sonic")
+_GROOT_ROOT = os.environ.get("SONIC_ROOT", "third_party/GR00T-WholeBodyControl")
 sys.path.insert(0, _GROOT_ROOT)
 
 def _load_sonic_protocol():
     try:
         from gear_sonic.utils.teleop.zmq.zmq_planner_sender import build_command_message, pack_pose_message
     except ImportError as exc:
-        raise RuntimeError("Install the SONIC control stack and set SONIC_ROOT; see docs/DEPLOYMENT.md.") from exc
+        raise RuntimeError("Install the SONIC control stack and set SONIC_ROOT; see docs/SONIC.md.") from exc
     return build_command_message, pack_pose_message
 
 
@@ -35,7 +35,7 @@ def _load_encoder_class():
     try:
         from encoder_client import EncoderClient
     except ImportError as exc:
-        raise RuntimeError("The deployment stack must provide encoder_client; see docs/DEPLOYMENT.md.") from exc
+        raise RuntimeError("encoder_client requires onnxruntime; see docs/SONIC.md.") from exc
     return EncoderClient
 
 # Joint order conversion: WBC publishes in Mujoco order, encoder expects IsaacLab order
@@ -62,6 +62,8 @@ except ImportError:
 
 # Encoder model path
 ENCODER_MODEL = os.environ.get("SONIC_ENCODER_MODEL", os.path.join(_GROOT_ROOT, "gear_sonic_deploy/policy/release/model_encoder.onnx"))
+# Must match the SONIC model run by deploy.sh: "v1" (release) or "v1_1" (sonic_v1_1).
+ENCODER_VERSION = os.environ.get("SONIC_ENCODER_VERSION", "v1")
 
 # RealSense camera configuration
 REALSENSE_HOST = "127.0.0.1"
@@ -130,6 +132,16 @@ def fsq_quantize(continuous_value, fsq_min=FSQ_MIN, fsq_max=FSQ_MAX, fsq_step=FS
 
     return quantized
 
+
+def pad_to_macro_block(frame, macro_block_size=16):
+    """Zero-pad bottom/right to a multiple of macro_block_size, as the training data
+    converter does (convert_g1_sonic_to_lerobot.py): ZED 672x376 -> 672x384."""
+    h, w = frame.shape[:2]
+    pad_h = (-h) % macro_block_size
+    pad_w = (-w) % macro_block_size
+    if pad_h == 0 and pad_w == 0:
+        return frame
+    return cv2.copyMakeBorder(frame, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=(0, 0, 0))
 
 
 class RSCamera:
@@ -592,7 +604,7 @@ class TokenPolicyClient:
             self._neck_state_reader = None
         self._policy_client = PolicyClientManager(host=policy_host, port=policy_port, prompt=prompt,
                                                   action_only=action_only, include_neck=include_neck)
-        self._encoder = _load_encoder_class()(ENCODER_MODEL, mode=0)
+        self._encoder = _load_encoder_class()(ENCODER_MODEL, mode=0, version=ENCODER_VERSION)
 
         # Threading components
         self._running = threading.Event()
@@ -632,7 +644,7 @@ class TokenPolicyClient:
         frame = self._camera.get_frame()
         if frame is None:
             return
-        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        frame_rgb = pad_to_macro_block(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
 
         with self.image_buffer_lock:
             self.image_buffer.append(frame_rgb)

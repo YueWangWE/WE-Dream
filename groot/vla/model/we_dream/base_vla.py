@@ -641,6 +641,82 @@ class VLA(PreTrainedModel):
         print(f"{cls}\n")
         return model
 
+    @classmethod
+    def from_prequantized(
+        cls,
+        pretrained_model_name_or_path: str,
+        prequant_file: str,
+    ):
+        """Load a prequantized snapshot (see scripts/tools/export_prequant.py).
+
+        The skeleton is built on the meta device (no fp32 skeleton, no T5/CLIP/VAE
+        .pth reads, no checkpoint streaming) and the already-quantized tensors from
+        the snapshot are swapped in with ``assign=True``. Plain tensor attributes
+        (e.g. RoPE freqs) are still computed during __init__ because
+        ``init_empty_weights`` only intercepts parameter registration.
+        """
+        import os
+        import json
+
+        from accelerate import init_empty_weights
+
+        config_path = os.path.join(pretrained_model_name_or_path, "config.json")
+        with open(config_path, "r") as f:
+            config_dict = json.load(f)
+        config = VLAConfig(**config_dict)
+
+        ah_cfg = config.action_head_cfg
+        if "config" in ah_cfg and isinstance(ah_cfg["config"], dict):
+            ah_cfg = ah_cfg["config"]
+        ah_cfg["skip_component_loading"] = True
+        ah_cfg["meta_init"] = True
+        ah_cfg["defer_lora_injection"] = False
+        if ah_cfg.get("train_architecture") != "full":
+            raise NotImplementedError(
+                "from_prequantized only supports train_architecture='full' "
+                "(the snapshot is saved after any LoRA merge, but the meta "
+                f"skeleton would re-inject LoRA); got {ah_cfg.get('train_architecture')!r}"
+            )
+
+        print(f"[prequant] building meta skeleton from {config_path}")
+        with init_empty_weights(include_buffers=False):
+            model = cls(config)
+
+        print(f"[prequant] loading snapshot: {prequant_file}")
+        payload = torch.load(prequant_file, map_location="cpu", mmap=True, weights_only=False)
+        state_dict = payload["state_dict"]
+        manifest = payload.get("manifest", {})
+        print(f"[prequant] manifest: { {k: v for k, v in manifest.items() if k != 'source_checkpoint'} }")
+
+        # The int8 token_embedding is a module swap, not a tensor assign: its keys
+        # (weight_int8/scale) don't exist on the plain nn.Embedding.
+        emb_w = state_dict.get("action_head.text_encoder.token_embedding.weight_int8")
+        if emb_w is not None:
+            from groot.vla.model.we_dream.modules.fp8_quantization import Int8WeightOnlyEmbedding
+            model.action_head.text_encoder.token_embedding = Int8WeightOnlyEmbedding(
+                emb_w,
+                state_dict["action_head.text_encoder.token_embedding.scale"],
+                padding_idx=manifest.get("token_embedding_padding_idx"),
+            )
+
+        missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False, assign=True)
+        if unexpected_keys:
+            print(f"[prequant] unexpected keys in snapshot: {unexpected_keys}")
+
+        # Anything still on meta was not covered by the snapshot.
+        leftover = [n for n, p in model.named_parameters() if p.is_meta]
+        leftover += [n for n, b in model.named_buffers() if b.is_meta]
+        if leftover:
+            raise RuntimeError(
+                f"[prequant] {len(leftover)} tensors not covered by the snapshot "
+                f"(still on meta), e.g. {leftover[:10]}; missing_keys={missing_keys[:10]}"
+            )
+
+        model.eval()
+        model.requires_grad_(False)
+        print("[prequant] snapshot loaded; no meta tensors left")
+        return model
+
     def post_initialize(self):
         self.action_head.post_initialize()
 

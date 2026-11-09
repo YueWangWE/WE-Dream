@@ -97,6 +97,9 @@ class Args:
     index: int = 0
     max_chunk_size: int | None = None
     warmup_mode: str = "both"
+    warmup_rtc_only: bool = False
+    """Skip the non-RTC warmup and only run the RTC warmup. The first rtc=False request
+    then compiles lazily."""
     include_neck: bool = True
     """Switch to the g1_sonic_neck embodiment (state 45 / action 80, with a 2-dim neck channel).
     The model checkpoint must have been trained with INCLUDE_NECK=1."""
@@ -122,6 +125,9 @@ class Args:
     --max-gpu-gb 32 on a bigger card (e.g. 80GB H100) to faithfully simulate a 32GB RTX 5090: if it
     runs without OOM under the cap, it fits a 32GB card. Compatible with cudagraphs (unlike
     expandable_segments). Default None = no cap."""
+    prequant: str | None = None
+    """Prequantized snapshot from scripts/tools/export_prequant.py. Skips the FP32 skeleton, the
+    checkpoint streaming and load-time quantization. The --fp8* flags must match the export."""
 
 
 # ---------- g1_sonic embodiment constants ----------
@@ -850,13 +856,18 @@ def main(args: Args) -> None:
         quantize_text_encoder=quantize_text_encoder,
         quantize_token_embedding=args.fp8_token_embedding,
         quantize_kv_cache=args.fp8_kv_cache,
+        prequant_path=args.prequant,
     )
     logger.info("[mem][rank%d] after model load%s: %s",
                 rank, " + quant" if args.fp8 else "", _gpu_mem_str())
 
     # Warmup torch.compile on all ranks before accepting connections.
     if hasattr(policy.trained_model, "action_head") and hasattr(policy.trained_model.action_head, "warmup_compile"):
-        policy.trained_model.action_head.warmup_compile(warmup_modes=args.warmup_mode)
+        if args.warmup_rtc_only:
+            logger.info("[warmup][rank%d] --warmup-rtc-only: skipping non-RTC warmup_compile "
+                        "(rtc=False requests will compile lazily)", rank)
+        else:
+            policy.trained_model.action_head.warmup_compile(warmup_modes=args.warmup_mode)
         # RTC-specific warmup: warmup_compile above never drives lazy_joint_video_action_rtc,
         # so warm the RTC init / commit(+VAE+recache) / non-commit-reuse / wrap variants here
         # to avoid the first-few-steps compilation spikes on the RTC path.

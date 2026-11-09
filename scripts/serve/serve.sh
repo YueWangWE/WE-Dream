@@ -14,7 +14,7 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export NUM_DIT_STEPS="${NUM_DIT_STEPS:-$default_steps}"
 export PYTHONPATH=".:${PYTHONPATH:-}"
 export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-cache/inductor/$mode-step$NUM_DIT_STEPS}"
-cmd=("${PYTHON:-python}" -m torch.distributed.run --standalone --nproc_per_node=1
+cmd=("${PYTHON:-python}" -m torch.distributed.run --standalone --nproc_per_node=1 --local-addr 127.0.0.1
      "scripts/serve/$server" --host "${POLICY_HOST:-127.0.0.1}" --port "${POLICY_PORT:-5000}"
      --model-path "${MODEL_PATH:-checkpoints/we-dream-g1/checkpoint-20000}"
      --include-neck --warmup-mode "${WARMUP_MODE:-$warmup}" "${quant[@]}" "$@")
