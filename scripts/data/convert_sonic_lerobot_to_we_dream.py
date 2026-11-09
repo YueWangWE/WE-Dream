@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 from pathlib import Path
 import shutil
@@ -58,7 +59,7 @@ def parse_args() -> argparse.Namespace:
                         help="One or more dataset roots written by run_data_exporter.py")
     parser.add_argument("--output-root", type=str, default="data/g1_sonic_lerobot",
                         help="Output dataset root directory")
-    parser.add_argument("--chunk-size", type=int, default=1000, help="Episodes per chunk")
+    parser.add_argument("--chunk-size", type=int, default=1000, help="Episodes per output chunk")
     parser.add_argument("--max-episodes", type=int, default=None,
                         help="For debug: limit total episodes converted")
     parser.add_argument("--task-text", type=str, default=None,
@@ -72,6 +73,47 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--shuffle-seed", type=int, default=None,
                         help="Shuffle episodes before assigning IDs; record the order in meta/episode_order.json.")
     return parser.parse_args()
+
+
+def _validate_output_path(dataset_roots: list[Path], output_root: Path) -> None:
+    """Keep both recordings and output separate, including through symlinks."""
+    output = output_root.resolve()
+    for root in dataset_roots:
+        source = root.resolve()
+        if output == source or output in source.parents or source in output.parents:
+            raise ValueError(f"Output directory {output} overlaps input dataset {source}")
+
+
+def _read_source_metadata(dataset_roots: list[Path]) -> tuple[float, dict[Path, int]]:
+    """Validate every input before any existing output can be removed."""
+    fps_by_root: dict[Path, float] = {}
+    chunk_sizes: dict[Path, int] = {}
+    for root in dataset_roots:
+        info_path = root / "meta/info.json"
+        if not info_path.is_file():
+            raise FileNotFoundError(f"Not a LeRobot dataset root: {root}")
+        info = json.loads(info_path.read_text())
+        try:
+            fps = float(info["fps"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"{info_path}: fps must be finite and positive") from exc
+        if isinstance(info["fps"], bool) or not math.isfinite(fps) or fps <= 0:
+            raise ValueError(f"{info_path}: fps must be finite and positive, got {info['fps']!r}")
+        fps_by_root[root] = fps
+
+        # SONIC's LeRobot exporter uses chunks_size; accept the singular alias
+        # from other v2 datasets. Neither depends on the output --chunk-size.
+        chunk_size = info.get("chunks_size", info.get("chunk_size", 1000))
+        if type(chunk_size) is not int or chunk_size <= 0:
+            raise ValueError(f"{info_path}: chunk size must be a positive integer, got {chunk_size!r}")
+        chunk_sizes[root] = chunk_size
+
+    fps = fps_by_root[dataset_roots[0]]
+    for root, source_fps in fps_by_root.items():
+        if source_fps != fps:
+            raise ValueError(f"Input FPS mismatch: {root} has {source_fps}, "
+                             f"but {dataset_roots[0]} has {fps}; resample inputs before combining them")
+    return fps, chunk_sizes
 
 
 def _discover_episodes(dataset_roots: list[Path]) -> list[tuple[Path, int, str]]:
@@ -120,10 +162,11 @@ def _load_episode(
 def main() -> None:
     args = parse_args()
     dataset_roots = [Path(p) for p in args.input_dir]
-    for root in dataset_roots:
-        if not (root / "meta/info.json").is_file():
-            raise FileNotFoundError(f"Not a LeRobot dataset root: {root}")
-    fps = float(json.loads((dataset_roots[0] / "meta/info.json").read_text())["fps"])
+    output_root = Path(args.output_root)
+    _validate_output_path(dataset_roots, output_root)
+    if args.chunk_size <= 0:
+        raise ValueError("--chunk-size must be a positive integer")
+    fps, input_chunk_sizes = _read_source_metadata(dataset_roots)
 
     episodes = _discover_episodes(dataset_roots)
     if not episodes:
@@ -133,7 +176,6 @@ def main() -> None:
     if args.shuffle_seed is not None:
         random.Random(args.shuffle_seed).shuffle(episodes)
 
-    output_root = Path(args.output_root)
     if output_root.exists():
         if not args.overwrite:
             raise FileExistsError(f"{output_root} already exists, pass --overwrite to replace it")
@@ -160,7 +202,7 @@ def main() -> None:
     for global_episode, (root, src_episode, task) in enumerate(episodes):
         task_text = args.task_text if args.task_text is not None else task
         task_idx = task_index.setdefault(task_text, len(task_index))
-        state, action, frames_rgb = _load_episode(root, src_episode, args.chunk_size, args.include_neck)
+        state, action, frames_rgb = _load_episode(root, src_episode, input_chunk_sizes[root], args.include_neck)
         t = state.shape[0]
 
         chunk_idx = global_episode // args.chunk_size
