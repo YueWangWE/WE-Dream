@@ -1,6 +1,6 @@
 # Pretraining
 
-Install the [training environment](../README.md), then prepare the [base model files](CHECKPOINTS.md) and [EgoDex and EgoVerse data](DATA.md).
+Install the [training environment](../README.md#installation), then prepare the [base model files](CHECKPOINTS.md#base-model-files) and [EgoDex and EgoVerse data](DATA.md#pretraining-data).
 
 The three recipes initialize from Wan2.1 and use approximately 2,000 hours of data.
 
@@ -165,4 +165,4 @@ Other recipe settings can be overridden with the Hydra keys below:
 
 ## Use the trained checkpoint
 
-[Export an FSDP2 checkpoint to safetensors](CHECKPOINTS.md) before loading it for [G1 post-training](G1_FINETUNE.md). The published pretrained models are already exported and can be loaded directly.
+[Export an FSDP2 checkpoint to safetensors](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning) before loading it for [G1 post-training](G1_FINETUNE.md). The published pretrained models are already exported and can be loaded directly.

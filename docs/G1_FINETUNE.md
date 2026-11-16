@@ -3,7 +3,7 @@
 <a id="processed-example-dataset"></a>
 <a id="finetune"></a>
 
-Install the [training environment](../README.md), then download the [base files and pretrained model](CHECKPOINTS.md) and [post-training dataset](DATA.md).
+Install the [training environment](../README.md#installation), then download the [base files and pretrained model](CHECKPOINTS.md) and [post-training dataset](DATA.md).
 
 ## Training command
 
@@ -29,7 +29,7 @@ G1_DATA_ROOT=data/g1_sonic_lerobot_we-dream-release \
 | `G1_DATA_ROOT` | `data/g1_sonic_lerobot_we-dream-release` |
 | `OUTPUT_DIR` | `checkpoints/we-dream-g1` |
 
-> `PRETRAINED_MODEL_PATH` can point to a released model or your own [exported safetensors checkpoint](CHECKPOINTS.md); leave it unset to initialize from Wan2.1.
+> `PRETRAINED_MODEL_PATH` can point to a released model or your own [exported safetensors checkpoint](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning); leave it unset to initialize from Wan2.1.
 >
 > The compiled FSDP2 recipe may run out of GPU memory on a single node; the default uses ZeRO-3.
 >
@@ -50,7 +50,7 @@ See the [pretraining guide](PRETRAIN.md) for additional parameters, resource set
 
 The [teleoperation recorder](TELEOP.md) writes LeRobot v2.1 episodes. Conversion reorders `observation.state` into body and hand state, appends `observation.neck_state`, and combines hand targets from `action.wbc` with `action.neck` and `action.motion_token`. Images come from `observation.images.ego_view`. Training uses absolute actions (`relative_action=false`).
 
-> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md).
+> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md#neck).
 
 <a id="record-demonstrations"></a>
 <a id="convert-selected-training-recordings"></a>
@@ -79,10 +79,8 @@ python examples/validate_g1_dataset.py --root data/g1_sonic_lerobot_we-dream-rel
 The input directories may contain different tasks; each episode keeps the instruction recorded with `--task-prompt`.
 
 > `--shuffle-seed` mixes sessions before assigning episode IDs and records the mapping in `meta/episode_order.json`. This improves shard diversity and complements runtime shuffling.
-
-## Image preprocessing
-
-The recording converters and both G1 clients pad ZED frames from 672×376 to 672×384 with eight black rows at the bottom, preserving the same image geometry for training and inference. The RTC client's optional RealSense path uses 640×480 images; see [camera preprocessing](HARDWARE.md) when preparing data for your robot.
+>
+> The recording converters and both G1 clients pad ZED frames from 672×376 to 672×384 with eight black rows at the bottom, keeping training and inference image geometry consistent. The RTC client's optional RealSense path uses 640×480 images; see [camera preprocessing](HARDWARE.md#camera).
 
 ## Adapt to another robot
 

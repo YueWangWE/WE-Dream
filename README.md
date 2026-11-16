@@ -18,7 +18,7 @@
 
 ## ✨ Overview
 
-WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through latent-action pretraining on up to 10,000 hours of human egocentric video and joint post-training on nine long-horizon household tasks, it learns a single generalist policy for Unitree G1. Routed attention retains video prediction as a training objective while enabling action prediction without generating future video at deployment. We evaluate the policy on in-distribution tasks, new positions, objects and backgrounds, and unseen skill compositions.
+WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through latent-action pretraining on up to 10,000 hours of human egocentric video and joint post-training on nine long-horizon household tasks, it learns a single generalist policy for Unitree G1. Routed attention retains video prediction as a training objective while enabling action prediction without generating future video at deployment. Compared with the strongest external baseline in each setting, WE-Dream improves success rates by 42.2 percentage points on in-distribution tasks, 51.7 on generalization to new conditions, and 65.0 on unseen skill compositions.
 
 ## 📢 News
 
@@ -90,7 +90,7 @@ python -m pip check
 | Pretrained models | [Action-free 2k](https://huggingface.co/we-dream/pretrain-action-free-2kh), [hand-action 2k](https://huggingface.co/we-dream/pretrain-hand-2kh), latent-action [2k](https://huggingface.co/we-dream/pretrain-latent-2kh) / [5k](https://huggingface.co/we-dream/pretrain-latent-5kh) / [10k](https://huggingface.co/we-dream/pretrain-latent-10kh) | Initialize post-training |
 | Post-trained model | [Latent-action 10k post-trained model](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Run inference |
 | Pretraining data | [EgoDex and EgoVerse with latent-action or hand-action labels](docs/DATA.md) | Reproduce pretraining |
-| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/posttrain-g1-0824-neckclean-merged) | Train robot policies |
+| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/posttrain-g1) | Train robot policies |
 
 > **Note:** EgoWE is not included in the public data release.
 
@@ -115,7 +115,7 @@ hf download google/umt5-xxl \
 hf download we-dream/posttrain-g1-latent-10kh \
   --local-dir checkpoints/we-dream-g1-latent-10kh
 
-hf download we-dream/posttrain-g1-0824-neckclean-merged \
+hf download we-dream/posttrain-g1 \
   --repo-type dataset \
   --local-dir data/g1_sonic_lerobot_we-dream-release
 ```

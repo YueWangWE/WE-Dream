@@ -42,12 +42,12 @@ egoverse_aria_scale_480_handaction
 
 ### Post-training data
 
-The [post-training dataset](https://huggingface.co/datasets/we-dream/posttrain-g1-0824-neckclean-merged) contains robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
+The [post-training dataset](https://huggingface.co/datasets/we-dream/posttrain-g1) contains robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
 
 Accept the access terms on the dataset page, then download:
 
 ```bash
-hf download we-dream/posttrain-g1-0824-neckclean-merged \
+hf download we-dream/posttrain-g1 \
   --repo-type dataset \
   --local-dir data/g1_sonic_lerobot_we-dream-release
 ```

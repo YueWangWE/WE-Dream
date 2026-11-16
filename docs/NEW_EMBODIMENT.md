@@ -4,7 +4,7 @@ The repository includes data interfaces and a training configuration for an 8-D 
 
 Using a **Franka Panda/FR3 with a parallel gripper**, **`example_embodiment`** takes one front RGB camera, seven joint angles and the total gripper opening. See libfranka's [joint state](https://frankarobotics.github.io/libfranka/latest/structfranka_1_1RobotState.html) and [gripper state](https://frankarobotics.github.io/libfranka/0.20.4/structfranka_1_1GripperState.html) definitions.
 
-> Supply synchronized **30 Hz LeRobot-v2 data with 8-D state and 8-D absolute action** under `data/example_embodiment/`. Each episode must have at least 50 frames and one nonempty instruction throughout; split episodes when the instruction changes. See [dataset layout](DATA.md).
+> Supply synchronized **30 Hz LeRobot-v2 data with 8-D state and 8-D absolute action** under `data/example_embodiment/`. Each episode must have at least 50 frames and one nonempty instruction throughout; split episodes when the instruction changes. See [dataset layout](DATA.md#dataset-layout).
 
 | Slice | State | Action | Unit |
 |---|---|---|---|
@@ -74,7 +74,7 @@ python scripts/data/convert_lerobot_to_gear.py \
 
 > State/action vectors wider than their configured maxima are rejected. Smaller vectors are zero-padded and masked; verify the selected slices still include every intended channel.
 
-Install the [training environment](../README.md), download the [base files and pretrained model](CHECKPOINTS.md), then:
+Install the [training environment](../README.md#installation), download the [base files and pretrained model](CHECKPOINTS.md), then:
 
 ```bash
 python examples/validate_example_embodiment.py --root data/example_embodiment
@@ -83,7 +83,7 @@ PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh \
   sbatch scripts/train/finetune_example_embodiment.sh
 ```
 
-Without Slurm, replace `sbatch` with `bash`. For a short check, set `MAX_STEPS=2 SAVE_STEPS=2 PER_DEVICE_BS=1 OUTPUT_DIR=checkpoints/example-smoke`; use a fresh output directory for the full run to avoid resuming that short scheduler. Shared options are in [Pretraining](PRETRAIN.md).
+Without Slurm, replace `sbatch` with `bash`. For a short check, set `MAX_STEPS=2 SAVE_STEPS=2 PER_DEVICE_BS=1 OUTPUT_DIR=checkpoints/example-smoke`; use a fresh output directory for the full run to avoid resuming that short scheduler. Shared options are in [Pretraining](PRETRAIN.md#recipe-parameters).
 
 > **Keep the temporal layout together.** With padding enabled, the current model expects four blocks; keep `num_frames=33`, `max_chunk_size=4`, `num_frame_per_block=2`, `num_action_per_block=24` and `frame_seqlen=220`. Shorter valid samples are padded and excluded from the loss using `num_valid_chunks`. Adding cameras also requires an explicit view layout, prompt and token-count update; `num_views` alone is insufficient.
 

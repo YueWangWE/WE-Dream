@@ -21,7 +21,7 @@ Follow the guides in the table below to install dependencies and download models
 |---|---|---|---|---|
 | Camera and neck service | G1 onboard computer | `zed_server.py` (SONIC repo) | `zed` conda env on the G1 | [G1 camera and neck installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/installation_g1_camera_neck.md) |
 | Whole-body controller | Control computer | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | [Deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/download_models.md) |
-| Policy server | GPU host (RTX 5090 32 GB) | `scripts/serve/serve.sh` | `we-dream-deploy` | [Installation](../README.md) |
+| Policy server | GPU host (RTX 5090 32 GB) | `scripts/serve/serve.sh` | `we-dream-deploy` | [Installation](../README.md#installation) |
 | Robot client | Control computer | `scripts/serve/g1_sonic_client_rtc.py` or `g1_sonic_client.py` | `we-dream-deploy` | Same as the policy server |
 
 The GPU host and control computer can be the same machine.
@@ -204,7 +204,7 @@ The `rtc-fp8` launcher configures the stack limit, compile cache, quantization a
 - **5090 compilation segfault:** use the launcher so the stack limit is set, then check the Blackwell patch below. Leave repeated timed `faulthandler` stack dumps disabled during deep cold compilation.
 - **Cold start appears stuck:** VAE/DiT compilation can take substantial time. Reuse the compile cache for subsequent starts; select a fresh cache directory after changing Torch/Triton or graph settings.
 - **CUDA OOM on 5090:** use the complete action-only quantized preset and quantize blockwise during loading. Loading the full BF16 model first does not fit. Joint inference and diagnostic video dumps require additional memory.
-- **Extension import failures:** follow the [installation instructions](../README.md).
+- **Extension import failures:** follow the [installation instructions](../README.md#installation).
 
 <details>
 <summary>Check the Blackwell compilation patch</summary>

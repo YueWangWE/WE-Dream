@@ -20,7 +20,7 @@ For another model, use its repository and local destination from the tables belo
 
 ## WE-Dream pretrained models
 
-All five models were pretrained for **50,000 steps**. `2kh`, `5kh` and `10kh` refer to the human-video data scale, not training steps. The 2kh models use EgoDex and EgoVerse; the larger latent-action models also use EgoWE, which is not included in the public data release.
+All five models were pretrained for **50,000 steps**. `2kh`, `5kh` and `10kh` denote 2,000, 5,000 and 10,000 hours of human video, respectively. The 2kh models use EgoDex and EgoVerse; the larger latent-action models also use EgoWE, which is not included in the public data release.
 
 | Pretraining | Video scale | Hugging Face repository | Local destination |
 | --- | --- | --- | --- |

@@ -122,7 +122,7 @@ Recordings use LeRobot v2.1 and are saved to `outputs/<YYYY-MM-DD-HH-MM-SS>/` un
   videos/chunk-000/observation.images.ego_view/episode_000000.mp4
 ```
 
-Before post-training, [convert the recordings](G1_FINETUNE.md) to WE-Dream format.
+Before post-training, [convert the recordings](G1_FINETUNE.md#convert-selected-training-recordings) to WE-Dream format.
 
 - `codebase_version` is `v2.1`, up to 1000 episodes per chunk.
 - 30 fps; `timestamp` advances by 1/30 s.
