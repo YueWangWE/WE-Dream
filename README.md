@@ -90,7 +90,7 @@ python -m pip check
 | Pretrained models | [Action-free 2k](https://huggingface.co/we-dream/pretrain-action-free-2kh), [hand-action 2k](https://huggingface.co/we-dream/pretrain-hand-2kh), latent-action [2k](https://huggingface.co/we-dream/pretrain-latent-2kh) / [5k](https://huggingface.co/we-dream/pretrain-latent-5kh) / [10k](https://huggingface.co/we-dream/pretrain-latent-10kh) | Initialize post-training |
 | Post-trained model | [Latent-action 10k post-trained model](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Run inference |
 | Pretraining data | [EgoDex and EgoVerse with latent-action or hand-action labels](docs/DATA.md) | Reproduce pretraining |
-| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/posttrain-g1) | Train robot policies |
+| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) | Train robot policies |
 
 > **Note:** EgoWE is not included in the public data release.
 
@@ -115,7 +115,7 @@ hf download google/umt5-xxl \
 hf download we-dream/posttrain-g1-latent-10kh \
   --local-dir checkpoints/we-dream-g1-latent-10kh
 
-hf download we-dream/posttrain-g1 \
+hf download we-dream/g1-post-training-dataset \
   --repo-type dataset \
   --local-dir data/g1_sonic_lerobot_we-dream-release
 ```

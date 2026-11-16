@@ -42,12 +42,12 @@ egoverse_aria_scale_480_handaction
 
 ### Post-training data
 
-The [post-training dataset](https://huggingface.co/datasets/we-dream/posttrain-g1) contains robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
+The [post-training dataset](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) contains robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
 
 Accept the access terms on the dataset page, then download:
 
 ```bash
-hf download we-dream/posttrain-g1 \
+hf download we-dream/g1-post-training-dataset \
   --repo-type dataset \
   --local-dir data/g1_sonic_lerobot_we-dream-release
 ```
@@ -107,4 +107,4 @@ Quickly check one episode's metadata and state/action dimensions without loading
 
 ## Language prompts
 
-> EgoDex and EgoVerse 480 prompts receive an `a human` prefix; EgoVerse 360 already contains a subject and does not. `<DREAM>`, `<LAPA>` and `<COTRAIN>` are routing markers in the transform, not text to add manually to dataset annotations.
+> EgoDex and EgoVerse 480 prompts receive an `a human` prefix; EgoVerse 360 already contains a subject and does not.

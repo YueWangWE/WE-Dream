@@ -37,7 +37,7 @@ In [we_dream_cotrain.py](../groot/vla/model/we_dream/transform/we_dream_cotrain.
 A single-view video shows that a robot <task text>
 ```
 
-> Store task descriptions such as `pick up the cup`; the code adds the prefix and routing markers.
+> Store task descriptions such as `pick up the cup`; the code adds the prefix.
 
 Generate GEAR metadata for the existing LeRobot data:
 
