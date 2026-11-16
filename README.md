@@ -87,12 +87,12 @@ python -m pip check
 
 | Resource | Download | Use |
 |---|---|---|
-| Pretrained models | [Action-free 2k](https://huggingface.co/we-dream/pretrain-action-free-2kh), [hand-action 2k](https://huggingface.co/we-dream/pretrain-hand-2kh), latent-action [2k](https://huggingface.co/we-dream/pretrain-latent-2kh) / [5k](https://huggingface.co/we-dream/pretrain-latent-5kh) / [10k](https://huggingface.co/we-dream/pretrain-latent-10kh) | Initialize post-training |
-| Post-trained model | [Latent-action 10k post-trained model](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Run inference |
-| Pretraining data | [EgoDex and EgoVerse with latent-action or hand-action labels](docs/DATA.md) | Reproduce pretraining |
-| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) | Train robot policies |
+| Pretrained models | [Action-free 2k](https://huggingface.co/we-dream/pretrain-action-free-2kh), [hand-action 2k](https://huggingface.co/we-dream/pretrain-hand-2kh), latent-action [2k](https://huggingface.co/we-dream/pretrain-latent-2kh) / [5k](https://huggingface.co/we-dream/pretrain-latent-5kh) / [10k](https://huggingface.co/we-dream/pretrain-latent-10kh) | Post-training |
+| Post-trained model | [Latent-action 10k](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Inference |
+| Pretraining data | [EgoDex / EgoVerse (latent-action / hand-action)](docs/DATA.md) | Pretraining |
+| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) | Post-training |
 
-> **Note:** EgoWE is not included in the public data release.
+> EgoWE is not included in the public data release.
 
 Download with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli):
 
