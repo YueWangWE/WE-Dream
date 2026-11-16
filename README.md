@@ -1,4 +1,7 @@
-<h2 align="center"><img src="assets/we-dream-title-inline.svg" alt="WE-Dream" height="24" align="middle">: Generalizable Humanoid World-Action Models with Latent-Action Pretraining and Routed Attention</h2>
+<h1 align="center">
+  <img src="assets/we-dream-title.svg" alt="WE-Dream" width="320">
+</h1>
+<h2 align="center">Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h2>
 
 <p align="center">
   <img src="assets/readme/arxiv.svg" alt="arXiv" height="24" title="arXiv link coming at release">&nbsp;&nbsp;
