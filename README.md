@@ -18,7 +18,7 @@
 
 ## ✨ Overview
 
-WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through latent-action pretraining on up to 10,000 hours of human egocentric video and joint post-training on nine long-horizon household tasks, it learns a single generalist policy for Unitree G1. Routed attention retains video prediction as a training objective while enabling action prediction without generating future video at deployment. Compared with the strongest external baseline in each setting, WE-Dream improves success rates by 42.2 percentage points on in-distribution tasks, 51.7 on generalization to new conditions, and 65.0 on unseen skill compositions.
+WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through latent-action pretraining on up to 10,000 hours of human egocentric video and joint post-training on nine household task families, it learns a single generalist policy for Unitree G1. Routed attention retains video prediction as a training objective while enabling action prediction without generating future video at deployment. Compared with the strongest external baseline in each setting, WE-Dream improves success rates by 42.2 percentage points on in-distribution tasks, 51.7 on generalization to new conditions, and 65.0 on unseen skill compositions.
 
 ## 📢 News
 
