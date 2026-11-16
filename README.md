@@ -5,7 +5,7 @@
 
 <p align="center">
   <img src="assets/readme/arxiv.svg" alt="arXiv" height="20" title="arXiv link coming at release">
-  <a href="https://liangheng121.github.io/WE-Dream-web/"><img src="assets/readme/website.svg" alt="Project Page" height="20"></a>
+  <a href="https://yuewangwe.github.io/WE-Dream/"><img src="assets/readme/website.svg" alt="Project Page" height="20"></a>
   <a href="https://huggingface.co/collections/we-dream/we-dream-models-6aefa87e77183066b341aabe"><img src="assets/readme/models.svg" alt="Models on Hugging Face" height="20"></a>
   <a href="https://huggingface.co/collections/we-dream/we-dream-datasets-6aefa87f87f725ebce22448b"><img src="assets/readme/datasets.svg" alt="Datasets on Hugging Face" height="20"></a>
 </p>
