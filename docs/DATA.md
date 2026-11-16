@@ -42,7 +42,7 @@ egoverse_aria_scale_480_handaction
 
 ### Post-training data
 
-The [post-training dataset](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) contains robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
+The [post-training dataset](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) contains 563 episode segments (5.07 hours), with robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
 
 Accept the access terms on the dataset page, then download:
 

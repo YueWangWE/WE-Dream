@@ -9,12 +9,13 @@ Frame schedule:
   - Step 1+: send frames at RELATIVE_OFFSETS        (multi frame, T H W 3)
 
 Usage:
-    python scripts/serve/g1_sonic_test_client.py \
+    PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
         --port 5000 \
-        --video-dir data/g1_sonic_lerobot/videos/chunk-000/observation.images.head \
-        --video-name episode_000000.mp4 \
-        --num-chunks 20 \
-        --prompt "pour water"
+        --video-dir data/g1_sonic_lerobot_we-dream-release/videos/chunk-000/observation.images.head \
+        --video-name episode_000001.mp4 \
+        --num-chunks 24 \
+        --prompt "pick up the gray hippo toy and place it into the orange bowl" \
+        --action-only --include-neck
 """
 
 import argparse

@@ -25,10 +25,10 @@ Frame / KV cadence (server "Option C", stride-2 commit):
 Usage:
     CUDA_VISIBLE_DEVICES="" PYTHONPATH=. python scripts/serve/g1_sonic_test_client_rtc.py \
         --host localhost --port 5000 \
-        --video-dir ./data/g1_sonic_lerobot_throw_trash/videos/chunk-000/observation.images.head \
-        --video-name episode_000000.mp4 --num-chunks 200 \
-        --prompt "pick the white toy and turn left and walk and throw it into the trash can" \
-        --include-neck --execution-horizon 12 --inference-delay 10
+        --video-dir data/g1_sonic_lerobot_we-dream-release/videos/chunk-000/observation.images.head \
+        --video-name episode_000001.mp4 --num-chunks 24 \
+        --prompt "pick up the gray hippo toy and place it into the orange bowl" \
+        --include-neck --execution-horizon 12 --inference-delay 10 --kv-scheme stride1
 """
 
 import argparse
