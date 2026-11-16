@@ -15,7 +15,7 @@ git submodule update --init --recursive third_party/GR00T-WholeBodyControl
 git -C third_party/GR00T-WholeBodyControl lfs pull
 ```
 
-Follow the guides in the table below to install dependencies and download models; no separate SONIC clone is needed. The upstream guides use the SONIC directory as their working directory; commands here start from the WE-Dream repository root.
+Follow the guides in the table below to install dependencies and download models; no separate SONIC clone is needed. Run the linked SONIC installation commands from `third_party/GR00T-WholeBodyControl`. Start the commands below from the WE-Dream repository root.
 
 | Component | Runs on | Program | Environment | Setup |
 |---|---|---|---|---|
