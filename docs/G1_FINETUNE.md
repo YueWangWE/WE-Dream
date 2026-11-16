@@ -1,42 +1,41 @@
 # G1 post-training
 
 <a id="processed-example-dataset"></a>
-
 <a id="finetune"></a>
 
-## Post-train on G1
+Install the [training environment](../README.md), then download the [base files and pretrained model](CHECKPOINTS.md) and [post-training dataset](DATA.md).
 
-Install the [training environment](ENVIRONMENT.md#h100-training) and download the [base model files](CHECKPOINTS.md#base-model-files), [G1 dataset](DATA.md#g1-real-robot-data), and a [WE-Dream pretrained model](CHECKPOINTS.md#we-dream-pretrained-models).
+## Training command
 
-The example uses the 10k latent-action model at `checkpoints/we-dream-latent-10kh/` and G1 data at `data/g1_sonic_lerobot_we-dream-release/`, containing `meta/`, `data/` and `videos/`.
+The example uses the latent-action 10k pretrained model and the released post-training dataset.
+
+Default configuration: **1 node × 8 GPUs with ZeRO-3**.
 
 ```bash
 conda activate we-dream-train
-python examples/read_prepared_dataset.py --root data/g1_sonic_lerobot_we-dream-release --state-dim 45 --action-dim 80
 PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
-  DRY_RUN=1 bash scripts/train/finetune_g1.sh
-PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
+G1_DATA_ROOT=data/g1_sonic_lerobot_we-dream-release \
   sbatch scripts/train/finetune_g1.sh
 ```
 
-> The default is **1 node × 8 GPUs with ZeRO-3**. The compiled FSDP2 recipe may run out of GPU memory on a single node.
-
-Set `PRETRAINED_MODEL_PATH` to a released model or your own [exported FSDP2 checkpoint](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning); leave it unset to initialize from Wan. Set `G1_DATA_ROOT` if the data is stored elsewhere.
-
-The table below lists G1 post-training defaults. See [command syntax](PRETRAIN.md#launch), [training parameters](PRETRAIN.md#recipe-parameters) and [resource options](PRETRAIN.md#allocation-and-environment) for the remaining settings.
+## Training configuration
 
 | Option | Finetuning default |
 |---|---|
-| `sbatch --nodes` / `--backend` | `1` / `zero3` (8 GPUs; global batch 32) |
+| `sbatch --nodes` / `--backend` | `1` / `zero3` |
 | `MAX_STEPS` | `40000` |
 | `LEARNING_RATE` / `WARMUP_RATIO` / `WEIGHT_DECAY` | `1e-5` / `0.05` / `1e-5` |
 | `MAX_STATE_DIM` / `MAX_ACTION_DIM` | `45` / `80` |
 | `G1_DATA_ROOT` | `data/g1_sonic_lerobot_we-dream-release` |
 | `OUTPUT_DIR` | `checkpoints/we-dream-g1` |
 
-The training schedule is 40,000 steps; the published G1 model uses the checkpoint at step 32,000.
+> `PRETRAINED_MODEL_PATH` can point to a released model or your own [exported safetensors checkpoint](CHECKPOINTS.md); leave it unset to initialize from Wan2.1.
+>
+> The compiled FSDP2 recipe may run out of GPU memory on a single node; the default uses ZeRO-3.
+>
+> The published post-trained model uses the checkpoint at step 32,000.
 
-> **Mixture and statistics:** one merged G1 root, weight 1, `balance_dataset_weights=false`. With `use_global_metadata=false`, all tasks share that root's statistics. Deployment uses the saved G1 metadata.
+See the [pretraining guide](PRETRAIN.md) for additional parameters, resource settings and command syntax.
 
 ## State and action format
 
@@ -49,9 +48,9 @@ The training schedule is 40,000 steps; the published G1 model uses the checkpoin
 | | `[14:16]` | Neck `[yaw,pitch]`, radians |
 | | `[16:80]` | SONIC token, 64-D |
 
-The [teleoperation recorder](TELEOP.md#4-recorded-dataset) writes LeRobot v2.1 episodes. Conversion reorders `observation.state` into body and hand state, appends `observation.neck_state`, and combines hand targets from `action.wbc` with `action.neck` and `action.motion_token`. Images come from `observation.images.ego_view`. Training uses absolute actions (`relative_action=false`).
+The [teleoperation recorder](TELEOP.md) writes LeRobot v2.1 episodes. Conversion reorders `observation.state` into body and hand state, appends `observation.neck_state`, and combines hand targets from `action.wbc` with `action.neck` and `action.motion_token`. Images come from `observation.images.ego_view`. Training uses absolute actions (`relative_action=false`).
 
-> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md#neck).
+> Conversion preserves the recorded neck angles: states are measured motor angles and actions are commanded angles. In the supplied Pico setup, measured pitch has the opposite sign of commanded pitch; yaw has the same sign. See the [neck convention](HARDWARE.md).
 
 <a id="record-demonstrations"></a>
 <a id="convert-selected-training-recordings"></a>
@@ -83,8 +82,22 @@ The input directories may contain different tasks; each episode keeps the instru
 
 ## Image preprocessing
 
-The recording converters and both G1 clients pad ZED frames from 672×376 to 672×384 with eight black rows at the bottom, preserving the same image geometry for training and inference. The RTC client's optional RealSense path uses 640×480 images; see [camera preprocessing](HARDWARE.md#camera) when preparing data for your robot.
+The recording converters and both G1 clients pad ZED frames from 672×376 to 672×384 with eight black rows at the bottom, preserving the same image geometry for training and inference. The RTC client's optional RealSense path uses 640×480 images; see [camera preprocessing](HARDWARE.md) when preparing data for your robot.
 
 ## Adapt to another robot
 
 For another robot, see the [custom embodiment guide](NEW_EMBODIMENT.md) for camera, state, and action configuration and an 8-D arm example.
+
+## Optional checks
+
+```bash
+conda activate we-dream-train
+# Inspect one processed episode.
+python examples/read_prepared_dataset.py \
+  --root data/g1_sonic_lerobot_we-dream-release --state-dim 45 --action-dim 80
+
+# Preview the default launch configuration.
+PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
+G1_DATA_ROOT=data/g1_sonic_lerobot_we-dream-release \
+  DRY_RUN=1 bash scripts/train/finetune_g1.sh
+```

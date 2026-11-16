@@ -4,12 +4,10 @@ Browse all released models in the [Hugging Face collection](https://huggingface.
 
 ## Download
 
-Sign in to Hugging Face and accept the access terms on the model page. Requests are approved automatically. Authenticate the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) with the same account:
+Accept the access terms on the model page, then download with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli):
 
 ```bash
-hf auth login
-
-# G1 model for inference.
+# Post-trained model for inference.
 hf download we-dream/posttrain-g1-latent-10kh \
   --local-dir checkpoints/we-dream-g1-latent-10kh
 
@@ -18,7 +16,7 @@ hf download we-dream/pretrain-latent-10kh \
   --local-dir checkpoints/we-dream-latent-10kh
 ```
 
-For another model, use its repository and local destination from the tables below. Rerun the same command to resume an interrupted download. If `hf` is unavailable, install the CLI following the [installation guide](https://huggingface.co/docs/huggingface_hub/guides/cli#standalone-installer-recommended).
+For another model, use its repository and local destination from the tables below. Rerun the same command to resume an interrupted download.
 
 ## WE-Dream pretrained models
 
@@ -46,28 +44,17 @@ This checkpoint was saved at **32,000 post-training steps** and occupies about 4
 
 ## Base model files
 
-Training and inference share the **Wan2.1 model** files (including T5, CLIP and VAE) and **UMT5-XXL** tokenizer at the paths below. Download them once and run commands from the repository root.
-
-> **LAM** is optional and only needed for the extraction example.
-
-| Component | Download | Local destination |
-| --- | --- | --- |
-| Wan2.1 I2V-14B-480P | [Model files](https://huggingface.co/Wan-AI/Wan2.1-I2V-14B-480P/tree/main) | `checkpoints/Wan2.1-I2V-14B-480P/` |
-| UMT5-XXL tokenizer | [Tokenizer files](https://huggingface.co/google/umt5-xxl/tree/main) | `checkpoints/umt5-xxl/` |
-| DreamDojo LAM (optional extraction sample) | [LAM_400k.ckpt](https://huggingface.co/nvidia/DreamDojo/blob/main/LAM_400k.ckpt) · [direct download](https://huggingface.co/nvidia/DreamDojo/resolve/main/LAM_400k.ckpt) | `checkpoints/LAM_400k.ckpt` |
+Training and inference share the Wan2.1 weights, T5, CLIP and VAE, together with the UMT5-XXL tokenizer.
 
 ```bash
-# Wan model components.
+# Wan2.1 provides the model weights, T5, CLIP and VAE.
 hf download Wan-AI/Wan2.1-I2V-14B-480P \
   --local-dir checkpoints/Wan2.1-I2V-14B-480P
 
-# Tokenizer files only.
+# Download the UMT5 tokenizer files.
 hf download google/umt5-xxl \
   config.json special_tokens_map.json spiece.model tokenizer.json tokenizer_config.json \
   --local-dir checkpoints/umt5-xxl
-
-# Optional: only needed to run the LAM extraction example.
-hf download nvidia/DreamDojo LAM_400k.ckpt --local-dir checkpoints
 ```
 
 Required layout:
@@ -80,11 +67,21 @@ checkpoints/
     models_t5_umt5-xxl-enc-bf16.pth
     models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth
     Wan2.1_VAE.pth
-  umt5-xxl/                              # the five tokenizer files above
-  LAM_400k.ckpt                          # optional
+  umt5-xxl/
+    config.json
+    special_tokens_map.json
+    spiece.model
+    tokenizer.json
+    tokenizer_config.json
 ```
 
-Training and inference share the model directories above. For files stored elsewhere, set absolute paths with `WAN_CKPT_DIR` and `TOKENIZER_DIR`:
+Download LAM only for the [latent-action extraction example](LATENT_ACTION.md):
+
+```bash
+hf download nvidia/DreamDojo LAM_400k.ckpt --local-dir checkpoints
+```
+
+For base files stored elsewhere, specify absolute paths with `WAN_CKPT_DIR` and `TOKENIZER_DIR`:
 
 ```bash
 WAN_CKPT_DIR=/path/to/Wan2.1-I2V-14B-480P \

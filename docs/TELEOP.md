@@ -1,8 +1,8 @@
 # G1 teleoperation and recording
 
-Install the pinned [SONIC components](SONIC.md#0-components), [Pico teleoperation environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/vr_teleop_setup.md) and [recording environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/tutorials/data_collection.md#one-time-setup-workstation) before running the programs below.
+Install the pinned [SONIC components](DEPLOYMENT.md), [Pico teleoperation environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/vr_teleop_setup.md) and [recording environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/tutorials/data_collection.md#one-time-setup-workstation) before running the programs below.
 
-The desktop reaches the G1 over wired Ethernet (desktop `192.168.123.222`, G1 `192.168.123.164`). The Pico and the G1 share a WiFi network with the desktop for body tracking and the headset video stream.
+The control computer connects to the G1 over wired Ethernet, using `192.168.123.222` and `192.168.123.164`, respectively. The Pico, G1 and control computer also share a WiFi network for body tracking and the headset video stream.
 
 | Port | From → to | Content |
 |---|---|---|
@@ -29,7 +29,7 @@ python zed_server.py \
 
 `--enable-pico` streams the ZED stereo image to the headset; `LD_PRELOAD` is needed for that stream.
 
-## 2. Desktop
+## 2. Control computer
 
 Start each program in its own terminal, from the WE-Dream repository root, in this order.
 
@@ -108,7 +108,7 @@ To stop, press `o` in the deploy terminal.
 
 ## 4. Recorded dataset
 
-`run_data_exporter.py` writes a LeRobot v2.1 dataset to `outputs/<YYYY-MM-DD-HH-MM-SS>/` under the directory it was started from (`--dataset-name` and `--root-output-dir` override the name and parent). Each episode is one recording.
+Recordings use LeRobot v2.1 and are saved to `outputs/<YYYY-MM-DD-HH-MM-SS>/` under the launch directory by default. Each recording is one episode. Use `--dataset-name` and `--root-output-dir` to change the name and parent directory.
 
 ```text
 <dataset>/
@@ -121,6 +121,8 @@ To stop, press `o` in the deploy terminal.
   data/chunk-000/episode_000000.parquet                   # one row per frame
   videos/chunk-000/observation.images.ego_view/episode_000000.mp4
 ```
+
+Before post-training, [convert the recordings](G1_FINETUNE.md) to WE-Dream format.
 
 - `codebase_version` is `v2.1`, up to 1000 episodes per chunk.
 - 30 fps; `timestamp` advances by 1/30 s.
@@ -159,7 +161,7 @@ Order of the 43 dimensions of `observation.state` and `action.wbc` (groups in `m
 | `action.motion_token` | float64 | 64 | SONIC encoder motion token |
 | `action.neck` | float64 | 2 | Neck command `[yaw, pitch]`, radians (head angle × 1.5) |
 
-`observation.neck_state` is in the motor frame: its pitch has the opposite sign of `action.neck` pitch; yaw has the same sign.
+> `observation.neck_state` is in the motor frame: its pitch has the opposite sign of `action.neck` pitch; yaw has the same sign.
 
 ### Teleop inputs
 

@@ -1,30 +1,34 @@
 # Pretraining
 
-By default, pretraining initializes from the Wan2.1 checkpoint.
+Install the [training environment](../README.md), then prepare the [base model files](CHECKPOINTS.md) and [EgoDex and EgoVerse data](DATA.md).
 
-Use the [training environment](ENVIRONMENT.md) and [processed EgoDex/EgoVerse datasets](DATA.md#pretraining-data). These three recipes cover the `2kh` public-data setup (approximately 2,000 hours). The released 5k and 10k latent-action models also use EgoWE, which is not included in the public datasets.
+The three recipes initialize from Wan2.1 and use approximately 2,000 hours of data.
 
-See [routed attention](MODEL.md#routed-attention) for the training attention routes and their relation to action-only inference.
+> The released 5k and 10k latent-action models also use EgoWE, which is not publicly available.
+
+See [model architecture and routed attention](MODEL.md) for the training method.
 
 ## Launch
 
-The scripts default to **4 nodes × 8 GPUs with FSDP2**. The parameters below correspond to this allocation.
+Default configuration: **4 nodes × 8 GPUs, FSDP2, 50,000 steps**.
 
-| Script | Target |
-|---|---|
-| `scripts/train/pretrain_latent.sh` | 32-D latent actions |
-| `scripts/train/pretrain_hand.sh` | 48-D hand actions |
-| `scripts/train/pretrain_action_free.sh` | Video prediction without action supervision |
+| Recipe | Supervision | Launch script |
+|---|---|---|
+| Latent-action | 32-D latent actions and video prediction | [pretrain_latent.sh](../scripts/train/pretrain_latent.sh) |
+| Hand-action | 48-D hand actions and video prediction | [pretrain_hand.sh](../scripts/train/pretrain_hand.sh) |
+| Action-free | Video prediction without action supervision | [pretrain_action_free.sh](../scripts/train/pretrain_action_free.sh) |
 
-Default launch (replace the script with the desired recipe):
+**Default launch**
 
 ```bash
+conda activate we-dream-train
 sbatch scripts/train/pretrain_latent.sh
 ```
 
-To override settings:
+**Custom configuration**
 
 ```bash
+conda activate we-dream-train
 LEARNING_RATE=3e-5 \
 OUTPUT_DIR=checkpoints/we-dream-latent \
   sbatch \
@@ -37,7 +41,7 @@ OUTPUT_DIR=checkpoints/we-dream-latent \
 ```
 
 - `NAME=value` before `sbatch`: environment variables, such as `LEARNING_RATE` and `DATA_ROOT`.
-- `sbatch --...` before the script: scheduler resources. Use `--nodes=2` to request two nodes; the script reads this allocation automatically.
+- `sbatch --...` before the script: scheduler resources, such as node and GPU counts.
 - `--backend fsdp2|zero3` after the script: training backend; default `fsdp2`.
 - `key=value` after the script: Hydra configuration overrides, using the keys in the tables below.
 
@@ -161,4 +165,4 @@ Other recipe settings can be overridden with the Hydra keys below:
 
 ## Use the trained checkpoint
 
-[Export an FSDP2 checkpoint to safetensors](CHECKPOINTS.md#export-fsdp2-checkpoints-for-finetuning) before loading it for [G1 post-training](G1_FINETUNE.md). The published pretrained models are already exported and can be loaded directly.
+[Export an FSDP2 checkpoint to safetensors](CHECKPOINTS.md) before loading it for [G1 post-training](G1_FINETUNE.md). The published pretrained models are already exported and can be loaded directly.

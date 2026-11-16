@@ -40,24 +40,17 @@ egoverse_aria_scale_480_handaction
 
 > Downloads verify files; rerun the same command to resume. Loose-file downloads default to **128** workers, set by `MAX_WORKERS` or `--workers`; the latter takes precedence. The download directory defaults to `data/pretrain`; if changed with `--data-root`, set the same `DATA_ROOT` for training.
 
-### G1 real-robot data
+### Post-training data
 
-The G1 dataset includes videos, Parquet files, and GEAR metadata for [post-training](G1_FINETUNE.md#post-train-on-g1). It is ready to use without raw-data conversion.
+The [post-training dataset](https://huggingface.co/datasets/we-dream/posttrain-g1-0824-neckclean-merged) contains robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
 
-| Robot dataset | Processed-data download | Local destination |
-|---|---|---|
-| G1 dataset | [Hugging Face](https://huggingface.co/datasets/we-dream/posttrain-g1-0824-neckclean-merged) | `data/g1_sonic_lerobot_we-dream-release/` |
-
-Open the dataset page and accept its access conditions, then authenticate and download:
+Accept the access terms on the dataset page, then download:
 
 ```bash
-hf auth login
 hf download we-dream/posttrain-g1-0824-neckclean-merged \
   --repo-type dataset \
   --local-dir data/g1_sonic_lerobot_we-dream-release
 ```
-
-The `hf` command is provided by `huggingface_hub`.
 
 ### Default relative paths
 
@@ -101,7 +94,7 @@ G1 uses `observation.images.head`. `data_path`, `video_path` and `chunks_size` i
 
 > Latent-action and hand-action roots are separate processed datasets; their episode counts and IDs need not match.
 
-> The dataset tags above are format identifiers and must match processed metadata. They are separate from package/environment names. Human dummy state is zero; the released timebase is 30 Hz. Training preprocesses video to 320×176. Do not change only the FPS label to simulate resampling.
+> Dataset tags must match the metadata. Human data uses zero placeholder states; the released data is at 30 Hz, and training images are 320×176. Resample videos and labels together when changing the frame rate.
 
 ## Read a processed sample (optional)
 

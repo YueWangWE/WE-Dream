@@ -29,8 +29,7 @@ WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through 
 - [Installation](#installation)
 - [Models and datasets](#models-and-datasets)
 - [Inference](#inference)
-  - [Inference on recorded data](docs/DEPLOYMENT.md#open-loop-client-no-robot)
-  - [Real-robot deployment](docs/SONIC.md)
+  - [Real-robot deployment](docs/DEPLOYMENT.md)
 - [Pretraining](#pretraining)
 - [Post-training](#post-training)
   - [Teleoperation and data collection](docs/TELEOP.md)
@@ -44,46 +43,157 @@ WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through 
 
 ## 🚀 Installation
 
-Clone the repository, then run the following steps from its root:
-
 ```bash
 git clone https://github.com/YueWangWE/WE-Dream.git
 cd WE-Dream
 ```
 
-1. [Install the environment](docs/ENVIRONMENT.md) for training or inference.
-2. [Download the base model files](docs/CHECKPOINTS.md#base-model-files): the Wan2.1 components and UMT5-XXL tokenizer are also required when loading WE-Dream checkpoints.
+**H100 training**
+
+```bash
+conda create -n we-dream-train python=3.11 -y
+conda activate we-dream-train
+# When the host lacks a compatible CUDA 12.8 build toolchain:
+conda install -y -c nvidia -c conda-forge cuda-toolkit=12.8 gcc_linux-64=13 gxx_linux-64=13
+# Install training dependencies, including Torch 2.8.0 and torchvision 0.23.0.
+python -m pip install -e '.[train]' --extra-index-url https://download.pytorch.org/whl/cu128
+MAX_JOBS=8 python -m pip install --no-build-isolation flash-attn==2.8.3.post1
+python -m pip install torchao==0.17.0
+python -m pip check
+```
+
+**RTX 5090 inference**
+
+```bash
+conda create -n we-dream-deploy python=3.11 -y
+conda activate we-dream-deploy
+# Optional: skip if CUDA 12.8 nvcc and a compatible C++ compiler are already available.
+# Otherwise install the build toolchain before the pip packages.
+conda install -y -c nvidia -c conda-forge cuda-toolkit=12.8 gcc_linux-64=13 gxx_linux-64=13
+python -m pip install torch==2.11.0 torchvision --index-url https://download.pytorch.org/whl/cu128
+# The deployment environment uses torchao 0.17.0 and Triton 3.6.0.
+python -m pip install -e '.[deploy]'
+# Build locally for this Torch version; do not reuse pip's wheel cache.
+FLASH_ATTENTION_FORCE_BUILD=TRUE MAX_JOBS=4 NVCC_THREADS=2 \
+  python -m pip install --no-build-isolation --no-cache-dir flash-attn==2.8.3.post1
+python -m pip check
+```
+
+> **Note:** If FlashAttention raises `undefined symbol` on import, uninstall it and reinstall the pinned version in the active environment with `FLASH_ATTENTION_FORCE_BUILD=TRUE`, `--no-build-isolation` and `--no-cache-dir` to force a rebuild.
 
 <a id="models-and-datasets"></a>
 
 ## 🤗 Models and datasets
 
-| Resource | Available releases | Download guide |
+| Resource | Download | Use |
 |---|---|---|
-| Pretrained models | Action-free 2k, hand-action 2k, latent-action 2k / 5k / 10k | [Models](docs/CHECKPOINTS.md#we-dream-pretrained-models) |
-| Post-trained model | G1 policy initialized from latent-action 10k | [G1 model](docs/CHECKPOINTS.md#g1-finetuned-models) |
-| Pretraining data | EgoDex and EgoVerse with latent-action or hand-action labels | [Datasets](docs/DATA.md#pretraining-data) |
-| Post-training data | G1 demonstrations | [G1 dataset](docs/DATA.md#g1-real-robot-data) |
+| Pretrained models | [Action-free 2k](https://huggingface.co/we-dream/pretrain-action-free-2kh), [hand-action 2k](https://huggingface.co/we-dream/pretrain-hand-2kh), latent-action [2k](https://huggingface.co/we-dream/pretrain-latent-2kh) / [5k](https://huggingface.co/we-dream/pretrain-latent-5kh) / [10k](https://huggingface.co/we-dream/pretrain-latent-10kh) | Initialize post-training |
+| Post-trained model | [Latent-action 10k post-trained model](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Run inference |
+| Pretraining data | [EgoDex and EgoVerse with latent-action or hand-action labels](docs/DATA.md) | Reproduce pretraining |
+| Post-training data | [Robot demonstrations](https://huggingface.co/datasets/we-dream/posttrain-g1-0824-neckclean-merged) | Train robot policies |
 
-EgoWE is not included in the public data release.
+> **Note:** EgoWE is not included in the public data release.
+
+Download with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli):
+
+**Base model files**
+
+```bash
+# Wan2.1 provides the model weights, T5, CLIP and VAE.
+hf download Wan-AI/Wan2.1-I2V-14B-480P \
+  --local-dir checkpoints/Wan2.1-I2V-14B-480P
+
+# Download the UMT5 tokenizer files.
+hf download google/umt5-xxl \
+  config.json special_tokens_map.json spiece.model tokenizer.json tokenizer_config.json \
+  --local-dir checkpoints/umt5-xxl
+```
+
+**Post-trained model and data**
+
+```bash
+hf download we-dream/posttrain-g1-latent-10kh \
+  --local-dir checkpoints/we-dream-g1-latent-10kh
+
+hf download we-dream/posttrain-g1-0824-neckclean-merged \
+  --repo-type dataset \
+  --local-dir data/g1_sonic_lerobot_we-dream-release
+```
+
+**Pretrained model**
+
+```bash
+# Latent-action 10k initializes the post-training example below.
+hf download we-dream/pretrain-latent-10kh \
+  --local-dir checkpoints/we-dream-latent-10kh
+```
+
+See the [model guide](docs/CHECKPOINTS.md) for other models and related settings, and the [data guide](docs/DATA.md) for other datasets and data formats.
 
 <a id="inference"></a>
 
 ## 🤖 Inference
 
-Use the [G1 model](docs/CHECKPOINTS.md#g1-finetuned-models) and [recorded-data client](docs/DEPLOYMENT.md#open-loop-client-no-robot) to run offline inference without a robot. For real-robot operation, set up the [SONIC robot stack](docs/SONIC.md) and [G1 hardware](docs/HARDWARE.md), then start the [policy server and client](docs/DEPLOYMENT.md).
+Use the post-trained model to predict actions from recorded images, states and task instructions, without connecting a robot.
+
+Open two terminals in the repository directory:
+
+**Server (terminal 1)**
+
+```bash
+conda activate we-dream-deploy
+MODEL_PATH=checkpoints/we-dream-g1-latent-10kh \
+  bash scripts/serve/serve.sh fp8
+```
+
+**Client (terminal 2)**
+
+```bash
+conda activate we-dream-deploy
+# Run after the policy server is ready.
+PYTHONPATH=. python scripts/serve/g1_sonic_test_client.py \
+  --host 127.0.0.1 --port 5000 \
+  --video-dir data/g1_sonic_lerobot_we-dream-release/videos/chunk-000/observation.images.head \
+  --video-name episode_000021.mp4 --num-chunks 24 \
+  --prompt "pick up the banana and place it into the wooden box" \
+  --action-only --include-neck
+```
+
+The client reports L1/MSE between predicted and recorded actions.
+
+See the [inference and deployment guide](docs/DEPLOYMENT.md) for additional inference options and real-robot deployment.
 
 <a id="pretraining"></a>
 
 ## 🧠 Pretraining
 
-We provide latent-action, hand-action, and action-free recipes using approximately 2,000 hours of EgoDex and EgoVerse data. See the [pretraining guide](docs/PRETRAIN.md) for data preparation and launch commands.
+Latent-action pretraining uses approximately 2,000 hours of EgoDex and EgoVerse data and initializes from Wan2.1.
+
+Default configuration: **4 nodes × 8 GPUs, FSDP2, 50,000 steps**.
+
+```bash
+conda activate we-dream-train
+sbatch scripts/train/pretrain_latent.sh
+```
+
+See the [pretraining guide](docs/PRETRAIN.md) for data preparation and other pretraining settings.
 
 <a id="post-training"></a>
 
 ## 🦾 Post-training
 
-Download a pretrained model and the G1 dataset, then follow the [G1 post-training guide](docs/G1_FINETUNE.md). To collect your own data, use the [teleoperation and recording guide](docs/TELEOP.md), then [convert the SONIC recordings](docs/G1_FINETUNE.md#convert-selected-training-recordings) to the training format.
+Train a robot policy using the latent-action 10k pretrained model and the post-training dataset.
+
+Default configuration: **1 node × 8 GPUs, ZeRO-3, 40,000 steps**.
+
+```bash
+conda activate we-dream-train
+PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-10kh \
+G1_DATA_ROOT=data/g1_sonic_lerobot_we-dream-release \
+  sbatch scripts/train/finetune_g1.sh
+```
+
+See the [post-training guide](docs/G1_FINETUNE.md) for other training settings and data conversion, [teleoperation guide](docs/TELEOP.md) for data collection, and [embodiment guide](docs/NEW_EMBODIMENT.md) for adapting to another robot.
 
 <a id="acknowledgments"></a>
 

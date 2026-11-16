@@ -1,17 +1,19 @@
 # Add a new embodiment
 
+The repository includes data interfaces and a training configuration for an 8-D Franka example. Reusing it requires no new registration; for another robot, add a tag and configuration as described below.
+
 Using a **Franka Panda/FR3 with a parallel gripper**, **`example_embodiment`** takes one front RGB camera, seven joint angles and the total gripper opening. See libfranka's [joint state](https://frankarobotics.github.io/libfranka/latest/structfranka_1_1RobotState.html) and [gripper state](https://frankarobotics.github.io/libfranka/0.20.4/structfranka_1_1GripperState.html) definitions.
 
-> Supply synchronized **30 Hz LeRobot-v2 data with 8-D state and 8-D absolute action** under `data/example_embodiment/`. Each episode must have at least 50 frames and one nonempty instruction throughout; split episodes when the instruction changes. See [dataset layout](DATA.md#dataset-layout).
+> Supply synchronized **30 Hz LeRobot-v2 data with 8-D state and 8-D absolute action** under `data/example_embodiment/`. Each episode must have at least 50 frames and one nonempty instruction throughout; split episodes when the instruction changes. See [dataset layout](DATA.md).
 
 | Slice | State | Action | Unit |
 |---|---|---|---|
 | `[0:7]` | Measured arm joints `q[0:7]` | Target arm joint positions | radians |
 | `[7:8]` | Measured total gripper opening | Target total gripper opening | metres |
 
-## 1. Register the tag
+## 1. Robot tag
 
-These entries are already included:
+The repository registers `example_embodiment` in the following files:
 
 | File | Entry |
 |---|---|
@@ -19,11 +21,11 @@ These entries are already included:
 | [transform/base.yaml](../groot/vla/configs/model/we_dream/transform/base.yaml) | `example_embodiment: 45` |
 | [convert_lerobot_to_gear.py](../scripts/data/convert_lerobot_to_gear.py) | `"example_embodiment"` in `VALID_EMBODIMENT_TAGS` |
 
-> **Choose a unique ID.** `45` is now reserved for this example. Another robot needs a new tag and an unused ID. Duplicate IDs can silently select another embodiment's earlier prompt branch. This ID routes metadata/text; it does not create a separate learned projector. Do not renumber existing tags.
+> `45` is used by the Franka example. Assign an unused ID to a new robot and preserve existing IDs; duplicate IDs may match another robot's prompt branch. The ID selects metadata and text branches, not a separate projection layer.
 
-## 2. Define modalities, transforms and the prompt
+## 2. Data modalities and preprocessing
 
-In [the base data config](../groot/vla/configs/data/we_dream/base_48_wan_fine_aug_relative.yaml), search for `example_embodiment`:
+In [the base data config](../groot/vla/configs/data/we_dream/base_48_wan_fine_aug_relative.yaml), use the following `example_embodiment` settings as a reference:
 
 - `modality_config_example_embodiment`: `video.front`, `state.joint_position`, `state.gripper_width`, `action.joint_position`, `action.gripper_width`, `annotation.task`.
 - `transform_example_embodiment`: G1's crop/resize/color augmentation; per-key q99 normalization; joints then gripper concatenation.
@@ -35,7 +37,7 @@ In [we_dream_cotrain.py](../groot/vla/model/we_dream/transform/we_dream_cotrain.
 A single-view video shows that a robot <task text>
 ```
 
-Store plain task descriptions such as `pick up the cup`; do not add the prefix or routing markers to your dataset.
+> Store task descriptions such as `pick up the cup`; the code adds the prefix and routing markers.
 
 Generate GEAR metadata for the existing LeRobot data:
 
@@ -72,7 +74,7 @@ python scripts/data/convert_lerobot_to_gear.py \
 
 > State/action vectors wider than their configured maxima are rejected. Smaller vectors are zero-padded and masked; verify the selected slices still include every intended channel.
 
-Install the [training environment](ENVIRONMENT.md#h100-training), download the [base files and pretrained model](CHECKPOINTS.md), then:
+Install the [training environment](../README.md), download the [base files and pretrained model](CHECKPOINTS.md), then:
 
 ```bash
 python examples/validate_example_embodiment.py --root data/example_embodiment
@@ -81,7 +83,7 @@ PRETRAINED_MODEL_PATH=checkpoints/we-dream-latent-2kh \
   sbatch scripts/train/finetune_example_embodiment.sh
 ```
 
-Without Slurm, replace `sbatch` with `bash`. For a short check, set `MAX_STEPS=2 SAVE_STEPS=2 PER_DEVICE_BS=1 OUTPUT_DIR=checkpoints/example-smoke`; use a fresh output directory for the full run to avoid resuming that short scheduler. Shared options are in [Pretraining](PRETRAIN.md#recipe-parameters).
+Without Slurm, replace `sbatch` with `bash`. For a short check, set `MAX_STEPS=2 SAVE_STEPS=2 PER_DEVICE_BS=1 OUTPUT_DIR=checkpoints/example-smoke`; use a fresh output directory for the full run to avoid resuming that short scheduler. Shared options are in [Pretraining](PRETRAIN.md).
 
 > **Keep the temporal layout together.** With padding enabled, the current model expects four blocks; keep `num_frames=33`, `max_chunk_size=4`, `num_frame_per_block=2`, `num_action_per_block=24` and `frame_seqlen=220`. Shorter valid samples are padded and excluded from the loss using `num_valid_chunks`. Adding cameras also requires an explicit view layout, prompt and token-count update; `num_views` alone is insufficient.
 

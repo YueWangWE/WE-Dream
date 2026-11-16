@@ -1,6 +1,6 @@
 # G1 hardware
 
-See [SONIC robot stack](SONIC.md) for service startup and [G1 inference](DEPLOYMENT.md) for inference commands.
+See the [deployment guide](DEPLOYMENT.md) for service startup and inference commands.
 
 ## Hardware configuration
 
@@ -11,9 +11,9 @@ See [SONIC robot stack](SONIC.md) for service startup and [G1 inference](DEPLOYM
 | Hands | Two 7-DOF Dex3-1 hands (thumb 3, index 2, middle 2), driven by the [SONIC](https://nvlabs.github.io/GEAR-SONIC/) C++ deploy over Unitree DDS (`rt/dex3/{left,right}/cmd`, `.../state`) |
 | Neck | Two-DOF [TWIST2](https://yanjieze.com/TWIST2/) neck, two Dynamixel X-series motors |
 | Camera | Neck-mounted ZED Mini stereo camera (`pyzed`) |
-| Policy inference | One RTX 5090 (32 GB) |
-| Desktop | Runs the SONIC deploy and the robot client; does not need the RTX 5090 |
-| Network | Wired Ethernet: G1 `192.168.123.164`, desktop `192.168.123.222`. WiFi is needed only for VR teleoperation |
+| GPU host | Runs the policy server; one RTX 5090 (32 GB) |
+| Control computer | Runs SONIC deploy and the robot client; can be the same machine as the GPU host |
+| Network | Wired Ethernet: G1 `192.168.123.164`, control computer `192.168.123.222`. WiFi is needed only for VR teleoperation |
 
 ## Neck
 

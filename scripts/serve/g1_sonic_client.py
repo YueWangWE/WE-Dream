@@ -27,7 +27,7 @@ def _load_sonic_protocol():
     try:
         from gear_sonic.utils.teleop.zmq.zmq_planner_sender import build_command_message, pack_pose_message
     except ImportError as exc:
-        raise RuntimeError("Install the SONIC control stack and set SONIC_ROOT; see docs/SONIC.md.") from exc
+        raise RuntimeError("Install the SONIC control stack and set SONIC_ROOT; see docs/DEPLOYMENT.md.") from exc
     return build_command_message, pack_pose_message
 
 
@@ -35,7 +35,7 @@ def _load_encoder_class():
     try:
         from encoder_client import EncoderClient
     except ImportError as exc:
-        raise RuntimeError("encoder_client requires onnxruntime; see docs/SONIC.md.") from exc
+        raise RuntimeError("encoder_client requires onnxruntime; see docs/DEPLOYMENT.md.") from exc
     return EncoderClient
 
 # Joint order conversion: WBC publishes in Mujoco order, encoder expects IsaacLab order
