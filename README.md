@@ -87,14 +87,18 @@ python -m pip check
 
 | Resource | Download | Use |
 |---|---|---|
-| Pretrained&nbsp;models | [Action-free&nbsp;2k](https://huggingface.co/we-dream/pretrain-action-free-2kh),&nbsp;[hand-action&nbsp;2k](https://huggingface.co/we-dream/pretrain-hand-2kh),&nbsp;latent-action&nbsp;[2k](https://huggingface.co/we-dream/pretrain-latent-2kh)&nbsp;/&nbsp;[5k](https://huggingface.co/we-dream/pretrain-latent-5kh)&nbsp;/&nbsp;[10k](https://huggingface.co/we-dream/pretrain-latent-10kh) | Initialize&nbsp;post-training |
-| Post-trained&nbsp;model | [Latent-action&nbsp;10k&nbsp;post-trained&nbsp;model](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Run&nbsp;inference |
+| Pretrained&nbsp;models | [Action-free&nbsp;2kh](https://huggingface.co/we-dream/pretrain-action-free-2kh),&nbsp;[hand-action&nbsp;2kh](https://huggingface.co/we-dream/pretrain-hand-2kh),&nbsp;latent-action&nbsp;[2kh](https://huggingface.co/we-dream/pretrain-latent-2kh)&nbsp;/&nbsp;[5kh](https://huggingface.co/we-dream/pretrain-latent-5kh)&nbsp;/&nbsp;[10kh](https://huggingface.co/we-dream/pretrain-latent-10kh) | Initialize&nbsp;post-training |
+| Post-trained&nbsp;model | [Latent-action&nbsp;10kh&nbsp;post-trained&nbsp;model](https://huggingface.co/we-dream/posttrain-g1-latent-10kh) | Run&nbsp;inference |
 | Pretraining&nbsp;data | [EgoDex&nbsp;and&nbsp;EgoVerse&nbsp;with&nbsp;latent-action&nbsp;or&nbsp;hand-action&nbsp;labels](docs/DATA.md) | Reproduce&nbsp;pretraining |
 | Post-training&nbsp;data | [Robot&nbsp;demonstrations](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) | Train&nbsp;robot&nbsp;policies |
 
 > EgoWE is not included in the public data release.
 
-Download with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli):
+Accept the access terms on each WE-Dream model or dataset page on HF, then log in with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) using a [read token](https://huggingface.co/settings/tokens) from the same account:
+
+```bash
+hf auth login
+```
 
 **Base model files**
 
@@ -123,7 +127,7 @@ hf download we-dream/g1-post-training-dataset \
 **Pretrained model**
 
 ```bash
-# Latent-action 10k initializes the post-training example below.
+# Latent-action 10kh initializes the post-training example below.
 hf download we-dream/pretrain-latent-10kh \
   --local-dir checkpoints/we-dream-latent-10kh
 ```
@@ -182,7 +186,7 @@ See the [pretraining guide](docs/PRETRAIN.md) for data preparation and other pre
 
 ## 🦾 Post-training
 
-Train a robot policy using the latent-action 10k pretrained model and the post-training dataset.
+Train a robot policy using the latent-action 10kh pretrained model and the post-training dataset.
 
 Default configuration: **1 node × 8 GPUs, ZeRO-3, 40,000 steps**.
 

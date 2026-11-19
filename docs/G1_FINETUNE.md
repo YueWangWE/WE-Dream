@@ -7,7 +7,7 @@ Install the [training environment](../README.md#installation), then download the
 
 ## Training command
 
-The example uses the latent-action 10k pretrained model and the released post-training dataset.
+The example uses the latent-action 10kh pretrained model and the released post-training dataset.
 
 Default configuration: **1 node × 8 GPUs with ZeRO-3**.
 

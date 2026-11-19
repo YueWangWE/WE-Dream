@@ -10,7 +10,7 @@
 | EgoVerse 360p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_360_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_mecka_bimanual_360_handaction) |
 | EgoVerse 480p | [Latent actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_480_latentaction) | [Hand actions](https://modelscope.ai/datasets/Boqian_Li/egoverse_aria_scale_480_handaction) |
 
-The datasets include latent-action or hand-action labels for pretraining. Action-free training uses the latent datasets' video and language fields. See [latent-action extraction](LATENT_ACTION.md) and the [hand-action format](HAND_ACTION.md) for the label definitions; raw-data conversion and filtering pipelines are not included. EgoWE is not part of the public data release and is not required by the supplied 2k recipes.
+The datasets include latent-action or hand-action labels for pretraining. Action-free training uses the latent datasets' video and language fields. See [latent-action extraction](LATENT_ACTION.md) and the [hand-action format](HAND_ACTION.md) for the label definitions; raw-data conversion and filtering pipelines are not included. EgoWE is not part of the public data release and is not required by the supplied 2kh recipes.
 
 ### Download and unpack commands
 
@@ -44,9 +44,11 @@ egoverse_aria_scale_480_handaction
 
 The [post-training dataset](https://huggingface.co/datasets/we-dream/g1-post-training-dataset) contains 563 episode segments (5.07 hours), with robot demonstration videos, Parquet files and GEAR metadata. It can be used directly for post-training and recorded-data inference, with no additional conversion.
 
-Accept the access terms on the dataset page, then download:
+Accept the access terms on the dataset page, then log in with a [read token](https://huggingface.co/settings/tokens) from the same account and download:
 
 ```bash
+hf auth login
+
 hf download we-dream/g1-post-training-dataset \
   --repo-type dataset \
   --local-dir data/g1_sonic_lerobot_we-dream-release

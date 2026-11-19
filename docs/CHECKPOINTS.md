@@ -4,9 +4,11 @@ Browse all released models in the [Hugging Face collection](https://huggingface.
 
 ## Download
 
-Accept the access terms on the model page, then download with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli):
+Accept the access terms on each model page, then log in with the [HF CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) using a [read token](https://huggingface.co/settings/tokens) from the same account:
 
 ```bash
+hf auth login
+
 # Post-trained model for inference.
 hf download we-dream/posttrain-g1-latent-10kh \
   --local-dir checkpoints/we-dream-g1-latent-10kh

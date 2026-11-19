@@ -4,7 +4,7 @@ Install the [training environment](../README.md#installation), then prepare the 
 
 The three recipes initialize from Wan2.1 and use approximately 2,000 hours of data.
 
-> The released 5k and 10k latent-action models also use EgoWE, which is not publicly available.
+> The released 5kh and 10kh latent-action models also use EgoWE, which is not publicly available.
 
 See [model architecture and routed attention](MODEL.md) for the training method.
 
