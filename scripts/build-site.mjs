@@ -120,8 +120,14 @@ async function main() {
     if (await readFile(htmlPath, 'utf8') !== originalHTML) {
       throw new Error('index.html changed during the build. Run again after the edit finishes.');
     }
+    const coverHeader = nextHTML.match(/<header class="site-header"[\s\S]*?<\/header>/)?.[0];
+    const coverHero = nextHTML.match(/<section class="hero"[\s\S]*?<\/section>/)?.[0];
+    const coverFingerprint = coverHeader && coverHero
+      ? createHash('sha256').update(coverHeader).update(coverHero).update(css).digest('hex') : null;
+    const coverFresh = coverFingerprint && siteConfig.socialImage.sourceFingerprint === coverFingerprint;
     if (check) {
-      let fresh = nextHTML === originalHTML;
+      if (!coverFresh) console.error('Sharing cover is stale. Render the current homepage and update its sourceFingerprint in data/site.json.');
+      let fresh = nextHTML === originalHTML && coverFresh;
       for (const { name, bytes } of outputs) {
         const existing = await readFile(join(root, name)).catch(error => {
           if (error.code === 'ENOENT') return null;
@@ -130,7 +136,7 @@ async function main() {
         if (!existing?.equals(bytes)) fresh = false;
       }
       if (!fresh) {
-        console.error('Production bundles or page metadata are stale. Run node scripts/build-site.mjs after source edits finish.');
+        console.error('Production bundles, page metadata, or sharing cover are stale. Complete the build and cover refresh after source edits finish.');
         console.error(`Expected: ${outputs.map(output => output.name).join(', ')}`);
         process.exitCode = 1;
         return;

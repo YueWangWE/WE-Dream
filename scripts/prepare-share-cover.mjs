@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Reuse the current homepage, its stylesheet, and the real video-wall posters.
 // Run after build-site.mjs, then capture the local export at 1600 x 840.
-// This runs only during a release review, never in a visitor's browser.
+// Run after each completed editing pass, never in a visitor's browser.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

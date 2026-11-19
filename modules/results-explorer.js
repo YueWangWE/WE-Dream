@@ -1,6 +1,6 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = value => Number(value).toFixed(1).replace(/\.0$/, '');
-const VISIBLE_STUDIES = ['baselines', 'objective', 'scaling'];
+const VISIBLE_STUDIES = ['baselines', 'objective', 'scaling', 'routing'];
 
 export async function mountResultsExplorer(root) {
   if (!root) return;
@@ -8,7 +8,7 @@ export async function mountResultsExplorer(root) {
   root.innerHTML = '<p class="rx-loading">Loading results…</p>';
   let data;
   try {
-    const response = await fetch('data/results-detail.json?copy=final20261108&v=v38');
+    const response = await fetch('data/results-detail.json?v=20261120-routing');
     if (!response.ok) throw new Error('Results unavailable');
     data = await response.json();
   } catch {
@@ -22,6 +22,7 @@ export async function mountResultsExplorer(root) {
   const abort = new AbortController(), { signal } = abort;
   let study = 'baselines', level = 'id', metric = 'sr', task = 'overall';
   let chartKind = '', lineFrame = 0, lineValues = null, destroyed = false;
+  let previewRoute = null, pinnedRoute = null;
   const getStudy = () => studies.find(s => s.key === study);
   const getLevel = () => data.levels.find(l => l.key === level);
   const records = () => {
@@ -40,7 +41,8 @@ export async function mountResultsExplorer(root) {
     <div class="rx-level-cards" role="group" aria-label="Choose an evaluation setting">${data.levels.map(l => `<button type="button" class="rx-level-card" data-level="${l.key}" aria-pressed="false"><span class="rx-level-code">${esc(l.short)}</span><span class="rx-level-name">${esc(l.label)}</span><strong><span class="rx-level-value"></span><small>%</small></strong></button>`).join('')}</div>
     <div class="rx-toolbar"><div class="rx-chart-label"><span></span><button type="button" class="rx-reset" hidden>Overall ↗</button></div></div>
     <div class="rx-chart"></div>
-    <details class="rx-per-task"><summary>Per-task results</summary><div class="rx-table-wrap" tabindex="0" role="region" aria-label="Per-task results; scroll horizontally for more tasks"></div><div class="rx-task-detail" aria-live="polite" hidden></div></details>
+    <section class="rx-deployment" aria-labelledby="rx-deployment-title" hidden></section>
+    <details class="rx-per-task"><summary><span class="rx-per-task-label"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg>Per-task results</span><span class="rx-per-task-toggle" aria-hidden="true"><span class="rx-per-task-show">Show</span><span class="rx-per-task-hide">Hide</span></span></summary><div class="rx-table-wrap" tabindex="0" role="region" aria-label="Per-task results; scroll horizontally for more tasks"></div><div class="rx-task-detail" aria-live="polite" hidden></div></details>
     <div class="rx-foot"><p class="rx-definition"></p></div>`;
   const chart = root.querySelector('.rx-chart');
   const table = root.querySelector('.rx-table-wrap');
@@ -126,6 +128,61 @@ export async function mountResultsExplorer(root) {
     lineFrame = requestAnimationFrame(step);
   }
 
+  function syncRouteInspection() {
+    const active = previewRoute || pinnedRoute;
+    chart.querySelectorAll('.rx-route-row').forEach(row => {
+      row.dataset.inspected = String(row.dataset.routeKey === active);
+      row.setAttribute('aria-pressed', String(row.dataset.routeKey === pinnedRoute));
+    });
+  }
+
+  function renderRouting() {
+    cancelAnimationFrame(lineFrame); lineValues = null; barNodes.clear();
+    const groups = [
+      { key: 'action-only', mode: 'Action-only inference', fixed: 'wan-fixed-action', mixed: 'wan-base', p: '0' },
+      { key: 'joint', mode: 'Joint inference', fixed: 'wan-fixed-joint', mixed: 'wan-mixed-joint', p: '1' },
+    ];
+    if (chartKind !== 'routing') {
+      chartKind = 'routing';
+      chart.innerHTML = `<div class="rx-route-grid">${groups.map(g => `<section class="rx-route-card" data-mode="${g.key}">
+        <div class="rx-route-heading"><h4>${g.mode}</h4><span class="rx-route-gain"></span></div>
+        <p class="rx-route-caption"></p>
+        ${[{ key: g.fixed, label: 'Fixed', p: g.p }, { key: g.mixed, label: 'Mixed', p: '0.5' }].map((r,i) => `<button type="button" class="rx-route-row${i ? ' is-mixed' : ''}" data-route-key="${r.key}" aria-pressed="false" aria-describedby="rx-tip-${r.key}">
+          <span class="rx-route-label">${r.label}<small>p = ${r.p}</small></span>
+          <span class="rx-route-track" aria-hidden="true"><span style="width:0%"></span></span>
+          <strong></strong><span class="rx-route-tip" id="rx-tip-${r.key}" role="tooltip"></span>
+        </button>`).join('')}
+        <div class="rx-route-scale" aria-hidden="true"><span>0</span><span>100%</span></div>
+      </section>`).join('')}</div><p class="rx-route-note">Both mixed-routing rows use the same checkpoint. In these robot evaluations, action-only uses RTC; joint does not.</p>`;
+      // Establish the starting widths once; subsequent metric changes reuse the bars.
+      void chart.offsetWidth;
+    }
+    const metricLabel = data.metrics[metric].label.toLowerCase();
+    groups.forEach(g => {
+      const card = chart.querySelector(`[data-mode="${g.key}"]`);
+      const fixed = valueFor(lookup.get(`${g.fixed}:id`)), mixed = valueFor(lookup.get(`${g.mixed}:id`));
+      const gain = mixed - fixed;
+      card.querySelector('.rx-route-gain').innerHTML = `${gain > 0 ? '+' : ''}${pct(gain)} <small>pp</small>`;
+      card.querySelector('.rx-route-caption').textContent = `Mixed vs. fixed training · ${metricLabel}`;
+      [{ key: g.fixed, label: 'Fixed', p: g.p }, { key: g.mixed, label: 'Mixed', p: '0.5' }].forEach(r => {
+        const record = lookup.get(`${r.key}:id`), value = valueFor(record);
+        const values = task === 'overall' ? record.overall : record.tasks[task];
+        const taskLabel = task === 'overall' ? 'Overall' : getLevel().tasks.find(t => t.key === task).label;
+        const row = card.querySelector(`[data-route-key="${r.key}"]`);
+        row.querySelector('.rx-route-track>span').style.width = `${value}%`;
+        row.querySelector('strong').innerHTML = `${pct(value)}<small>%</small>`;
+        row.setAttribute('aria-label', `${g.mode}, ${r.label.toLowerCase()} training, p = ${r.p}: ${pct(value)} percent ${metricLabel}. Pin score details.`);
+        row.querySelector('.rx-route-tip').innerHTML = `<span class="rx-tip-title">${esc(taskLabel)} · ${values.n} trials</span><span class="rx-tip-scores"><span><b>${pct(values.sr)}<small>%</small></b><span>Success rate</span></span><span><b>${pct(values.progress)}<small>%</small></b><span>Task progress</span></span></span>`;
+      });
+    });
+    syncRouteInspection();
+    const dep = data.deployment, deployment = root.querySelector('.rx-deployment');
+    if (!deployment.hasChildNodes()) {
+      deployment.innerHTML = `<div class="rx-deployment-intro"><div><span class="rx-eyebrow">Inference latency</span><h4 id="rx-deployment-title">Action-only is ${pct(dep.speedup)}× faster</h4><p>${esc(dep.gpu)}</p></div><div class="rx-stream"><strong>${dep.actionExecutionHz}<small> Hz</small></strong><span>continuous action stream<br>with real-time chunking</span></div></div>
+        <div class="rx-latency-bars" role="group" aria-label="Mean server-side latency; lower is better">${[{label:'Joint', value:dep.jointLatencyMs},{label:'Action-only',value:dep.actionOnlyLatencyMs}].map((r,i)=>`<div class="rx-latency-row${i?' is-action-only':''}" tabindex="0" role="img" aria-label="${r.label}: ${r.value} milliseconds"><span>${r.label}</span><span class="rx-latency-track" aria-hidden="true"><span style="width:${r.value/dep.jointLatencyMs*100}%"></span></span><strong>${r.value}<small> ms</small></strong></div>`).join('')}</div>`;
+    }
+  }
+
   function renderTable(list) {
     const tasks = getLevel().tasks;
     table.innerHTML = `<table><thead><tr><th scope="col">Model</th>${tasks.map(t => `<th scope="col">${esc(t.label)}${level === 'l1' ? `<small>${esc(t.group)}</small>` : ''}</th>`).join('')}<th scope="col">Overall</th></tr></thead><tbody>${list.map(r => `<tr class="${methods[r.method].ours ? 'is-ours' : ''}"><th scope="row">${esc(labelFor(r))}</th>${tasks.map(t => {
@@ -142,10 +199,15 @@ export async function mountResultsExplorer(root) {
   }
 
   function render(rebuildTable = true) {
-    const s = getStudy(), l = getLevel(), list = records();
+    const s = getStudy();
+    previewRoute = null; pinnedRoute = null;
+    if (!s.levels.includes(level)) { level = s.levels[0]; task = 'overall'; }
+    const l = getLevel(), list = records(), isRouting = study === 'routing';
+    root.querySelector('.rx-level-cards').hidden = isRouting;
+    root.querySelector('.rx-deployment').hidden = !isRouting;
     root.dataset.level = level; root.dataset.study = study;
     const summaryKey = study === 'objective' ? 'latent-2k' : 'we-dream-10k';
-    root.querySelector('.rx-summary-model').textContent = methods[summaryKey].label;
+    root.querySelector('.rx-summary-model').textContent = isRouting ? 'ID ablation · 90 trials per configuration' : methods[summaryKey].label;
     root.querySelectorAll('.rx-level-card').forEach(b => {
       const result = lookup.get(`${summaryKey}:${b.dataset.level}`).overall[metric];
       b.querySelector('.rx-level-value').textContent = pct(result);
@@ -158,7 +220,7 @@ export async function mountResultsExplorer(root) {
     root.querySelector('.rx-heading p').textContent = s.description;
     root.querySelector('.rx-chart-label > span').textContent = task === 'overall' ? l.label : l.tasks.find(t => t.key === task).label;
     root.querySelector('.rx-reset').hidden = task === 'overall';
-    if (study === 'scaling') renderScaling(list); else renderBars(list);
+    if (isRouting) renderRouting(); else if (study === 'scaling') renderScaling(list); else renderBars(list);
     if (rebuildTable) renderTable(list);
     const definition = metric === 'sr' ? 'Success rate measures fully completed trials.' : 'Task progress is the average fraction of task stages completed.';
     const unit = level === 'l1' ? 'condition' : level === 'l2' ? 'task composition' : 'task';
@@ -176,6 +238,40 @@ export async function mountResultsExplorer(root) {
     task = cell.dataset.task; render(false);
     table.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === cell)));
     showTaskDetail(lookup.get(`${cell.dataset.method}:${level}`));
+  }, { signal });
+  const routeRow = target => target instanceof Element ? target.closest('.rx-route-row') : null;
+  chart.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const row = routeRow(event.target);
+    if (!row || row.contains(event.relatedTarget)) return;
+    previewRoute = row.dataset.routeKey; syncRouteInspection();
+  }, { signal });
+  chart.addEventListener('pointerout', event => {
+    const row = routeRow(event.target);
+    if (!row || row.contains(event.relatedTarget)) return;
+    previewRoute = null; syncRouteInspection();
+  }, { signal });
+  chart.addEventListener('focusin', event => {
+    const row = routeRow(event.target);
+    if (row) { previewRoute = row.dataset.routeKey; syncRouteInspection(); }
+  }, { signal });
+  chart.addEventListener('focusout', event => {
+    if (routeRow(event.target)) { previewRoute = null; syncRouteInspection(); }
+  }, { signal });
+  chart.addEventListener('click', event => {
+    const row = routeRow(event.target); if (!row) return;
+    pinnedRoute = pinnedRoute === row.dataset.routeKey ? null : row.dataset.routeKey;
+    previewRoute = null; syncRouteInspection();
+  }, { signal });
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && (previewRoute || pinnedRoute)) {
+      previewRoute = null; pinnedRoute = null; syncRouteInspection();
+    }
+  }, { signal });
+  document.addEventListener('pointerdown', event => {
+    if ((previewRoute || pinnedRoute) && !chart.contains(routeRow(event.target))) {
+      previewRoute = null; pinnedRoute = null; syncRouteInspection();
+    }
   }, { signal });
   let lastWidth = 0;
   const resize = new ResizeObserver(() => {

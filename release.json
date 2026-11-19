@@ -1,7 +1,6 @@
 {
-  "version": 65,
-  "published_date": "2026-10-26",
-  "release": "remove-paper-link-destinations",
+  "version": 66,
+  "release": "routing-results-and-site-refresh",
   "full_demonstrations": 57,
   "skill_excerpts": 6,
   "full_video_resolution": "1920x1080",
@@ -14,7 +13,6 @@
   "patch": 0,
   "document_cache_version": "v38",
   "dataset_local_delivery": 17,
-  "review": "v65",
   "streaming_representations": 57,
   "streaming_video_encoding": "40 wall HLS encodes at 1920x1080, 24fps, CRF29 with a 0.5-second first fragment; 17 other HLS representations unchanged",
   "delivery": "Selected wall preview restarts at zero after the camera settles, then hands off continuously to 1080p",
@@ -45,12 +43,10 @@
   "wall_startup_cache_lookup": "Relative HLS fragment URLs resolve against document base for exact cache lookup; original request callbacks and query strings preserved",
   "method_presentation": "WAM-grounded overview and technical headings: latent-action pretraining, multi-task whole-body adaptation, mixed routed attention, and real-time action-only deployment. Paper-verified explanatory prose.",
   "method_deployment_video": "Native1920x1080 source,29.97fps,spatial anti-alias prefilter for small-window rendering; primary demonstrations unchanged",
-  "method_motion_studies": "method-motion-options.html",
   "hero_atlas_integrity": "Regenerated60978bytefirst-frameWebP;sourceandpackagedshellmustmatchactualposters;URL-awarecacheversioningpreservesinlinebytes",
-  "frozen_motion_studies": "frozen-motion-options.html",
-  "dataset_presentation": "Simplified data copy and controls; robot task durations and 4.02-hour total from paper Table IX; original media snapshot retained as provenance.",
+  "dataset_presentation": "Human pretraining data and 5.07 hours of robot demonstrations across nine task families.",
   "dataset_robot_media": {
-    "curation": "Clothes episode301 with explicit user-approved carpet exception for bimanual action; rubbish episode508 with complete object release; sweep episode495 with brown brush and complete tool pickup-to-finish sequence. Other six episodes unchanged.",
+    "curation": "Nine G1 head-camera demonstrations with complete task executions.",
     "native_resolution": "672x384",
     "fps": 30,
     "bytes": 9243828,
@@ -73,10 +69,9 @@
     "Organize medicine"
   ],
   "skill_preview_playback": "One video element and buffer per skill across small and enlarged frames. Native reparent pause resumes only while requested. Explicit pause control retained; opening click cannot toggle pause after hover enlargement.",
-  "results_presentation": "Real-world performance. Experiment-first hierarchy; no circular level selectors. Darker explanatory text and translucent gradient bars, with mint-blue-purple ours fill. Comparison wording uses other WAMs and VLAs. DiT4DiT remains WAM per paper and user confirmation. Fixed descending ID success order, numerical results and 10-trial descriptions unchanged. No Results Paper links or routed/efficiency studies.",
+  "results_presentation": "Policy comparison, pretraining objective, data scaling, and routing with inference latency. Routing comparisons include both inference modes; server-side latency uses otherwise identical settings.",
   "results_selection": "Selected ID/L1/L2 card has a category-colored gradient underline: 60% width up to 160px, 2px high, inset 8px above the bottom (6px on phones). Bars have subtle 6px corners (5px on phones); translucent gradients retained. No circular selectors.",
   "long_horizon_presentation": "Complete section heading, concise training-context subtitle, shared frosted Long-horizon badge; redundant helpers removed; task and chapter navigation preserved.",
-  "prompt_review": "All 57 demos reviewed with sampled frames. Nine prompt edits: three recovered source prompts, one user-approved brown-shoe adaptation, two white-cat toy corrections, medicine sequence, and white brush. No provisional prompts or visible Draft labels remain. L1 task label is Pillows. L2 first prompt uses yellow trousers per user request; 55 source-matched and two approved source adaptations, with zero provisional prompts. Source matching is distinct from runtime-log verification.",
-  "paper_footer": "08 / PAPER, one full-title paper card and one arrow; repeated labels and footer slogan removed. Credits disclosure removed per user request.",
-  "paper_links": "Paper anchors retain their original visible markup, classes and styling; href/target/rel removed, marked aria-disabled. Includes desktop nav, mobile nav, hero, footer card, and noscript fallback."
+  "citation": "arXiv link and BibTeX will be added at paper release.",
+  "demo_prompt_provenance": "Of the 57 demo captions, 55 match source prompts and two are adapted to the displayed objects. Source-prompt matching does not verify runtime instruction logs."
 }

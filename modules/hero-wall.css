@@ -14,11 +14,11 @@
 .hero-shade{position:absolute;inset:0;background:radial-gradient(ellipse 85% 62% at 50% 49%,rgba(250,251,253,.92),rgba(250,251,253,.76) 46%,transparent 100%),linear-gradient(135deg,rgba(234,243,255,.59),rgba(255,255,255,.48) 40%,rgba(242,235,255,.59));z-index:-1;pointer-events:none;transition:opacity .7s}
 .hero-content{text-align:center;padding:96px 28px 92px;width:min(1840px,96%);max-width:1840px;transition:opacity .5s,transform .8s;pointer-events:none;text-shadow:0 2px 26px rgba(255,255,255,.8)}
 .hero-content a,.hero-content button{pointer-events:auto}
-.hero h1{font-family:Nunito,var(--sans);font-weight:800;letter-spacing:-.025em;font-size:clamp(90px,11.2vw,180px);line-height:1.08;margin:0 0 20px;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 3px 18px #ffffffa6)}
+.hero h1{font-family:Nunito,var(--sans);font-weight:800;letter-spacing:-.025em;font-size:clamp(90px,9vw,142px);line-height:1.08;margin:0 0 20px;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 3px 18px #ffffffa6)}
 .hero-brand-we,.hero-brand-dream{display:inline-block;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 .hero-brand-we{background-image:linear-gradient(105deg,#6486bd,#8b80bb)}
 .hero-brand-dream{background-image:linear-gradient(105deg,#8b80bb,#bf87a7);font-style:italic;padding-right:.05em}
-.hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(28px,3.2vw,48px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.28;margin:0}
+.hero-paper-title,.hero-subtitle{font-family:var(--sans);font-size:clamp(28px,2.55vw,40px);font-weight:500;font-style:normal;letter-spacing:-.02em;color:#304b66;line-height:1.28;margin:0}
 .hero-paper-title{margin-bottom:3px}
 .hero-actions{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;width:fit-content;max-width:100%;margin:27px auto 0;flex-wrap:nowrap}
 /* Independent glass buttons, with the wall kept in the same resource row. */
@@ -96,38 +96,37 @@
 .wall-focus-arrow:disabled{opacity:.3;cursor:default;box-shadow:none}
 @media(prefers-reduced-motion:reduce){.wall-focus-moving .wall-camera,.wall-focus-arrow{transition:none}}
 
-/* Authorship stays readable on the opening wall without competing with the title. */
-.hero-authorship{margin:24px auto 0;max-width:1000px;color:#292c43;--mark-coin:#526b80;--mark-lead:#526b80;--mark-equal:#526b80;--mark-corresponding:#526b80}
-.author-list{display:flex;justify-content:center;flex-wrap:wrap;gap:5px 18px;list-style:none;padding:0;margin:0 auto;max-width:1000px;font-size:18px;line-height:1.4;text-wrap:balance}
-.author-list::before{content:"";flex-basis:100%;height:0;order:1}
-.author-list li:nth-child(n+7){order:2}
-.author-list li{display:inline-flex;align-items:baseline;white-space:nowrap;gap:1px}
-.author-name{font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:0}
+/* Consistent names, distinct role marks, and three balanced author rows. */
+.hero-authorship{margin:26px auto 0;max-width:1120px;color:#292c43;--author-meta-color:#455d72;--mark-coin:#333333;--mark-lead:#333333;--mark-equal:#333333;--mark-corresponding:#333333}
+.author-list{display:flex;justify-content:center;flex-wrap:wrap;gap:5px 22px;list-style:none;padding:0;margin:0 auto;max-width:1120px;font-size:22px;line-height:1.45;text-wrap:balance}
+.author-list::before,.author-list::after{content:"";flex-basis:100%;height:0}
+.author-list::before{order:1}.author-list::after{order:3}
+.author-list li:nth-child(n+4){order:2}.author-list li:nth-child(n+9){order:4}
+.author-list li{display:inline-flex;align-items:baseline;white-space:nowrap;gap:3px}
+.author-name{font-family:Georgia,"Times New Roman",serif;font-weight:700;letter-spacing:-.015em}
 a.author-name{color:inherit;border-radius:2px;text-decoration-line:underline;text-decoration-color:transparent;text-decoration-thickness:1.5px;text-underline-offset:4px;transition:color .18s,text-decoration-color .18s}
 a.author-name:hover,a.author-name:focus-visible{color:#69559b;text-decoration-color:currentColor}
 a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
-.author-list sup{display:inline-flex;align-items:baseline;align-self:flex-start;gap:1px;margin-top:-1px;font-size:14px;line-height:1.4}
-.author-affil-index{color:#526b80;font-weight:400}
-.author-mark{display:inline-flex;align-items:baseline;justify-content:center;font-family:Georgia,"Times New Roman",serif;font-size:inherit;font-weight:400;line-height:inherit;text-shadow:none}
+.author-list sup{display:inline-flex;align-items:center;align-self:flex-start;gap:3px;margin-top:0;font-size:15px;line-height:1.3}
+.author-affil-index{color:#526b80;font-weight:400;font-size:.86em;margin-right:1px}
+.author-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;width:1em;height:1em;font-family:Georgia,"Times New Roman",serif;font-size:18px;font-weight:600;line-height:1;text-shadow:none}
+.author-mark svg{display:block;width:100%;height:100%;overflow:visible}
 .mark-coin{color:var(--mark-coin)}.mark-lead{color:var(--mark-lead)}.mark-equal{color:var(--mark-equal)}.mark-corresponding{color:var(--mark-corresponding)}
-.author-affiliations{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 20px;margin-top:13px;font-size:14px;line-height:1.5;color:#51677a;font-weight:400}
+.author-affiliations{display:flex;justify-content:center;flex-wrap:wrap;gap:5px 22px;margin-top:17px;font-size:16px;line-height:1.5;color:var(--author-meta-color);font-weight:450}
 .author-affiliations sup{font-size:12.5px;margin-right:2px}
-.author-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 16px;margin:8px auto 0;font-size:12px;line-height:1.5;color:#4e6075;font-weight:400}
-.author-legend>span{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}
-.author-legend .author-mark{flex:none;font-size:16px;line-height:1}
-.author-legend .legend-coin{color:var(--mark-coin)}
-.author-legend .legend-lead{color:var(--mark-lead)}
-.author-legend .legend-equal{color:var(--mark-equal)}
-.author-legend .legend-corresponding{color:var(--mark-corresponding)}
+.author-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:7px 20px;margin:12px auto 0;font-size:15px;line-height:1.5;color:var(--author-meta-color);font-weight:500}
+.author-legend>span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.author-legend .author-mark{font-size:18px;color:inherit}
 @media(max-width:760px){
- .hero-authorship{margin-top:22px;max-width:540px}
- .author-list{font-size:16px;gap:7px 12px;max-width:540px}
- .author-list::before{display:none}
+ .hero-authorship{margin-top:24px;max-width:540px}
+ .author-list{font-size:17px;gap:9px 14px;max-width:540px}
+ .author-list::before,.author-list::after{display:none}
  .author-list li:nth-child(n){order:0}
- .author-list sup{font-size:12.5px;gap:1px}
- .author-affiliations{font-size:13px;gap:4px 14px;margin-top:12px}
- .author-legend{font-size:11px;gap:5px 12px;max-width:440px;margin-top:8px}
- .hero-actions{margin-top:25px}
+ .author-list sup{font-size:12px;gap:2px}
+ .author-mark,.author-legend .author-mark{font-size:15px}
+ .author-affiliations{font-size:14px;gap:5px 14px;margin-top:18px}
+ .author-legend{font-size:12.5px;gap:7px 14px;max-width:460px;margin-top:12px}
+ .hero-actions{margin-top:26px}
 }
 
 /* Keep all five on desktop; narrow screens retain Explore beside Datasets. */
@@ -141,11 +140,11 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
 @media(min-width:761px) and (max-width:1000px){.site-header nav{gap:18px;padding-inline:16px}}
 
 /* Let compact author rows wrap naturally on narrower tablet screens. */
-@media(min-width:761px) and (max-width:960px){.author-list{font-size:16.5px;column-gap:14px}.author-list::before{display:none}.author-list li:nth-child(n){order:0}.author-legend{column-gap:13px}}
+@media(min-width:761px) and (max-width:1100px){.author-list{font-size:20px;column-gap:18px}.author-list::after{display:none}.author-list li:nth-child(n+4){order:2}.author-legend{column-gap:16px;font-size:14px}}
 
 /* A concise summary stays with the opening project overview. */
 .hero-tldr{max-width:1240px;margin:22px auto 0;color:#38536d;font-size:16px;line-height:1.65;text-wrap:pretty}
 .hero-tldr strong{font-size:13px;font-weight:750;letter-spacing:.065em;color:#5c5684;margin-right:7px;white-space:nowrap}
-/* Shift the entire overview lower while keeping its summary in the same flow. */
-@media(min-width:761px){.hero{height:auto;min-height:max(860px,100svh);max-height:none}.hero-content{padding-top:clamp(160px,24svh,280px);padding-bottom:64px}}
+/* Keep the full overview clear of the navigation without excess top padding. */
+@media(min-width:761px){.hero{height:auto;min-height:max(840px,100svh);max-height:none}.hero-content{padding-top:110px;padding-bottom:72px}}
 @media(max-width:760px){.hero-tldr{font-size:15px;line-height:1.65;margin-top:23px;text-align:left;max-width:480px}.hero-tldr strong{font-size:12px}.hero-content{padding-bottom:52px}}

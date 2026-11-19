@@ -27,8 +27,8 @@ export const METHOD_PARTS = [
   {
     "key": "deploy",
     "label": "Action-only deployment",
-    "title": "Real-time deployment of the 16B policy.",
-    "caption": "Action-only inference omits future-video denoising while retaining observed visual context, the instruction and robot state. We combine it with inference acceleration, FP8 quantization and real-time chunking to deploy the 16B policy on a single RTX 5090. The model predicts 24-action chunks and replans every 12 actions, running prediction alongside execution and using soft guidance for smooth handovers. The resulting continuous 30 Hz command stream drives the hands and neck directly and the body through SONIC."
+    "title": "Real-time deployment of the 16B-parameter policy.",
+    "caption": "Action-only inference omits future-video denoising while retaining observed visual context, the instruction and robot state. We combine it with inference acceleration, FP8 quantization and real-time chunking to deploy the 16B-parameter policy on a single RTX 5090. The model predicts 24-action chunks and replans every 12 actions, running prediction alongside execution and using soft guidance for smooth handovers. The resulting continuous 30 Hz command stream drives the hands and neck directly and the body through SONIC."
   }
 ];
 
@@ -237,7 +237,7 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     const center = model.x + model.w / 2;
     const inputY = mobile ? 1245 : 122, inputH = mobile ? 56 : 42;
     const input = box(g, 'training-input', model.x, inputY, model.w, inputH, 'Visual context · Instruction · State', '', { fill: '#f7f9fc', stroke: '#d2deeb' });
-    element('title', {}, input).textContent = 'Conditioning: observed visual history, a language instruction, and state. Human pretraining uses a zero state placeholder; robot post-training uses 45D proprioception. Text and reference-image features enter cross-attention.';
+    element('title', {}, input).textContent = 'Conditioning: observed visual history, a language instruction, and state. Human pretraining uses a 1D dummy state; robot post-training uses 45D proprioception. Text and reference-image features enter cross-attention.';
     wire(g, `M${center} ${inputY + inputH + 2} V${model.y - 3}`, 2, { id: 'inputs-to-model' });
     const core = element('g', { 'data-node': 'core' }, g);
     rect(core, model.x + 3, model.y + 5, model.w, model.h, { fill: '#b8c7df', 'fill-opacity': '.13', stroke: 'none', rx: 21 });
