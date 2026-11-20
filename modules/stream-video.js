@@ -35,7 +35,8 @@ function complete(video) {
  * speculation never starts that budget. Zero preserves the default policy.
  * loadHls is an injectable loader for deterministic lifecycle tests.
  */
-export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay = () => true, loadHls = loadLibrary, warmTimeout = 12000, startupTimeout = 0 } = {}) {
+export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay = () => true, loadHls = loadLibrary, warmTimeout = 12000, startupTimeout = 0, playbackOptions = {} } = {}) {
+  const playback = { ...PLAY_BUFFER, ...playbackOptions };
   let destroyed = false, requested = false, intent = 'idle', mode = hlsSrc ? 'pending' : 'native';
   let state = 'idle', reason = hlsSrc ? '' : 'no-playlist', hls = null, initializing = null;
   let manifestReady = false, loading = false, nativeResume = null;
@@ -119,7 +120,7 @@ export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay
     const warming = intent === 'warming';
     // A tiny speculative target prevents hls.js's internal FRAG_BUFFERED
     // handler from scheduling fragment two before our listener can stopLoad.
-    Object.assign(hls.config, warming ? { ...PLAY_BUFFER, maxBufferLength: .05, maxMaxBufferLength: .05 } : PLAY_BUFFER);
+    Object.assign(hls.config, warming ? { ...playback, maxBufferLength: .05, maxMaxBufferLength: .05 } : playback);
     if (!loading || seek) {
       loading = true;
       hls.startLoad(position(video));
@@ -142,8 +143,9 @@ export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay
         const base = new URL(hlsSrc, document.baseURI);
         const bootstrap = streamBootstrap ? {
           [base.href]: { text: streamBootstrap.master },
-          [new URL('480.m3u8', base).href]: { text: streamBootstrap.preview },
-          [new URL('480.mp4', base).href]: { init: streamBootstrap.init, initEnd: streamBootstrap.initEnd },
+          [new URL(streamBootstrap.previewPlaylist || '480.m3u8', base).href]: { text: streamBootstrap.preview },
+          [new URL(streamBootstrap.previewFile || '480.mp4', base).href]: { init: streamBootstrap.init, initEnd: streamBootstrap.initEnd },
+          ...Object.fromEntries(Object.entries(streamBootstrap.resources || {}).map(([path, entry]) => [new URL(path, base).href, entry])),
         } : null;
         const bootstrapLoader = createStreamBootstrapLoader(Hls, bootstrap);
         const retryPolicy = streamBootstrap ? { fragLoadPolicy: { default: {
@@ -151,7 +153,7 @@ export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay
           timeoutRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 1000 },
           errorRetry: { maxNumRetry: 2, retryDelayMs: 500, maxRetryDelayMs: 1500 },
         } } } : {};
-        const instance = new Hls({ ...PLAY_BUFFER, ...retryPolicy, autoStartLoad: false, backBufferLength: 6, lowLatencyMode: false, startLevel: 0, capLevelToPlayerSize: true, testBandwidth: false, ...(bootstrapLoader ? { loader: bootstrapLoader } : {}) });
+        const instance = new Hls({ backBufferLength: 6, ...playback, ...retryPolicy, autoStartLoad: false, lowLatencyMode: false, startLevel: 0, capLevelToPlayerSize: true, testBandwidth: false, ...(bootstrapLoader ? { loader: bootstrapLoader } : {}) });
         hls = instance; mode = 'hls'; status('loading-manifest');
         let initialQualityReady = !streamBootstrap;
         const current = () => !destroyed && hls === instance;
@@ -166,6 +168,8 @@ export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay
         });
         instance.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
           if (!current() || data?.frag?.sn === 'initSegment') return;
+          video.dispatchEvent(new Event('streambuffer'));
+          if (!current()) return;
           if (intent === 'playing') {
             if (!initialQualityReady) {
               const at = position(video), ranges = video.buffered;

@@ -1,6 +1,7 @@
 // Loose overlapping cards show the reviewed skill excerpts. Full task demos
 // stay in the main gallery; every card retains its original skill provenance.
 import { videoFullyBuffered } from './video-warm.js?v=v38';
+import { createStreamVideo } from './stream-video.js?v=v38';
 
 let skillMixSerial = 0;
 const clock = seconds => `${Math.floor((seconds || 0) / 60)}:${String(Math.floor((seconds || 0) % 60)).padStart(2, '0')}`;
@@ -32,13 +33,20 @@ export function createSkillPlayback(video, wanted, changed = () => {}) {
   // pause clears that intent before pause() is called.
   video.addEventListener('pause', () => { changed(); if (allowed()) sync(); }, { signal });
   for (const event of ['waiting', 'error']) video.addEventListener(event, changed, { signal });
-  for (const event of ['loadeddata', 'canplay']) video.addEventListener(event, sync, { signal });
+  for (const event of ['loadeddata', 'canplay', 'streamfallback']) video.addEventListener(event, sync, { signal });
   return { sync, destroy() { destroyed = true; abort.abort(); video.pause(); } };
 }
 
 // Visibility owns network suspension separately from play/pause or hover intent.
 // A partially downloaded offscreen excerpt should not compete with the main demo.
-export function createSkillMediaVisibility(video, source) {
+export function createSkillMediaVisibility(video, source, stream = null) {
+  if (stream) return {
+    sync(onScreen, selected) {
+      if (onScreen && selected) stream.start();
+      else { video.pause(); stream.stop(); }
+    },
+    destroy() { stream.destroy(); },
+  };
   const abort = new AbortController(), { signal } = abort;
   let resumeAt = 0, resumeRate = 1, restorePending = false;
   function restore() {
@@ -118,7 +126,13 @@ export function createSkillMix(root, chapter, media) {
     frame.style.backgroundImage = `url(${JSON.stringify(playbackPoster)})`;
     frame.style.backgroundSize = 'cover';
     floating.append(largeCard);
-    const mediaVisibility = createSkillMediaVisibility(video, playbackSource);
+    const adaptive = excerpt.adaptive;
+    const stream = adaptive ? createStreamVideo(video, {
+      src: playbackSource, hlsSrc: adaptive.hls_src, streamBootstrap: adaptive.stream_bootstrap,
+      startupTimeout: 5000, canPlay: () => allowed(index),
+      playbackOptions: { maxBufferLength: 2, maxMaxBufferLength: 4, maxBufferSize: 250000, backBufferLength: 2 },
+    }) : null;
+    const mediaVisibility = createSkillMediaVisibility(video, playbackSource, stream);
     const record = { skill, excerpt, label, source, card, frame, video, button, play, largeCard, largeFrame, largePlay, mediaVisibility, controller: null };
     record.controller = createSkillPlayback(video, () => allowed(index), () => { if (!signal.aborted && active === index) updateControls(); });
     card.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse' && floatingMode.matches) select(index); }, { signal });
@@ -128,6 +142,7 @@ export function createSkillMix(root, chapter, media) {
     largePlay.addEventListener('click', toggle, { signal });
     // Keep pause on the explicit control: a click that begins on a thumbnail
     // may finish after pointerenter has moved this video into the large frame.
+    video.addEventListener('playing', () => { if (!video.dataset.firstPlayingAt) video.dataset.firstPlayingAt = performance.now().toFixed(1); }, { signal });
     video.addEventListener('timeupdate', () => { if (active === index) updateControls(); }, { signal });
     video.addEventListener('loadedmetadata', () => { if (active === index) updateControls(); }, { signal });
     return record;
@@ -152,7 +167,7 @@ export function createSkillMix(root, chapter, media) {
       const target = large ? largeFrame : frame;
       if (video.parentNode !== target) target.prepend(video);
       video.setAttribute('aria-label', `${large ? 'Enlarged skill excerpt' : 'Skill excerpt'}: ${label}`);
-      mediaVisibility.sync(visible && !document.hidden, index === active);
+      mediaVisibility.sync(visible && !document.hidden, index === active && allowed(index));
       controller.sync();
     });
     if (showLarge) positionFloating();

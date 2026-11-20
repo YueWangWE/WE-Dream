@@ -1,6 +1,7 @@
 /* Independent SVG duration explorer, inspired by WB-WAM's linked corpus donut.
  * Source, calculation and media provenance: docs/website-research/DATASET_REBUILD_SOURCES.md. */
 import { seekVideo } from './video-seek.js?v=v38';
+import { createStreamVideo } from './stream-video.js?v=v38';
 const instances = new WeakMap();
 let serial = 0;
 const ns = 'http://www.w3.org/2000/svg';
@@ -79,7 +80,7 @@ export async function mountDatasetFilms(root) {
     if (!response.ok) throw new Error('Dataset information could not be loaded.');
     return response.json();
   };
-  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=inline-v1'), read('data/dataset-distribution.json?v=final20261108')]);
+  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=small-adaptive-v1'), read('data/dataset-distribution.json?v=final20261108')]);
   const prefix = `dataset-explorer-${++serial}`, abort = new AbortController();
   const on = (node, type, handler, signal = abort.signal) => node.addEventListener(type, handler, { signal });
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -308,9 +309,21 @@ export async function mountDatasetFilms(root) {
       for (const event of ['loadeddata', 'canplay']) on(tile.video, event, () => finishTileLoad(tile, request), request.abort.signal);
       on(tile.video, 'error', () => failTile(tile, request), request.abort.signal);
       on(tile.video, 'waiting', () => { if (request.playable && wantsPlayback(tile)) armLoadTimeout(tile, request); }, request.abort.signal);
-      for (const event of ['progress', 'canplaythrough', 'durationchange']) on(tile.video, event, () => checkTileBuffer(tile, request), request.abort.signal);
+      for (const event of ['progress', 'canplaythrough', 'durationchange', 'streambuffer']) on(tile.video, event, () => checkTileBuffer(tile, request), request.abort.signal);
       tile.video.preload = 'auto';
-      tile.video.src = (tile.fullResolution ? tile.clip.src : tile.clip.preview?.src) || tile.clip.src; tile.video.load();
+      const adaptive = !tile.fullResolution && tile.clip.adaptive;
+      if (adaptive) {
+        tile.stream = createStreamVideo(tile.video, {
+          src: adaptive.fallback_src, hlsSrc: adaptive.hls_src, streamBootstrap: adaptive.stream_bootstrap,
+          startupTimeout: 6000, canPlay: () => request === tile.loadRequest && eligibleTile(tile) && !document.hidden,
+          // Several small players share the connection. Keep a short buffer and
+          // require spare bandwidth before increasing their resolution.
+          playbackOptions: { maxBufferLength: 2, maxMaxBufferLength: 3, maxBufferSize: 65000, backBufferLength: 2, enableWorker: false, abrBandWidthFactor: .65, abrBandWidthUpFactor: .5 },
+        });
+        tile.stream.start();
+      } else {
+        tile.video.src = (tile.fullResolution ? tile.clip.src : tile.clip.preview?.src) || tile.clip.src; tile.video.load();
+      }
       tile.video.dataset.sourceAssignedAt = performance.now().toFixed(1);
       if (!root.dataset.firstSourceAssignedAt) root.dataset.firstSourceAssignedAt = tile.video.dataset.sourceAssignedAt;
       armLoadTimeout(tile, request);
@@ -326,7 +339,7 @@ export async function mountDatasetFilms(root) {
       if (!request.playable) { failTile(tile, request); return; }
       // A playable native video can stop preloading before its end. It must
       // not hold the startup queue indefinitely. Recover a stalled source once.
-      if (tile.video.readyState < 2 && !tile.video.seeking && wantsPlayback(tile)) {
+      if (tile.video.readyState < 3 && !tile.video.seeking && wantsPlayback(tile)) {
         failTile(tile, request); return;
       }
       tile.loading.hidden = true;
@@ -346,7 +359,7 @@ export async function mountDatasetFilms(root) {
     // need only a short buffered lead before the next visible tile may start.
     const at = tile.video.currentTime || 0;
     for (let i = 0; request.playable && i < ranges.length; i++) {
-      if (ranges.start(i) <= at + .1 && ranges.end(i) - at >= 2) {
+      if (ranges.start(i) <= at + .1 && ranges.end(i) - at >= (tile.stream ? 1 : 2)) {
         if (loadingTiles.delete(tile)) pumpLoads();
         break;
       }
@@ -402,6 +415,7 @@ export async function mountDatasetFilms(root) {
     tile.seekNumber += 1; tile.seekAbort?.abort(); tile.seeking = false;
     if (tile.video.getAttribute('src')) tile.resume ||= { time: Number.isFinite(tile.video.currentTime) ? tile.video.currentTime : 0, rate: tile.video.playbackRate || 1 };
     tile.loadRequest?.abort.abort(); tile.loadRequest = null;
+    tile.stream?.destroy(); tile.stream = null;
     clearTimeout(tile.timer); clearTimeout(tile.retryTimer); tile.retryTimer = null; loadingTiles.delete(tile);
     loadQueue = loadQueue.filter(queued => queued !== tile);
     tile.loaded = false; tile.queued = false; tile.restoring = false;
@@ -409,6 +423,7 @@ export async function mountDatasetFilms(root) {
     if (tile.video.getAttribute('src')) { tile.video.removeAttribute('src'); tile.video.preload = 'none'; tile.video.load(); }
   }
   function suspendTile(tile) {
+    if (tile.stream) { cancelTileRequest(tile); return; }
     if (datasetVideoFullyBuffered(tile.video)) {
       tile.video.pause(); tile.seekNumber += 1; tile.seekAbort?.abort(); tile.seeking = false;
       clearTimeout(tile.timer); loadingTiles.delete(tile); return;
@@ -450,13 +465,13 @@ export async function mountDatasetFilms(root) {
     if (tile.visible && !tile.video.dataset.firstVisibleAt) tile.video.dataset.firstVisibleAt = performance.now().toFixed(1);
   }); syncVisibility(); }, { threshold: [0, .1] });
   function disposeTiles(group) {
-    group.forEach(tile => { tile.abort.abort(); tile.loadRequest?.abort.abort(); tile.seekAbort?.abort(); clearTimeout(tile.timer); clearTimeout(tile.retryTimer); tile.video.pause(); tile.video.removeAttribute('src'); tile.video.load(); });
+    group.forEach(tile => { tile.abort.abort(); tile.loadRequest?.abort.abort(); tile.seekAbort?.abort(); clearTimeout(tile.timer); clearTimeout(tile.retryTimer); tile.stream?.destroy(); tile.stream = null; tile.video.pause(); tile.video.removeAttribute('src'); tile.video.load(); });
   }
   function clearTiles({ cache = false } = {}) {
     playObserver.disconnect();
     clearTimeout(visibleDwellTimer); visibleDwellTimer = null; visibleReady = false;
     loadQueue = []; loadingTiles.clear();
-    const reusable = tile => datasetVideoFullyBuffered(tile.video) && !tile.restoring && !tile.seeking;
+    const reusable = tile => !tile.stream && datasetVideoFullyBuffered(tile.video) && !tile.restoring && !tile.seeking;
     if (cache && tiles.some(reusable)) {
       if (cachedGroup) disposeTiles(cachedGroup.tiles);
       // Keep each completed video even when another tile is still downloading.

@@ -491,7 +491,7 @@ async function boot(){
   const contentData=()=>getJSON('data/content.json?order=v55&v=v38');
   const galleryData=()=>Promise.all([contentData(),getJSON('assets/media/manifest.json?v=adaptive-v1')]).then(([content,media])=>{manifest=media;return content;});
   const chapterData=()=>getJSON('data/chapters.json?v=v38').then(data=>{chapters=data;});
-  const skillData=()=>getJSON('data/skill-media.json?v=inline-v1').then(data=>{skillMedia=data;});
+  const skillData=()=>getJSON('data/skill-media.json?v=small-adaptive-v1').then(data=>{skillMedia=data;});
   const galleryMounts=new Map([
     ['#in-domain',mountNear($('#id-gallery'),()=>galleryData().then(content=>mountGallery($('#id-gallery'),content.groups.id,{label:'In-distribution tasks',badge:'In-distribution',level:'id',single:true})))],
     ['#level-one',mountNear($('#l1-gallery'),()=>galleryData().then(content=>mountGallery($('#l1-gallery'),content.groups.l1,{label:'L1 seen-task generalization',badge:'L1 Generalization',level:'l1'})))],
