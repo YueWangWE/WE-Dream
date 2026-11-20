@@ -90,8 +90,8 @@ export function createWallPlaybackController({ onChange = () => {}, onWarning = 
 
 // First frames play immediately, but a network slot belongs to that native
 // request until the complete loop is buffered or its source is cancelled.
-export function createWallLoadQueue(items, { load, concurrency = 8, onChange = () => {}, onError = () => {} } = {}) {
-  const entries = items.map((item, index) => ({ item, index, state: 'queued' }));
+export function createWallLoadQueue(items, { load, concurrency = 8, retries = 1, retryDelay = 750, onChange = () => {}, onError = () => {} } = {}) {
+  const entries = items.map((item, index) => ({ item, index, state: 'queued', failures: 0, retryTimer: null }));
   let active = false, destroyed = false, loading = 0, eligible = null;
   const snapshot = () => ({ loading, ready: entries.filter(entry => entry.state === 'ready').length, total: entries.length });
   function pump() {
@@ -109,8 +109,20 @@ export function createWallLoadQueue(items, { load, concurrency = 8, onChange = (
         entry.state = 'ready';
       }, error => {
         if (entry.attempt !== attempt) return;
-        entry.state = 'error';
-        if (!destroyed) onError(entry.item, error);
+        entry.failures += 1;
+        if (!destroyed && error?.name !== 'AbortError' && entry.failures <= retries) {
+          // Retry transient native-media failures once, without competing with
+          // the remaining first-pass previews or restarting a hidden wall.
+          entry.state = 'retrying';
+          entry.retryTimer = setTimeout(() => {
+            entry.retryTimer = null;
+            if (destroyed || entry.state !== 'retrying') return;
+            entry.state = 'queued'; pump();
+          }, retryDelay);
+        } else {
+          entry.state = 'error';
+          if (!destroyed) onError(entry.item, error);
+        }
       }).finally(() => {
         if (entry.attempt !== attempt) return;
         entry.attempt = null;
@@ -127,11 +139,12 @@ export function createWallLoadQueue(items, { load, concurrency = 8, onChange = (
       if (index > 0) entries.unshift(...entries.splice(index, 1));
       pump();
     },
-    retry() { for (const entry of entries) if (entry.state === 'error') entry.state = 'queued'; pump(); },
+    retry() { for (const entry of entries) if (entry.state === 'error') { entry.failures = 0; entry.state = 'queued'; } pump(); },
     invalidate(items) {
       const invalid = new Set(items);
       for (const entry of entries) {
         if (!invalid.has(entry.item)) continue;
+        clearTimeout(entry.retryTimer); entry.retryTimer = null;
         const attempt = entry.attempt;
         if (attempt) { entry.attempt = null; loading -= 1; }
         entry.state = 'queued'; attempt?.controller.abort();
@@ -141,7 +154,7 @@ export function createWallLoadQueue(items, { load, concurrency = 8, onChange = (
     snapshot,
     destroy() {
       destroyed = true; active = false;
-      for (const entry of entries) { entry.attempt?.controller.abort(); entry.attempt = null; }
+      for (const entry of entries) { clearTimeout(entry.retryTimer); entry.attempt?.controller.abort(); entry.attempt = null; }
       loading = 0;
     }
   };
@@ -736,6 +749,7 @@ export async function mountHeroWall(root) {
           unit.resuming = false; schedulePlayback();
         }) : Promise.resolve();
         await Promise.all([transfer, restore]);
+        unit.warmResetFailed = false;
       } catch (error) {
         if (!signal.aborted) { unit.warmResetReady = false; unit.warmResetFailed = true; }
         throw error;
