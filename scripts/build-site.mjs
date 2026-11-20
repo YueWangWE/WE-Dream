@@ -128,6 +128,25 @@ async function main() {
     }
     let nextHTML = metadataHTML;
     for (const output of outputs) if (output.kind !== 'chunk') nextHTML = replaceEntry(nextHTML, output.kind, output.name);
+    // The entry's static imports hold the opening wall. Announce them in the
+    // document so they download alongside the entry instead of after it parses.
+    const entryKey = Object.keys(jsMeta.outputs).find(key => resolve(key) === jsPath);
+    const entryChunks = new Set();
+    (function collect(key) {
+      for (const dependency of jsMeta.outputs[key].imports) {
+        if (dependency.kind !== 'import-statement' || entryChunks.has(dependency.path)) continue;
+        entryChunks.add(dependency.path);
+        collect(dependency.path);
+      }
+    })(entryKey);
+    const chunkLinks = [...entryChunks].map(key => relative(jsDirectory, resolve(key)).split('\\').join('/')).sort()
+      .map(name => `  <link rel="modulepreload" href="${name}">\n`).join('');
+    let chunkBlocks = 0;
+    nextHTML = nextHTML.replace(/(  <!-- ENTRY_CHUNKS_START -->\n)[\s\S]*?(  <!-- ENTRY_CHUNKS_END -->)/g, (_, start, end) => {
+      chunkBlocks++;
+      return start + chunkLinks + end;
+    });
+    if (chunkBlocks !== 1) throw new Error(`Expected one ENTRY_CHUNKS block in index.html; found ${chunkBlocks}.`);
     // Avoid overwriting simultaneous page edits while compiling.
     if (await readFile(htmlPath, 'utf8') !== originalHTML) {
       throw new Error('index.html changed during the build. Run again after the edit finishes.');

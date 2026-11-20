@@ -646,8 +646,17 @@ export async function mountHeroWall(root) {
   const back = root.querySelector('#wall-back');
   const focusLabel = root.querySelector('.wall-focus-label');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const inViewport = () => { const box = root.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth; };
-  let paused = reduced.matches, manualPlaybackChoice = false, visible = inViewport(), exploring = false, focused = -1, focusedHd = null, preparedHd = null;
+  // While previews are still downloading, a mostly scrolled-away wall yields
+  // its bandwidth to the section the visitor is now reading. Once every
+  // preview is cached nothing competes, so any visible strip keeps playing.
+  let previewsComplete = () => false;
+  const inViewport = () => {
+    const box = root.getBoundingClientRect();
+    if (!(box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth)) return false;
+    return exploring || previewsComplete() || box.bottom >= innerHeight * .6;
+  };
+  let exploring = false;
+  let paused = reduced.matches, manualPlaybackChoice = false, visible = inViewport(), focused = -1, focusedHd = null, preparedHd = null;
   let networkSuspended = false, resumeFocusedHd = null;
   let cameraMoveRevision = 0, cameraMoving = false, hoverTimer = null;
   let cameraTransition = Promise.resolve(), focusStart = null;
@@ -763,6 +772,7 @@ export async function mountHeroWall(root) {
       root.dataset.wallSourcesAssigned = String(units.filter(({ video }) => video.getAttribute('src')).length);
     }
   });
+  previewsComplete = () => { const state = loadQueue.snapshot(); return state.ready === state.total; };
   // The controls stay fixed while the original wall camera moves as a whole.
   const focusNavigation = document.createElement('div');
   focusNavigation.className = 'wall-focus-navigation'; focusNavigation.hidden = true; focusNavigation.tabIndex = -1;
@@ -1742,6 +1752,16 @@ export async function mountHeroWall(root) {
   // avoids pausing a partially visible hero on delayed intersection delivery.
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting || inViewport(); playback(); }, { threshold: 0 }).observe(root);
   document.addEventListener('visibilitychange', () => { visible = inViewport(); playback(); });
+  // The yield point lies inside the hero, where threshold 0 does not report.
+  let visibilityFrame = 0;
+  window.addEventListener('scroll', () => {
+    if (visibilityFrame) return;
+    visibilityFrame = requestAnimationFrame(() => {
+      visibilityFrame = 0;
+      const next = inViewport();
+      if (next !== visible) { visible = next; playback(); }
+    });
+  }, { passive: true });
   reduced.addEventListener('change', () => {
     if (reduced.matches) finishReveal('reduced-motion');
     if (!manualPlaybackChoice) paused = reduced.matches;
