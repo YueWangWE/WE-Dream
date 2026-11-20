@@ -57,10 +57,27 @@ function cachedResponse(context) {
   } catch { return null; }
 }
 
-export function createStreamBootstrapLoader(Hls) {
+function suppliedResponse(context, entries) {
+  let url;
+  try { url = new URL(context.url, globalThis.document?.baseURI || globalThis.location?.href).href; } catch { return null; }
+  const entry = entries?.[url];
+  if (!entry) return null;
+  if (typeof entry.text === 'string' && context.responseType !== 'arraybuffer'
+      && context.rangeStart == null && context.rangeEnd == null) {
+    return { data: entry.text, bytes: entry.text.length, code: 200 };
+  }
+  if (entry.init && context.responseType === 'arraybuffer' && context.rangeStart === 0
+      && context.rangeEnd === entry.initEnd && (!context.frag || context.frag.sn === 'initSegment')) {
+    const bytes = Uint8Array.from(atob(entry.init), c => c.charCodeAt(0));
+    if (bytes.length === entry.initEnd) return { data: bytes.buffer, bytes: bytes.length, code: 206 };
+  }
+  return null;
+}
+
+export function createStreamBootstrapLoader(Hls, entries = null) {
   const DefaultLoader = Hls.DefaultConfig?.loader;
   if (typeof DefaultLoader !== 'function') return null;
-  if (loaders.has(DefaultLoader)) return loaders.get(DefaultLoader);
+  if (!entries && loaders.has(DefaultLoader)) return loaders.get(DefaultLoader);
   class StreamBootstrapLoader extends DefaultLoader {
     load(context, config, callbacks) {
       // hls.js creates one loader per request. Keep mode changes safe as well
@@ -113,7 +130,7 @@ export function createStreamBootstrapLoader(Hls) {
         pending.done = true;
         callbacks.onSuccess({ url: context.url, data: response.data, code: response.code }, stats, context, null);
       };
-      const response = cachedResponse(context);
+      const response = suppliedResponse(context, entries) || cachedResponse(context);
       if (response) {
         // Async delivery preserves stop/destroy between load and completion.
         queueMicrotask(() => complete(response));
@@ -164,6 +181,6 @@ export function createStreamBootstrapLoader(Hls) {
       super.destroy();
     }
   }
-  loaders.set(DefaultLoader, StreamBootstrapLoader);
+  if (!entries) loaders.set(DefaultLoader, StreamBootstrapLoader);
   return StreamBootstrapLoader;
 }

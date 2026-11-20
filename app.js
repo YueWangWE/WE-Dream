@@ -137,7 +137,7 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
     video.dataset.clipId=item.id;
     const poster=(media.ready||media.poster_ready?media.poster:item.poster)||'';
     let loaded=false,userPaused=false,speed=1,wantPlay=false,seekTicket=0,resumeAt=0;
-    const stream=createStreamVideo(video,{src:media.src,hlsSrc:media.hls_src,canPlay:()=>player.canResume()});
+    const stream=createStreamVideo(video,{src:media.src,hlsSrc:media.hls_src,streamBootstrap:media.stream_bootstrap,startupTimeout:4500,canPlay:()=>player.canResume()});
     const player={item,frame,video,remote,
       isBoundedPreview:()=>stream.isStreaming,
       showPoster(){if(poster&&video.getAttribute('poster')!==poster)video.poster=poster;},
@@ -167,7 +167,7 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
     async function guardedPlay(){if(!player.canResume())return;const ready=await stream.start();if(!ready||!player.canResume())return;video.play().then(()=>{if(!player.canResume())video.pause();}).catch(()=>{});}
     video.addEventListener('streamfallback',()=>{if(player.canResume())guardedPlay();});
     const update=()=>{play.textContent=video.paused?'▶':'Ⅱ';play.setAttribute('aria-label',video.paused?'Play video':'Pause video');};
-    function toggle(){player.load();userPaused=!video.paused;wantPlay=!userPaused;if(wantPlay){playback.requestPlay();guardedPlay();}else{video.pause();stream.stop();}}
+    function toggle(){syncViewportVisibility({resume:false});player.load();userPaused=!video.paused;wantPlay=!userPaused;if(wantPlay){playback.requestPlay();guardedPlay();}else{video.pause();stream.stop();}}
     play.addEventListener('click',toggle);video.addEventListener('click',toggle);
     video.addEventListener('play',()=>{if(!player.canResume())video.pause();update();});video.addEventListener('pause',update);
     video.addEventListener('loadeddata',()=>{
@@ -379,9 +379,28 @@ function mountGallery(root, groups, {label, badge, level, single = false, long =
     const index=e.key==='Home'?0:e.key==='End'?tabs.length-1:(current+(['ArrowRight','ArrowDown'].includes(e.key)?1:-1)+tabs.length)%tabs.length;
     selectGroup(index);tabs[index].focus({preventScroll:true});
   });
-  new IntersectionObserver(([entry])=>{const wasNear=near;near=entry.isIntersecting;if(near&&!visible){warmNeighbors(Math.max(0,deck.getActiveIndex()),{force:true,neighbors:false});}else if(!near&&wasNear&&!visible){warmer.cancel();players.forEach(p=>p.suspend());}},{rootMargin:'450px 0px',threshold:0}).observe(deckHost);
-  new IntersectionObserver(([entry])=>{const wasVisible=visible;visible=entry.isIntersecting;if(wasVisible!==visible)syncGalleryWarmPriority();if(visible){warmNeighbors(Math.max(0,deck.getActiveIndex()));activePlayer?.play();}else{players.forEach(p=>p.pause());if(wasVisible){if(near)warmNeighbors(Math.max(0,deck.getActiveIndex()),{force:true,neighbors:false});else{warmer.cancel();players.forEach(p=>p.suspend());}}}},{threshold:.15}).observe(deckHost);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){warmer.cancel();players.forEach(p=>{p.pause();p.suspend();});}else{syncGalleryWarmPriority();if(visible)warmNeighbors(Math.max(0,deck.getActiveIndex()));if(visible)activePlayer?.play();}});
+  new IntersectionObserver(entries=>{const entry=entries[entries.length-1];const wasNear=near;near=entry.isIntersecting;if(near&&!visible){warmNeighbors(Math.max(0,deck.getActiveIndex()),{force:true,neighbors:false});}else if(!near&&wasNear&&!visible){warmer.cancel();players.forEach(p=>p.suspend());}},{rootMargin:'450px 0px',threshold:0}).observe(deckHost);
+  // Layout changes during section mounting/anchor scrolling can leave an
+  // observer notification behind the actual viewport. Reconcile from current
+  // geometry, including explicit play, instead of retaining a stale stop flag.
+  function syncViewportVisibility({resume=true}={}) {
+    const box=deckHost.getBoundingClientRect();
+    const overlap=Math.max(0,Math.min(box.bottom,innerHeight)-Math.max(box.top,0));
+    const next=box.width>0&&box.height>0&&box.right>0&&box.left<innerWidth&&overlap>=Math.min(box.height,innerHeight)*.15;
+    const changed=visible!==next;visible=next;
+    if(mediaDebug)root.dataset.viewportVisible=String(visible);
+    if(!changed)return;
+    syncGalleryWarmPriority();
+    if(visible){warmNeighbors(Math.max(0,deck.getActiveIndex()));if(resume)activePlayer?.play();}
+    else{players.forEach(p=>p.pause());if(near)warmNeighbors(Math.max(0,deck.getActiveIndex()),{force:true,neighbors:false});else{warmer.cancel();players.forEach(p=>p.suspend());}}
+  }
+  let viewportFrame=0;
+  const queueViewportSync=()=>{if(!viewportFrame)viewportFrame=requestAnimationFrame(()=>{viewportFrame=0;syncViewportVisibility();});};
+  new IntersectionObserver(queueViewportSync,{threshold:[0,.15]}).observe(deckHost);
+  new ResizeObserver(queueViewportSync).observe(deckHost);
+  window.addEventListener('scroll',queueViewportSync,{passive:true});
+  window.addEventListener('resize',queueViewportSync,{passive:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){warmer.cancel();players.forEach(p=>{p.pause();p.suspend();});}else{syncViewportVisibility();syncGalleryWarmPriority();if(visible)warmNeighbors(Math.max(0,deck.getActiveIndex()));if(visible)activePlayer?.play();}});
   const gallery={
     refresh(){if(visible)activePlayer?.play();},
     prepare(){if(!root.dataset.prepareAt)root.dataset.prepareAt=performance.now().toFixed(1);return prioritizePlayer(activePlayer);},
@@ -470,9 +489,9 @@ async function boot(){
   });
   mountNear($('#results-root'),()=>mountResultsExplorer($('#results-root')));
   const contentData=()=>getJSON('data/content.json?order=v55&v=v38');
-  const galleryData=()=>Promise.all([contentData(),getJSON('assets/media/manifest.json?v=v38')]).then(([content,media])=>{manifest=media;return content;});
+  const galleryData=()=>Promise.all([contentData(),getJSON('assets/media/manifest.json?v=adaptive-v1')]).then(([content,media])=>{manifest=media;return content;});
   const chapterData=()=>getJSON('data/chapters.json?v=v38').then(data=>{chapters=data;});
-  const skillData=()=>getJSON('data/skill-media.json?preview=v55&v=v38').then(data=>{skillMedia=data;});
+  const skillData=()=>getJSON('data/skill-media.json?v=inline-v1').then(data=>{skillMedia=data;});
   const galleryMounts=new Map([
     ['#in-domain',mountNear($('#id-gallery'),()=>galleryData().then(content=>mountGallery($('#id-gallery'),content.groups.id,{label:'In-distribution tasks',badge:'In-distribution',level:'id',single:true})))],
     ['#level-one',mountNear($('#l1-gallery'),()=>galleryData().then(content=>mountGallery($('#l1-gallery'),content.groups.l1,{label:'L1 seen-task generalization',badge:'L1 Generalization',level:'l1'})))],

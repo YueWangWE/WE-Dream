@@ -35,11 +35,19 @@ node scripts/build-site.mjs --check
 
 If deliberately preparing an existing sparse checkout for deployment, `git sparse-checkout disable` materializes the omitted tracked files and can download substantial media. Do this only when a full deployment checkout is needed. Do not publish the current sparse working folder by copying its visible files. Production has no fallback to the original website; all referenced assets must be served from the new site's own checkout.
 
-When publication is authorized, configure GitHub Pages to serve the root of the `website` branch (or an equivalent complete deployment artifact). Keep `.nojekyll`. Review the bundled page through a static server at a project subpath such as `/WE-Dream/`, and verify Data videos, ID/L1/L2 navigation and playback, fonts, Method, and Results there. Do not use the source-preview middleware for this production check, because it replaces the bundles with source modules and may conceal missing media. The build command itself never commits, pushes, changes Pages settings, or publishes.
+When publication is authorized, build a deployment artifact from the `website` branch and publish it through GitHub Pages. Include the current bundles and referenced assets, rather than uploading every historical media variant. Keep `.nojekyll`. Review the bundled page through a static server at a project subpath such as `/WE-Dream/`, and verify Data videos, ID/L1/L2 navigation and playback, fonts, Method, and Results there. Do not use the source-preview middleware for this production check, because it replaces the bundles with source modules and may conceal missing media. The build command itself never commits, pushes, changes Pages settings, or publishes.
 
 ## Opening-wall media loading
 
 The opening wall uses 40 complete 320 × 180, 15 fps previews totaling 5.66 MB; original 1080p demonstrations remain available on selection. The preview files preserve complete action timing. Lower-page manifests and section code are requested near their sections instead of competing with the initial wall. The opening wall does not prefetch every HD startup fragment. HD prefix warming begins on hover, keyboard focus or selection; full-resolution playback and fallback remain unchanged. This removes 40 speculative requests (5.87 MB for the current wall). A first visit to an unprepared demonstration still needs its HD startup bytes; the lightweight preview remains available during the transition.
+
+## Section video delivery
+
+Data mosaics and Method illustrations use full-duration inline renditions sized for their small windows. The files preserve the original frame rate and action timeline; original sources remain in the checkout, and Data fullscreen switches to the original rendition. Visible mosaic tiles receive a short playback buffer before the next tile starts. One automatic retry handles a transient native-video failure, followed by an explicit retry control if it still fails.
+
+ID, L1, L2, and long-horizon demonstrations have aligned 480p and original 1080p HLS renditions. Playback starts at 480p, builds a small buffer, then adapts to measured bandwidth and player size. Immutable playlists and initialization bytes travel with the gallery metadata; video fragments still use normal HTTP byte ranges. The original MP4 remains the fallback. Lower-page media is requested near the relevant section, independently of the static opening text.
+
+When packaging the site, omit obsolete generated variants from the published artifact while retaining them in the source checkout. Keep current entry points, their chunks, all referenced media, fallback sources, and licenses. Check the assembled artifact against the hosting size limit before publication.
 
 ## Search and sharing previews
 

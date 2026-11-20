@@ -35,7 +35,7 @@ function complete(video) {
  * speculation never starts that budget. Zero preserves the default policy.
  * loadHls is an injectable loader for deterministic lifecycle tests.
  */
-export function createStreamVideo(video, { src, hlsSrc, canPlay = () => true, loadHls = loadLibrary, warmTimeout = 12000, startupTimeout = 0 } = {}) {
+export function createStreamVideo(video, { src, hlsSrc, streamBootstrap, canPlay = () => true, loadHls = loadLibrary, warmTimeout = 12000, startupTimeout = 0 } = {}) {
   let destroyed = false, requested = false, intent = 'idle', mode = hlsSrc ? 'pending' : 'native';
   let state = 'idle', reason = hlsSrc ? '' : 'no-playlist', hls = null, initializing = null;
   let manifestReady = false, loading = false, nativeResume = null;
@@ -137,17 +137,48 @@ export function createStreamVideo(video, { src, hlsSrc, canPlay = () => true, lo
         if (destroyed || !requested) return false;
         if (mode === 'native') return true;
         if (!Hls.isSupported()) { fallback('mse-unsupported'); return true; }
-        const bootstrapLoader = createStreamBootstrapLoader(Hls);
-        const instance = new Hls({ ...PLAY_BUFFER, autoStartLoad: false, backBufferLength: 6, lowLatencyMode: false, startLevel: 0, capLevelToPlayerSize: false, testBandwidth: false, ...(bootstrapLoader ? { loader: bootstrapLoader } : {}) });
+        // Gallery metadata carries only immutable playlist/init bytes. Media
+        // fragments still use real range requests and bandwidth measurements.
+        const base = new URL(hlsSrc, document.baseURI);
+        const bootstrap = streamBootstrap ? {
+          [base.href]: { text: streamBootstrap.master },
+          [new URL('480.m3u8', base).href]: { text: streamBootstrap.preview },
+          [new URL('480.mp4', base).href]: { init: streamBootstrap.init, initEnd: streamBootstrap.initEnd },
+        } : null;
+        const bootstrapLoader = createStreamBootstrapLoader(Hls, bootstrap);
+        const retryPolicy = streamBootstrap ? { fragLoadPolicy: { default: {
+          ...Hls.DefaultConfig.fragLoadPolicy.default, maxTimeToFirstByteMs: 5000, maxLoadTimeMs: 15000,
+          timeoutRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 1000 },
+          errorRetry: { maxNumRetry: 2, retryDelayMs: 500, maxRetryDelayMs: 1500 },
+        } } } : {};
+        const instance = new Hls({ ...PLAY_BUFFER, ...retryPolicy, autoStartLoad: false, backBufferLength: 6, lowLatencyMode: false, startLevel: 0, capLevelToPlayerSize: true, testBandwidth: false, ...(bootstrapLoader ? { loader: bootstrapLoader } : {}) });
         hls = instance; mode = 'hls'; status('loading-manifest');
+        let initialQualityReady = !streamBootstrap;
         const current = () => !destroyed && hls === instance;
+        instance.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+          if (current()) video.dataset.streamHeight = String(instance.levels[data.level]?.height || '');
+        });
         instance.on(Hls.Events.MANIFEST_PARSED, () => {
           if (!current()) return;
-          manifestReady = true; status('ready'); drive();
+          manifestReady = true;
+          if (!initialQualityReady) instance.loadLevel = 0;
+          status('ready'); drive();
         });
         instance.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
           if (!current() || data?.frag?.sn === 'initSegment') return;
-          if (intent === 'playing') { settleWarm(true); return; }
+          if (intent === 'playing') {
+            if (!initialQualityReady) {
+              const at = position(video), ranges = video.buffered;
+              for (let i = 0; i < ranges.length; i++) {
+                if (ranges.start(i) <= at + .1 && ranges.end(i) - at >= 1.5 * (video.playbackRate || 1)) {
+                  // Build a small playback lead before requesting a larger HD
+                  // fragment; a cached half-second prefix is not enough.
+                  initialQualityReady = true; instance.loadLevel = -1; break;
+                }
+              }
+            }
+            settleWarm(true); return;
+          }
           if (intent !== 'warming') return;
           // A media fragment is now appended, not merely downloaded. Stopping
           // retains its SourceBuffer, including rapid A -> B -> A navigation.
@@ -211,6 +242,7 @@ export function createStreamVideo(video, { src, hlsSrc, canPlay = () => true, lo
   async function start() {
     if (destroyed || !canPlay()) return false;
     requested = true; intent = 'playing';
+    video.dataset.startRequestedAt ||= performance.now().toFixed(1);
     beginStartup();
     const ready = await ensure();
     if (!ready || destroyed || !requested || intent !== 'playing' || !canPlay()) return false;

@@ -79,7 +79,7 @@ export async function mountDatasetFilms(root) {
     if (!response.ok) throw new Error('Dataset information could not be loaded.');
     return response.json();
   };
-  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=egowe-hands-20261108'), read('data/dataset-distribution.json?v=final20261108')]);
+  const [media, distribution] = await Promise.all([read('data/dataset-media.json?v=inline-v1'), read('data/dataset-distribution.json?v=final20261108')]);
   const prefix = `dataset-explorer-${++serial}`, abort = new AbortController();
   const on = (node, type, handler, signal = abort.signal) => node.addEventListener(type, handler, { signal });
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -310,7 +310,7 @@ export async function mountDatasetFilms(root) {
       on(tile.video, 'waiting', () => { if (request.playable && wantsPlayback(tile)) armLoadTimeout(tile, request); }, request.abort.signal);
       for (const event of ['progress', 'canplaythrough', 'durationchange']) on(tile.video, event, () => checkTileBuffer(tile, request), request.abort.signal);
       tile.video.preload = 'auto';
-      tile.video.src = tile.clip.preview?.src || tile.clip.src; tile.video.load();
+      tile.video.src = (tile.fullResolution ? tile.clip.src : tile.clip.preview?.src) || tile.clip.src; tile.video.load();
       tile.video.dataset.sourceAssignedAt = performance.now().toFixed(1);
       if (!root.dataset.firstSourceAssignedAt) root.dataset.firstSourceAssignedAt = tile.video.dataset.sourceAssignedAt;
       armLoadTimeout(tile, request);
@@ -320,16 +320,17 @@ export async function mountDatasetFilms(root) {
     if (request !== tile.loadRequest || request.abort.signal.aborted || request.complete) return;
     clearTimeout(tile.timer);
     // Progress must not extend the initial decode deadline indefinitely.
-    const delay = request.playable ? 30000 : Math.max(0, 30000 - (performance.now() - request.startedAt));
+    const delay = request.playable ? 8000 : Math.max(0, 12000 - (performance.now() - request.startedAt));
     tile.timer = setTimeout(() => {
       if (request !== tile.loadRequest || request.abort.signal.aborted || request.complete) return;
       if (!request.playable) { failTile(tile, request); return; }
-      // Native buffering may pause while a decoded video remains playable.
-      // Preserve that source and its transfer slot; never fan out nine downloads.
-      tile.loading.hidden = true;
-      if (tile.video.readyState < 2 && !tile.video.seeking) {
-        tile.error.classList.add('is-stalled'); tile.error.hidden = false;
+      // A playable native video can stop preloading before its end. It must
+      // not hold the startup queue indefinitely. Recover a stalled source once.
+      if (tile.video.readyState < 2 && !tile.video.seeking && wantsPlayback(tile)) {
+        failTile(tile, request); return;
       }
+      tile.loading.hidden = true;
+      releaseLoad(tile);
     }, delay);
   }
   function checkTileBuffer(tile, request) {
@@ -340,6 +341,15 @@ export async function mountDatasetFilms(root) {
     const ranges = tile.video.buffered, end = ranges.length ? ranges.end(ranges.length - 1) : 0;
     if (end > request.bufferedEnd + .05) {
       request.bufferedEnd = end; armLoadTimeout(tile, request);
+    }
+    // Limit concurrent starts, not complete downloads. Small inline renditions
+    // need only a short buffered lead before the next visible tile may start.
+    const at = tile.video.currentTime || 0;
+    for (let i = 0; request.playable && i < ranges.length; i++) {
+      if (ranges.start(i) <= at + .1 && ranges.end(i) - at >= 2) {
+        if (loadingTiles.delete(tile)) pumpLoads();
+        break;
+      }
     }
   }
   async function finishTileLoad(tile, request) {
@@ -358,7 +368,7 @@ export async function mountDatasetFilms(root) {
       if (tile.video.readyState < 2 || tile.video.seeking) return;
       request.playable = true;
       tile.loading.hidden = true; tile.error.hidden = true; tile.error.classList.remove('is-stalled'); tile.seek.disabled = false; safePlay(tile);
-      // A decoded frame can play immediately, but still owns its transfer slot.
+      // Start playback now; release the startup slot once it has buffer headroom.
       checkTileBuffer(tile, request);
     } finally {
       // A delayed seek can outlast restoration's timeout. A later canplay event
@@ -373,7 +383,18 @@ export async function mountDatasetFilms(root) {
   function failTile(tile, request) {
     if (tile.abort.signal.aborted || request !== tile.loadRequest || request.abort.signal.aborted) return;
     cancelTileRequest(tile);
-    tile.retryBlocked = true; tile.error.classList.remove('is-stalled'); tile.error.hidden = false;
+    tile.retryBlocked = true; tile.error.classList.remove('is-stalled');
+    const retry = (tile.autoRetries || 0) < 1 && eligibleTile(tile) && !document.hidden;
+    tile.error.hidden = retry; tile.loading.hidden = !retry;
+    if (retry) {
+      tile.autoRetries = (tile.autoRetries || 0) + 1;
+      tile.video.dataset.automaticRetries = String(tile.autoRetries);
+      tile.retryTimer = setTimeout(() => {
+        tile.retryTimer = null;
+        if (destroyed || tile.abort.signal.aborted || !eligibleTile(tile) || document.hidden) return;
+        loadTile(tile, { retry: true });
+      }, 750);
+    }
     updatePlayback(tile); pumpLoads();
   }
   function cancelTileRequest(tile) {
@@ -381,7 +402,7 @@ export async function mountDatasetFilms(root) {
     tile.seekNumber += 1; tile.seekAbort?.abort(); tile.seeking = false;
     if (tile.video.getAttribute('src')) tile.resume ||= { time: Number.isFinite(tile.video.currentTime) ? tile.video.currentTime : 0, rate: tile.video.playbackRate || 1 };
     tile.loadRequest?.abort.abort(); tile.loadRequest = null;
-    clearTimeout(tile.timer); loadingTiles.delete(tile);
+    clearTimeout(tile.timer); clearTimeout(tile.retryTimer); tile.retryTimer = null; loadingTiles.delete(tile);
     loadQueue = loadQueue.filter(queued => queued !== tile);
     tile.loaded = false; tile.queued = false; tile.restoring = false;
     tile.loading.hidden = true; tile.seek.disabled = true;
@@ -429,7 +450,7 @@ export async function mountDatasetFilms(root) {
     if (tile.visible && !tile.video.dataset.firstVisibleAt) tile.video.dataset.firstVisibleAt = performance.now().toFixed(1);
   }); syncVisibility(); }, { threshold: [0, .1] });
   function disposeTiles(group) {
-    group.forEach(tile => { tile.abort.abort(); tile.loadRequest?.abort.abort(); tile.seekAbort?.abort(); clearTimeout(tile.timer); tile.video.pause(); tile.video.removeAttribute('src'); tile.video.load(); });
+    group.forEach(tile => { tile.abort.abort(); tile.loadRequest?.abort.abort(); tile.seekAbort?.abort(); clearTimeout(tile.timer); clearTimeout(tile.retryTimer); tile.video.pause(); tile.video.removeAttribute('src'); tile.video.load(); });
   }
   function clearTiles({ cache = false } = {}) {
     playObserver.disconnect();
@@ -483,6 +504,7 @@ export async function mountDatasetFilms(root) {
     const fullscreen = card.querySelector('.df-fullscreen'); fullscreen.setAttribute('aria-label', `Show ${title} fullscreen`);
     const retry = card.querySelector('.df-retry'); retry.setAttribute('aria-label', `Retry ${title}`);
     on(retry, 'click', () => {
+      tile.autoRetries = 0;
       if (tile.loaded) cancelTileRequest(tile);
       tile.paused = false;
       if (allPaused) { liveTiles().forEach(other => { other.paused = other !== tile; }); allPaused = false; }
@@ -522,6 +544,13 @@ export async function mountDatasetFilms(root) {
       tile.seeking = false;
       if (!ok) $('.df-announcement').textContent = `Seeking ${title} is unavailable. Please try another position.`;
       safePlay(tile);
+    }, tile.abort.signal);
+    on(document, 'fullscreenchange', () => {
+      const fullResolution = document.fullscreenElement === tile.stage && Boolean(tile.clip.preview);
+      if (fullResolution === Boolean(tile.fullResolution)) return;
+      tile.fullResolution = fullResolution;
+      cancelTileRequest(tile);
+      loadTile(tile, { retry: true });
     }, tile.abort.signal);
     on(fullscreen, 'click', () => {
       if (tile.stage.requestFullscreen) tile.stage.requestFullscreen().catch(() => {});

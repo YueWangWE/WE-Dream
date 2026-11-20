@@ -17,6 +17,7 @@ export function createMethodVideoController(video, { mayPlay, shouldSuspend, sig
       return;
     }
     if (!video.getAttribute('src')) {
+      video.dataset.sourceAssignedAt = performance.now().toFixed(1);
       video.preload = 'auto'; video.src = video.dataset.src; video.load();
     }
     if (saved) {
@@ -67,9 +68,9 @@ export function mountMethodFigure(root) {
     </div>
     <div class="mf-viewport">
       <div class="mf-diagram"></div>
-      <div class="mf-method-film" data-method-film="human" data-part="0"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/method-20261108/human-pretraining-mosaic-egowe35.mp4" poster="assets/media/method-20261108/human-pretraining-mosaic-egowe35.jpg" aria-label="One EgoDex, one EgoVerse and two EgoWE first-person demonstrations in a video mosaic"></video></div></div>
-      <div class="mf-method-film" data-method-film="robot" data-part="1"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/method-v36/robot-posttraining-mosaic.mp4" poster="assets/media/method-v36/robot-posttraining-mosaic.jpg?v=v38" aria-label="Four robot demonstrations from the G1 head camera in a video mosaic"></video></div></div>
-      <div class="mf-method-film" data-method-film="execution" data-part="3"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/method-v35/deployment-prefilter1080.mp4" poster="assets/media/method-v35/deployment-prefilter1080.jpg?v=v38" aria-label="WE-Dream executing a whole-body clothes collection task"></video></div></div>
+      <div class="mf-method-film" data-method-film="human" data-part="0"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/inline-v1/method-human.mp4" poster="assets/media/method-20261108/human-pretraining-mosaic-egowe35.jpg" aria-label="One EgoDex, one EgoVerse and two EgoWE first-person demonstrations in a video mosaic"></video></div></div>
+      <div class="mf-method-film" data-method-film="robot" data-part="1"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/inline-v1/method-robot.mp4" poster="assets/media/method-v36/robot-posttraining-mosaic.jpg?v=v38" aria-label="Four robot demonstrations from the G1 head camera in a video mosaic"></video></div></div>
+      <div class="mf-method-film" data-method-film="execution" data-part="3"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/inline-v1/method-execution.mp4" poster="assets/media/method-v35/deployment-prefilter1080.jpg?v=v38" aria-label="WE-Dream executing a whole-body clothes collection task"></video></div></div>
     </div>
     <div class="mf-overview-footer" aria-label="Method explanation"><h3 class="mf-focus-title"></h3><p class="mf-focus-caption"></p></div>`;
   const viewport = root.querySelector('.mf-viewport');
@@ -83,6 +84,8 @@ export function mountMethodFigure(root) {
   }
   const controllers = films.map(film => {
     const video = film.querySelector('video');
+    on(video, 'loadeddata', () => { video.dataset.firstDataAt ||= performance.now().toFixed(1); });
+    on(video, 'playing', () => { video.dataset.firstPlayingAt ||= performance.now().toFixed(1); });
     return createMethodVideoController(video, {
       mayPlay: () => !destroyed && inView && !motionQuery.matches && !document.hidden && videoVisible(video),
       shouldSuspend: () => document.hidden || !inView || !videoVisible(video), signal,
