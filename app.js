@@ -1,3 +1,4 @@
+import { getJSON } from './modules/json-cache.js';
 import { mountHeroWall } from './modules/hero-wall.js?v=v38';
 import { mountHeroResources } from './modules/hero-resources.js';
 import { createStreamVideo } from './modules/stream-video.js?v=v38';
@@ -15,7 +16,6 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const clock = seconds => `${Math.floor((seconds || 0) / 60)}:${String(Math.floor((seconds || 0) % 60)).padStart(2, '0')}`;
 const html = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const getJSON = path => fetch(path).then(r => { if(!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); });
 let manifest;
 let chapters;
 let skillMedia;
@@ -463,21 +463,21 @@ async function boot(){
   // Start the wall before the lower-page data and gallery DOM work.
   const hero=mountHeroWall($('.hero')).catch(error=>console.error('hero',error));
   // Independent sections must not wait for the unrelated evaluation manifests.
-  mountNear($('#method-root'),()=>mountMethodFigure($('#method-root')));
+  mountNear($('#method-root'),()=>mountMethodFigure($('#method-root')),{margin:180});
   const datasetMount=mountNear($('#dataset-root'),()=>mountDatasetFilms($('#dataset-root')),{margin:1200});
   document.querySelectorAll('a[href="#dataset"]').forEach(link=>{
     for(const event of ['pointerenter','focus','click'])link.addEventListener(event,()=>datasetMount().then(dataset=>dataset?.prepare?.({intent:event==='click'})));
   });
   mountNear($('#results-root'),()=>mountResultsExplorer($('#results-root')));
-  const chapterData=getJSON('data/chapters.json?v=v38').then(data=>{chapters=data;});
-  const skillData=getJSON('data/skill-media.json?preview=v55&v=v38').then(data=>{skillMedia=data;});
-  const [content,media]=await Promise.all([getJSON('data/content.json?order=v55&v=v38'),getJSON('assets/media/manifest.json?v=v38')]);
-  manifest=media;
+  const contentData=()=>getJSON('data/content.json?order=v55&v=v38');
+  const galleryData=()=>Promise.all([contentData(),getJSON('assets/media/manifest.json?v=v38')]).then(([content,media])=>{manifest=media;return content;});
+  const chapterData=()=>getJSON('data/chapters.json?v=v38').then(data=>{chapters=data;});
+  const skillData=()=>getJSON('data/skill-media.json?preview=v55&v=v38').then(data=>{skillMedia=data;});
   const galleryMounts=new Map([
-    ['#in-domain',mountNear($('#id-gallery'),()=>mountGallery($('#id-gallery'),content.groups.id,{label:'In-distribution tasks',badge:'In-distribution',level:'id',single:true}))],
-    ['#level-one',mountNear($('#l1-gallery'),()=>mountGallery($('#l1-gallery'),content.groups.l1,{label:'L1 seen-task generalization',badge:'L1 Generalization',level:'l1'}))],
-    ['#level-two',mountNear($('#l2-gallery'),()=>Promise.all([chapterData,skillData]).then(()=>mountGallery($('#l2-gallery'),content.groups.l2,{label:'L2 compositional generalization',badge:'L2 Generalization',level:'l2',single:true,stages:true})))],
-    ['#long-horizon',mountNear($('#long-gallery'),()=>chapterData.then(()=>mountGallery($('#long-gallery'),content.longHorizon.map(c=>({label:c.title,clips:[c]})),{label:'Long-horizon tasks',badge:'Long-horizon',level:'long',single:true,long:true,stages:true})))]
+    ['#in-domain',mountNear($('#id-gallery'),()=>galleryData().then(content=>mountGallery($('#id-gallery'),content.groups.id,{label:'In-distribution tasks',badge:'In-distribution',level:'id',single:true})))],
+    ['#level-one',mountNear($('#l1-gallery'),()=>galleryData().then(content=>mountGallery($('#l1-gallery'),content.groups.l1,{label:'L1 seen-task generalization',badge:'L1 Generalization',level:'l1'})))],
+    ['#level-two',mountNear($('#l2-gallery'),()=>Promise.all([galleryData(),chapterData(),skillData()]).then(([content])=>mountGallery($('#l2-gallery'),content.groups.l2,{label:'L2 compositional generalization',badge:'L2 Generalization',level:'l2',single:true,stages:true})))],
+    ['#long-horizon',mountNear($('#long-gallery'),()=>Promise.all([galleryData(),chapterData()]).then(([content])=>mountGallery($('#long-gallery'),content.longHorizon.map(c=>({label:c.title,clips:[c]})),{label:'Long-horizon tasks',badge:'Long-horizon',level:'long',single:true,long:true,stages:true})))]
   ]);
   for(const [hash,run] of galleryMounts){
     document.querySelectorAll(`a[href="${hash}"]`).forEach(link=>{

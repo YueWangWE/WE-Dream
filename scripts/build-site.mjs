@@ -2,7 +2,7 @@
 // Compile the production entry points without copying or rewriting media.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,16 +71,18 @@ async function main() {
   const temporary = await mkdtemp(join(tmpdir(), 'we-dream-build-'));
   const pendingHTML = join(root, `.index.build-${process.pid}.tmp`);
   try {
-    const jsPath = join(temporary, 'app.js');
+    const jsDirectory = join(temporary, 'js');
+    const jsPath = join(jsDirectory, 'app.js');
     const cssPath = join(temporary, 'styles.css');
     const jsMetaPath = join(temporary, 'js-meta.json');
     const cssMetaPath = join(temporary, 'css-meta.json');
-    // No code splitting: literal lazy imports (including hls.js) are bundled,
-    // while their initialization stays deferred until the application asks.
+    // Keep the opening wall small. Section renderers and the HLS library
+    // are separate hashed chunks, requested only when needed.
     compile([
-      'app.js', '--bundle', '--minify', '--format=esm', '--platform=browser',
+      'app.js', '--bundle', '--splitting', '--minify', '--format=esm', '--platform=browser',
+      '--chunk-names=chunks/[name]-[hash]',
       '--target=es2020', '--legal-comments=inline',
-      `--outfile=${jsPath}`, `--metafile=${jsMetaPath}`,
+      `--outdir=${jsDirectory}`, `--metafile=${jsMetaPath}`,
     ]);
     // File loaders make esbuild rebase font URLs correctly. It emits temporary
     // copies which we verify against existing assets and then discard.
@@ -92,8 +94,12 @@ async function main() {
     ], styleSources.map(file => `@import "./${file}";`).join('\n'));
     const jsMeta = JSON.parse(await readFile(jsMetaPath, 'utf8'));
     const cssMeta = JSON.parse(await readFile(cssMetaPath, 'utf8'));
-    if (Object.values(jsMeta.outputs).some(output => output.imports.length)) {
-      throw new Error('The JS bundle still imports another file; production must include all modules.');
+    for (const [outputPath, output] of Object.entries(jsMeta.outputs)) {
+      for (const dependency of output.imports) {
+        if (dependency.external || !jsMeta.outputs[dependency.path]) {
+          throw new Error(`Unresolved production chunk: ${outputPath} -> ${dependency.path}`);
+        }
+      }
     }
     for (const [output, details] of Object.entries(cssMeta.outputs)) {
       if (details.imports.some(item => item.external)) {
@@ -114,8 +120,14 @@ async function main() {
       { name: `app.bundle.${hash(js)}.js`, bytes: js, kind: 'js' },
       { name: `styles.bundle.${hash(css)}.css`, bytes: css, kind: 'css' },
     ];
+    for (const outputPath of Object.keys(jsMeta.outputs)) {
+      if (resolve(outputPath) === jsPath) continue;
+      const name = relative(jsDirectory, resolve(outputPath));
+      if (isAbsolute(name) || name.startsWith('..')) throw new Error(`Unexpected JS output: ${name}`);
+      outputs.push({ name, bytes: await readFile(outputPath), kind: 'chunk' });
+    }
     let nextHTML = metadataHTML;
-    for (const output of outputs) nextHTML = replaceEntry(nextHTML, output.kind, output.name);
+    for (const output of outputs) if (output.kind !== 'chunk') nextHTML = replaceEntry(nextHTML, output.kind, output.name);
     // Avoid overwriting simultaneous page edits while compiling.
     if (await readFile(htmlPath, 'utf8') !== originalHTML) {
       throw new Error('index.html changed during the build. Run again after the edit finishes.');
@@ -144,7 +156,10 @@ async function main() {
       console.log('Production bundles and metadata match the source and index.html.');
     } else {
       // Write bundles first so index.html never points at a not-yet-written file.
-      for (const { name, bytes } of outputs) await writeFile(join(root, name), bytes);
+      for (const { name, bytes } of outputs) {
+        await mkdir(dirname(join(root, name)), { recursive: true });
+        await writeFile(join(root, name), bytes);
+      }
       if (nextHTML !== originalHTML) {
         await writeFile(pendingHTML, nextHTML);
         await rename(pendingHTML, htmlPath);

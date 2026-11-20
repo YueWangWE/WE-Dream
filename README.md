@@ -6,7 +6,7 @@ The website source belongs on the [`website` branch of YueWangWE/WE-Dream](https
 
 ## Source and production files
 
-Edit `index.html`, `app.js`, `styles.css`, `modules/`, and `data/`. The production page loads two content-hashed bundles. Source edits to JavaScript or CSS do not reach that page until the bundles are rebuilt. JSON metadata and existing media remain separate static files with document-relative URLs.
+Edit `index.html`, `app.js`, `styles.css`, `modules/`, and `data/`. The production page loads content-hashed JavaScript and CSS entry points, with section and playback code split into on-demand chunks. Source edits to JavaScript or CSS do not reach that page until the bundles are rebuilt. JSON metadata and existing media remain separate static files with document-relative URLs.
 
 With Node.js 18+ and npm installed, run from the repository root:
 
@@ -15,9 +15,9 @@ node scripts/build-site.mjs
 node scripts/build-site.mjs --check
 ```
 
-The script uses pinned esbuild 0.25.12 through npm's tool cache. Its first run needs access to the npm registry; no project dependency installation or persistent `node_modules` directory is needed. It bundles the application and all literal dynamic imports, including the Method, Data, Results, and vendored HLS modules. The CSS entry order matches the source preview, and font URLs retain their relative `assets/fonts/` paths.
+The script uses pinned esbuild 0.25.12 through npm's tool cache. Its first run needs access to the npm registry; no project dependency installation or persistent `node_modules` directory is needed. It bundles the opening application separately from the Method, Data, Results, and vendored HLS modules. Those modules load only when a section approaches the viewport or playback is requested. The CSS entry order matches the source preview, and font URLs retain their relative `assets/fonts/` paths.
 
-A build writes `app.bundle.<sha256-prefix>.js` and `styles.bundle.<sha256-prefix>.css`, then updates their two URL attributes and the managed search/share metadata in `index.html`. It preserves the embedded hero atlas and visible page content, leaves media untouched, and keeps historical bundles. Rebuild after each completed editing pass, refresh the homepage-derived sharing cover, and check the generated metadata. Deployment is a separate operation.
+A build writes `app.bundle.<sha256-prefix>.js`, `styles.bundle.<sha256-prefix>.css`, and hashed modules in `chunks/`, then updates their two URL attributes and the managed search/share metadata in `index.html`. It preserves the embedded hero atlas and visible page content, leaves media untouched, and keeps historical bundles. Rebuild after each completed editing pass, refresh the homepage-derived sharing cover, and check the generated metadata. Deployment is a separate operation.
 
 `--check` compiles into a temporary directory and exits nonzero if the production bundles, their entry URLs, page metadata, or sharing-cover source fingerprint are stale. It does not modify website files. This verifies packaging, not the availability of every video or browser playback. Add any new standalone stylesheet to `styleSources` in the build script and to the local source preview's stylesheet list, in the same cascade order.
 
@@ -39,7 +39,7 @@ When publication is authorized, configure GitHub Pages to serve the root of the 
 
 ## Opening-wall media loading
 
-The opening wall loads its lightweight previews without prefetching every HD startup fragment. HD prefix warming begins on hover, keyboard focus or selection; full-resolution playback and fallback remain unchanged. This removes 40 speculative requests (5.87 MB for the current wall). A first visit to an unprepared demonstration still needs its HD startup bytes; the lightweight preview remains available during the transition.
+The opening wall uses 40 complete 320 × 180, 15 fps previews totaling 5.66 MB; original 1080p demonstrations remain available on selection. The preview files preserve complete action timing. Lower-page manifests and section code are requested near their sections instead of competing with the initial wall. The opening wall does not prefetch every HD startup fragment. HD prefix warming begins on hover, keyboard focus or selection; full-resolution playback and fallback remain unchanged. This removes 40 speculative requests (5.87 MB for the current wall). A first visit to an unprepared demonstration still needs its HD startup bytes; the lightweight preview remains available during the transition.
 
 ## Search and sharing previews
 
