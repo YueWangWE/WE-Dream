@@ -1733,14 +1733,14 @@ export async function mountHeroWall(root) {
   }
   explore.addEventListener('click', () => {
     finishReveal('explore'); exploring = true; camera.inert = false; camera.removeAttribute('aria-hidden'); root.classList.add('wall-exploring'); heroContent.inert = true; heroContent.setAttribute('aria-hidden', 'true');
-    resetCamera();
+    resetCamera(); syncWallVisibility();
     back.hidden = false; back.focus({ preventScroll: true });
   });
   back.addEventListener('click', () => {
     if (focused >= 0) return resetCamera();
     focusCoordinator.cancel(); clearTimeout(hoverTimer); discardPrepared();
     exploring = false; camera.inert = true; camera.setAttribute('aria-hidden', 'true'); root.classList.remove('wall-exploring'); back.hidden = true; heroContent.inert = false; heroContent.removeAttribute('aria-hidden');
-    units.forEach(({ tile }) => tile.tabIndex = -1); explore.focus({ preventScroll: true });
+    units.forEach(({ tile }) => tile.tabIndex = -1); syncWallVisibility(); explore.focus({ preventScroll: true });
   });
   root.addEventListener('keydown', e => {
     if (e.key === 'Escape' && exploring) { back.click(); return; }
@@ -1748,20 +1748,24 @@ export async function mountHeroWall(root) {
     if (!direction || !exploring || focused < 0 || e.altKey || e.ctrlKey || e.metaKey || e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
     e.preventDefault(); e.stopPropagation(); moveFocus(direction);
   }, { capture: true });
-  // Observe the hero, never an individual transformed tile. Geometric fallback
-  // avoids pausing a partially visible hero on delayed intersection delivery.
-  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting || inViewport(); playback(); }, { threshold: 0 }).observe(root);
-  document.addEventListener('visibilitychange', () => { visible = inViewport(); playback(); });
-  // The yield point lies inside the hero, where threshold 0 does not report.
+  // Use current geometry for every visibility signal. A delayed observer
+  // entry must not restart a wall that has already yielded its bandwidth.
+  function syncWallVisibility() {
+    const next = inViewport();
+    if (next !== visible) { visible = next; playback(); }
+  }
   let visibilityFrame = 0;
-  window.addEventListener('scroll', () => {
+  function queueWallVisibility() {
     if (visibilityFrame) return;
     visibilityFrame = requestAnimationFrame(() => {
       visibilityFrame = 0;
-      const next = inViewport();
-      if (next !== visible) { visible = next; playback(); }
+      syncWallVisibility();
     });
-  }, { passive: true });
+  }
+  new IntersectionObserver(queueWallVisibility, { threshold: 0 }).observe(root);
+  document.addEventListener('visibilitychange', () => { visible = inViewport(); playback(); });
+  window.addEventListener('scroll', queueWallVisibility, { passive: true });
+  window.addEventListener('resize', queueWallVisibility, { passive: true });
   reduced.addEventListener('change', () => {
     if (reduced.matches) finishReveal('reduced-motion');
     if (!manualPlaybackChoice) paused = reduced.matches;

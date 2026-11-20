@@ -47,6 +47,8 @@ Data mosaics and Method illustrations use full-duration inline renditions sized 
 
 ID, L1, L2, and long-horizon demonstrations have aligned 480p and original 1080p HLS renditions. Playback starts at 480p, builds a small buffer, then adapts to measured bandwidth and player size. Immutable playlists and initialization bytes travel with the gallery metadata; video fragments still use normal HTTP byte ranges. The original MP4 remains the fallback. Lower-page media is requested near the relevant section, independently of the static opening text.
 
+EgoWE grid videos start at 320 × 180 and can adapt to 480 × 270; fullscreen uses the original video. Learned-skill excerpts start at 480 × 270 and can adapt to 1920 × 1080 when enlarged. These players keep short buffers and stop loading when inactive. Method uses compact native MP4 files with WebP posters.
+
 When packaging the site, omit obsolete generated variants from the published artifact while retaining them in the source checkout. Keep current entry points, their chunks, all referenced media, fallback sources, and licenses. Check the assembled artifact against the hosting size limit before publication.
 
 ## Search and sharing previews
