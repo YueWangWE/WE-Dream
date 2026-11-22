@@ -17730,7 +17730,7 @@
       "key": "routing",
       "label": "Routing & efficiency",
       "title": "Mixed routing, efficient action-only inference",
-      "description": "Mixed-routing training improves both inference modes over fixed-route training. A separate ID ablation starts from Wan2.1 without human-video pretraining.",
+      "description": "Mixed-routing training improves both inference modes over fixed-route training.",
       "methods": [
         "wan-fixed-action",
         "wan-base",

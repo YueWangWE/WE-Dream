@@ -8,7 +8,7 @@ export async function mountResultsExplorer(root) {
   root.innerHTML = '<p class="rx-loading">Loading results…</p>';
   let data;
   try {
-    const response = await fetch('data/results-detail.json?v=20261120-routing');
+    const response = await fetch('data/results-detail.json?v=20261123-routing');
     if (!response.ok) throw new Error('Results unavailable');
     data = await response.json();
   } catch {
@@ -42,7 +42,7 @@ export async function mountResultsExplorer(root) {
     <div class="rx-toolbar"><div class="rx-chart-label"><span></span><button type="button" class="rx-reset" hidden>Overall ↗</button></div></div>
     <div class="rx-chart"></div>
     <section class="rx-deployment" aria-labelledby="rx-deployment-title" hidden></section>
-    <details class="rx-per-task"><summary><span class="rx-per-task-label"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg>Per-task results</span><span class="rx-per-task-toggle" aria-hidden="true"><span class="rx-per-task-show">Show</span><span class="rx-per-task-hide">Hide</span></span></summary><div class="rx-table-wrap" tabindex="0" role="region" aria-label="Per-task results; scroll horizontally for more tasks"></div><div class="rx-task-detail" aria-live="polite" hidden></div></details>
+    <details class="rx-per-task"><summary><span class="rx-per-task-label">Per-task results</span><span class="rx-per-task-toggle" aria-hidden="true"></span></summary><div class="rx-table-wrap" tabindex="0" role="region" aria-label="Per-task results; scroll horizontally for more tasks"></div><div class="rx-task-detail" aria-live="polite" hidden></div></details>
     <div class="rx-foot"><p class="rx-definition"></p></div>`;
   const chart = root.querySelector('.rx-chart');
   const table = root.querySelector('.rx-table-wrap');
@@ -146,14 +146,14 @@ export async function mountResultsExplorer(root) {
       chartKind = 'routing';
       chart.innerHTML = `<div class="rx-route-grid">${groups.map(g => `<section class="rx-route-card" data-mode="${g.key}">
         <div class="rx-route-heading"><h4>${g.mode}</h4><span class="rx-route-gain"></span></div>
-        <p class="rx-route-caption"></p>
+        <p class="rx-route-caption">${g.key === 'action-only' ? 'With RTC' : 'Without RTC'}</p>
         ${[{ key: g.fixed, label: 'Fixed', p: g.p }, { key: g.mixed, label: 'Mixed', p: '0.5' }].map((r,i) => `<button type="button" class="rx-route-row${i ? ' is-mixed' : ''}" data-route-key="${r.key}" aria-pressed="false" aria-describedby="rx-tip-${r.key}">
           <span class="rx-route-label">${r.label}<small>p = ${r.p}</small></span>
           <span class="rx-route-track" aria-hidden="true"><span style="width:0%"></span></span>
           <strong></strong><span class="rx-route-tip" id="rx-tip-${r.key}" role="tooltip"></span>
         </button>`).join('')}
         <div class="rx-route-scale" aria-hidden="true"><span>0</span><span>100%</span></div>
-      </section>`).join('')}</div><p class="rx-route-note">Both mixed-routing rows use the same checkpoint. In these robot evaluations, action-only uses RTC; joint does not.</p>`;
+      </section>`).join('')}</div><p class="rx-route-note">Both mixed routes use the same checkpoint.</p>`;
       // Establish the starting widths once; subsequent metric changes reuse the bars.
       void chart.offsetWidth;
     }
@@ -163,7 +163,6 @@ export async function mountResultsExplorer(root) {
       const fixed = valueFor(lookup.get(`${g.fixed}:id`)), mixed = valueFor(lookup.get(`${g.mixed}:id`));
       const gain = mixed - fixed;
       card.querySelector('.rx-route-gain').innerHTML = `${gain > 0 ? '+' : ''}${pct(gain)} <small>pp</small>`;
-      card.querySelector('.rx-route-caption').textContent = `Mixed vs. fixed training · ${metricLabel}`;
       [{ key: g.fixed, label: 'Fixed', p: g.p }, { key: g.mixed, label: 'Mixed', p: '0.5' }].forEach(r => {
         const record = lookup.get(`${r.key}:id`), value = valueFor(record);
         const values = task === 'overall' ? record.overall : record.tasks[task];
@@ -207,7 +206,8 @@ export async function mountResultsExplorer(root) {
     root.querySelector('.rx-deployment').hidden = !isRouting;
     root.dataset.level = level; root.dataset.study = study;
     const summaryKey = study === 'objective' ? 'latent-2k' : 'we-dream-10k';
-    root.querySelector('.rx-summary-model').textContent = isRouting ? 'ID ablation · 90 trials per configuration' : methods[summaryKey].label;
+    root.querySelector('.rx-summary-model').textContent = isRouting ? 'In-distribution · Wan2.1 initialization, no human-video pretraining' : methods[summaryKey].label;
+    root.querySelector('.rx-toolbar').hidden = isRouting && task === 'overall';
     root.querySelectorAll('.rx-level-card').forEach(b => {
       const result = lookup.get(`${summaryKey}:${b.dataset.level}`).overall[metric];
       b.querySelector('.rx-level-value').textContent = pct(result);
