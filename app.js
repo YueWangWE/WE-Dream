@@ -1,3 +1,4 @@
+import './modules/page-layout.js';
 import { getJSON } from './modules/json-cache.js';
 import { mountHeroWall } from './modules/hero-wall.js?v=v38';
 import { mountHeroResources } from './modules/hero-resources.js';

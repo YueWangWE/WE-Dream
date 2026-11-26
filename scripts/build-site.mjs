@@ -21,6 +21,7 @@ const styleSources = [
   'modules/dataset-films.css',
   'modules/results-explorer.css',
   'modules/scroll-reveal.css',
+  'modules/page-layout.css',
 ];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 12);
 const args = process.argv.slice(2);
