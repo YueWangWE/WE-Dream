@@ -1,6 +1,6 @@
 # Attributions
 
-Copyright 2026 WE-Dream contributors. WE-Dream additions are licensed under the [Apache License 2.0](LICENSE).
+Copyright 2026 WE-Dream contributors. WE-Dream additions are licensed under the [MIT License](LICENSE).
 
 WE-Dream builds on the implementation accompanying [World Action Models Are Zero-shot Policies](https://arxiv.org/abs/2602.15922). Existing NVIDIA and other source copyright headers are preserved. Wan video-model components retain their Alibaba Wan Team notices.
 

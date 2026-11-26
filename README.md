@@ -215,4 +215,4 @@ BibTeX will be available with the arXiv release.
 
 <a id="license-and-attribution"></a>
 
-Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE.md) for third-party attributions; model weights and datasets retain their respective licenses.
+Licensed under [MIT](LICENSE). See [NOTICE](NOTICE.md) for third-party attributions; model weights and datasets retain their respective licenses.
