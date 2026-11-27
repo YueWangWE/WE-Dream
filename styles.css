@@ -184,10 +184,10 @@
 .gallery-group-deck{grid-area:1/1;min-width:0;width:100%}
 .gallery-group-deck[hidden]{display:none!important}
 .gallery-root:empty{min-height:560px}
-#method-root:empty{min-height:600px}
+#method-root:empty{min-height:780px;aspect-ratio:1160/1280}
 #dataset-root:empty{min-height:650px}
-#results-root:empty{min-height:440px}
-@media(max-width:760px){.gallery-root:empty{min-height:630px}#method-root:empty{min-height:740px}#dataset-root:empty{min-height:820px}}
+#results-root:empty{min-height:1000px}
+@media(max-width:760px){.gallery-root:empty{min-height:630px}#id-gallery:empty{min-height:calc(56.25vw + 240px)}#l1-gallery:empty{min-height:calc(56.25vw + 314px)}#l2-gallery:empty,#long-gallery:empty{min-height:calc(56.25vw + 492px)}#method-root:empty{min-height:980px;aspect-ratio:1/7.9}#results-root:empty{min-height:1100px}#dataset-root:empty{min-height:580px}}
 
 /* Section names lead; descriptive copy stays quiet underneath. */
 .section-heading .section-title{font-size:clamp(26px,2.75vw,36px);line-height:1.16;font-weight:550;letter-spacing:-.035em;text-transform:uppercase}

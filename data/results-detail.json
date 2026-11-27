@@ -17730,7 +17730,7 @@
       "key": "routing",
       "label": "Routing & efficiency",
       "title": "Mixed routing, efficient action-only inference",
-      "description": "Mixed-routing training improves both inference modes over fixed-route training.",
+      "description": "Mixed-routing training improves both inference modes over fixed-route training. With the same mixed-routing model, action-only inference reaches a similar success rate to joint inference and runs 2.9× faster, so we use it for deployment. All settings are trained on the same robot data for the same number of steps.",
       "methods": [
         "wan-fixed-action",
         "wan-base",

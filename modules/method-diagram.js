@@ -1,5 +1,5 @@
 /* Original WE-Dream overview: a fixed architecture, not a sequence of slides. */
-import { createRoutingVisual } from './method-routing.js?v=v38';
+import { ROUTING_SIZE, createRoutingVisual } from './method-routing.js?v=v38';
 import { createFrozenMark } from './frozen-mark.js?v=v38';
 export const METHOD_OVERVIEW = {
   "title": "A world-action model for whole-body control.",
@@ -22,13 +22,14 @@ export const METHOD_PARTS = [
     "key": "routing",
     "label": "Routed attention",
     "title": "Routed attention for action-only inference.",
-    "caption": "Training jointly optimizes future-video and action prediction in a shared DiT, conditioned on visual context, instructions and state. Video prediction provides dense supervision, but generating future video adds cost during control. Routed attention therefore samples whether action queries can access noisy future-video tokens, with p = 0.5. Both routes retain video and action supervision. At deployment, the same model predicts actions from observed context without generating future video."
+    "panelTitle": "World-action model · Routed attention",
+    "caption": "WE-Dream processes video, action and state tokens in one shared DiT. A frozen VAE embeds video, trainable encoders embed actions and state, and text and reference-image features enter through cross-attention. Block-causal attention denoises each block’s future video and actions from preceding clean observations. Routed attention then samples, with p = 0.5, whether action queries can read the noisy future-video tokens. Both routes keep the video and action flow-matching losses, so one checkpoint supports joint inference and action-only inference, which predicts actions without generating future video."
   },
   {
     "key": "deploy",
     "label": "Action-only deployment",
     "title": "Real-time deployment of the 16B-parameter policy.",
-    "caption": "Action-only inference omits future-video denoising while retaining observed visual context, the instruction and robot state. We combine it with inference acceleration, FP8 quantization and real-time chunking to deploy the 16B-parameter policy on a single RTX 5090. The model predicts 24-action chunks and replans every 12 actions, running prediction alongside execution and using soft guidance for smooth handovers. The resulting continuous 30 Hz command stream drives the hands and neck directly and the body through SONIC."
+    "caption": "Action-only inference omits future-video denoising while retaining observed visual context, the instruction and robot state, updating 25 instead of 465 tokens per DiT pass. We combine it with inference acceleration, FP8 quantization and real-time chunking to deploy the 16B-parameter policy on a single RTX 5090. The model predicts 24-action chunks and replans every 12 actions, running prediction alongside execution and using soft guidance for smooth handovers. The resulting continuous 30 Hz command stream drives the hands and neck directly and the body through SONIC."
   }
 ];
 
@@ -63,37 +64,38 @@ function rect(parent, x, y, width, height, attributes = {}) {
 }
 function geometry(mobile) {
   return mobile ? {
-    viewBox: [0, 0, 600, 3010],
+    viewBox: [0, 0, 600, 4016],
     parts: [
       { x: 20, y: 20, w: 560, h: 470 },
       { x: 20, y: 550, w: 560, h: 530 },
-      { x: 20, y: 1140, w: 560, h: 820 },
-      { x: 20, y: 2020, w: 560, h: 966 },
+      { x: 20, y: 1140, w: 560, h: 1706 },
+      { x: 20, y: 2906, w: 560, h: 1086 },
     ],
     videos: {
       human: { x: 60, y: 115, width: 480, height: 270 },
       robot: { x: 60, y: 645, width: 480, height: 270 },
-      execution: { x: 50, y: 2685, width: 500, height: 281.25 },
+      execution: { x: 50, y: 3691, width: 500, height: 281.25 },
     },
   } : {
-    viewBox: [0, 0, 1320, 800],
+    // Data on top, the model as the largest panel, deployment beside it.
+    viewBox: [0, 0, 1320, 1160],
     parts: [
-      { x: 20, y: 25, w: 330, h: 320 },
-      { x: 20, y: 405, w: 330, h: 370 },
-      { x: 400, y: 25, w: 430, h: 750 },
-      { x: 880, y: 25, w: 420, h: 750 },
+      { x: 20, y: 25, w: 565, h: 300 },
+      { x: 735, y: 25, w: 565, h: 300 },
+      { x: 20, y: 385, w: 840, h: 750 },
+      { x: 910, y: 385, w: 390, h: 750 },
     ],
     videos: {
-      human: { x: 44, y: 108, width: 282, height: 158.625 },
-      robot: { x: 44, y: 488, width: 282, height: 158.625 },
-      execution: { x: 904, y: 565, width: 372, height: 209.25 },
+      human: { x: 44, y: 111, width: 320, height: 180 },
+      robot: { x: 759, y: 111, width: 320, height: 180 },
+      execution: { x: 934, y: 933, width: 342, height: 192.375 },
     },
   };
 }
 
-export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = {}) {
+export function createMethodDiagram(host, { onFocus } = {}) {
   const prefix = `wd-method-${++instances}`;
-  const svg = element('svg', { class: 'wd-diagram', role: 'group', 'aria-label': 'Complete WE-Dream method: human pretraining, robot post-training, mixed training attention, and action-only deployment.', preserveAspectRatio: 'xMidYMid meet' }, host);
+  const svg = element('svg', { class: 'wd-diagram', role: 'group', 'aria-label': 'Complete WE-Dream method: human-video pretraining and robot post-training feed a shared world-action model with routed attention, which is deployed with action-only inference.', preserveAspectRatio: 'xMidYMid meet' }, host);
   svg.style.cssText = 'display:block;width:100%;height:auto;overflow:visible;';
   const defs = element('defs', {}, svg);
   COLORS.forEach((color, index) => {
@@ -126,6 +128,14 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     .wd-diagram .wd-core-title{font-size:24px;font-weight:600}
     .wd-diagram .wd-vector-title{font-size:17px;font-weight:500}
     .wd-diagram .wd-component{font-size:16px}
+    .wd-diagram .wd-enc-label{font-size:15px;font-weight:500;fill:#56708a;letter-spacing:0}
+    .wd-diagram .wd-enc-box{font-size:15px}
+    .wd-diagram [data-node="video-head"] text,.wd-diagram [data-node="action-decoder"] text,.wd-diagram [data-node="loss"] text:first-of-type{font-size:16px}
+    .wd-diagram .wd-chip{font-size:14px;font-weight:600;fill:#57688f;letter-spacing:0}
+    .wd-diagram .wd-bar-label{font-size:13px;fill:#627b90;font-weight:500;letter-spacing:0}
+    .wd-diagram .wd-bar-note{font-size:11px;fill:#627b90;font-weight:500;letter-spacing:0}
+    .wd-diagram .wd-bar-value{font-size:14px;font-weight:600;fill:#4d6a80;letter-spacing:0;font-variant-numeric:tabular-nums}
+    .wd-diagram .wd-speedup{font-size:17px;font-weight:600;fill:#497964}
     .wd-diagram .wd-wire{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
     .wd-diagram .wd-flow-dot{stroke:white;stroke-width:1.5}
     .wd-diagram[data-mobile="true"] text{font-size:24px}
@@ -136,11 +146,20 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     .wd-diagram[data-mobile="true"] .wd-core-title{font-size:30px}
     .wd-diagram[data-mobile="true"] .wd-vector-title{font-size:23px}
     .wd-diagram[data-mobile="true"] .wd-component{font-size:22px}
+    .wd-diagram[data-mobile="true"] .wd-enc-label{font-size:20px}
+    .wd-diagram[data-mobile="true"] .wd-enc-box{font-size:21px}
+    .wd-diagram[data-mobile="true"] [data-node="video-head"] text,.wd-diagram[data-mobile="true"] [data-node="action-decoder"] text,.wd-diagram[data-mobile="true"] [data-node="loss"] text:first-of-type{font-size:23px}
+    .wd-diagram[data-mobile="true"] .wd-chip{font-size:19px}
+    .wd-diagram[data-mobile="true"] .wd-bar-label{font-size:18px}
+    .wd-diagram[data-mobile="true"] .wd-bar-note{font-size:15px}
+    .wd-diagram[data-mobile="true"] .wd-bar-value{font-size:19px}
+    .wd-diagram[data-mobile="true"] .wd-speedup{font-size:24px}
     @media(prefers-reduced-motion:reduce){.wd-diagram .wd-part,.wd-diagram .wd-panel{transition:none}}
   `;
   let mobile = window.matchMedia('(max-width: 760px)').matches;
   let layout = geometry(mobile);
-  let root, parts = [], flows = [], rtc = null, routingVisual = null, frozenMark = null;
+  let root, parts = [], flows = [], rtc = null, tokenBars = null, routingVisual = null, frozenMark = null, staticMarks = [];
+  let routeMode = 'train';
   let last = { focus: null, time: 0, still: false };
   let previousFocus = Symbol();
   let destroyed = false;
@@ -149,8 +168,8 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     const p = layout.parts[index];
     const group = element('g', { class: 'wd-part', 'data-part': METHOD_PARTS[index].key, role: 'button', tabindex: 0, 'aria-label': `Focus ${METHOD_PARTS[index].label}` }, root);
     const background = rect(group, p.x, p.y, p.w, p.h, { class: 'wd-panel', rx: 23, fill: `url(#${prefix}-panel-${index})` });
-    label(group, `0${index + 1}${index === 2 ? ' / TRAINING' : index === 3 ? ' / DEPLOYMENT' : ''}`, p.x + 24, p.y + (mobile ? 32 : 27), { class: 'wd-part-number' });
-    label(group, METHOD_PARTS[index].label, p.x + 24, p.y + (mobile ? 66 : 55), { class: 'wd-part-title' });
+    label(group, `0${index + 1}${index === 2 ? ' / MODEL' : index === 3 ? ' / DEPLOYMENT' : ''}`, p.x + 24, p.y + (mobile ? 32 : 27), { class: 'wd-part-number' });
+    label(group, index === 2 ? (mobile ? 'World-action model' : METHOD_PARTS[index].panelTitle) : METHOD_PARTS[index].label, p.x + 24, p.y + (mobile ? 66 : 55), { class: 'wd-part-title' });
     group.addEventListener('click', () => onFocus?.(index));
     group.addEventListener('keydown', event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); onFocus?.(index); } });
     parts.push({ group, background });
@@ -206,73 +225,156 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
   }
 
   function drawPretrain() {
-    const g = panel(0);
+    const g = panel(0), p = layout.parts[0], video = layout.videos.human;
     videoSlot(g, 'human');
-    const lam = mobile ? { x: 60, y: 416, w: 205, h: 54 } : { x: 44, y: 285, w: 124, h: 44 };
-    const target = mobile ? { x: 330, y: 416, w: 210, h: 54 } : { x: 188, y: 285, w: 138, h: 44 };
+    // Desktop places the targets beside the footage; mobile stacks them below it.
+    const side = video.x + video.width + 24;
+    const lam = mobile ? { x: 60, y: 416, w: 205, h: 54 } : { x: side, y: video.y + 14, w: p.x + p.w - 24 - side, h: 46 };
+    const target = mobile ? { x: 330, y: 409, w: 210, h: 68 } : { x: side, y: video.y + 94, w: lam.w, h: 56 };
     const frozen = box(g, 'lam', lam.x, lam.y, lam.w, lam.h, 'Frozen LAM', '', { 'stroke-dasharray': '4 4' });
     frozen.querySelector('text').style.fontSize = mobile ? '22px' : '16px';
     frozenMark = createFrozenMark(frozen, {
       x: lam.x - (mobile ? 14 : 10), y: lam.y - (mobile ? 20 : 14),
       size: mobile ? 44 : 32, variant: 'glassSnowflake',
     });
-    box(g, 'latent-targets', target.x, target.y, target.w, target.h, 'Latent action', '32D', { fill: '#f5eff9', stroke: '#d4c5e1' });
-    const center = mobile ? 300 : 185;
-    const end = layout.videos.human.y + layout.videos.human.height;
-    const lamCenter = lam.x + lam.w / 2;
-    const turnY = lam.y - 11;
-    wire(g, `M${center} ${end + 1} V${turnY - 5} Q${center} ${turnY} ${center - 5} ${turnY} H${lamCenter + 5} Q${lamCenter} ${turnY} ${lamCenter} ${turnY + 5} V${lam.y - 3}`, 0, { id: 'human-to-lam' });
-    wire(g, `M${lam.x + lam.w + 1} ${lam.y + lam.h / 2} H${target.x - 3}`, 0, { id: 'lam-to-latent' });
+    const latent = box(g, 'latent-targets', target.x, target.y, target.w, target.h, 'Latent action', '32D', { fill: '#f5eff9', stroke: '#d4c5e1' });
+    element('title', {}, latent).textContent = 'A frozen latent action model encodes consecutive frames into 32D latent actions. Human pretraining uses a 1D dummy state.';
+    if (mobile) {
+      const center = 300, end = video.y + video.height, lamCenter = lam.x + lam.w / 2, turnY = lam.y - 11;
+      wire(g, `M${center} ${end + 1} V${turnY - 5} Q${center} ${turnY} ${center - 5} ${turnY} H${lamCenter + 5} Q${lamCenter} ${turnY} ${lamCenter} ${turnY + 5} V${lam.y - 3}`, 0, { id: 'human-to-lam' });
+      wire(g, `M${lam.x + lam.w + 1} ${lam.y + lam.h / 2} H${target.x - 3}`, 0, { id: 'lam-to-latent' });
+    } else {
+      const center = lam.x + lam.w / 2;
+      wire(g, `M${video.x + video.width + 2} ${lam.y + lam.h / 2} H${lam.x - 3}`, 0, { id: 'human-to-lam' });
+      wire(g, `M${center} ${lam.y + lam.h + 1} V${target.y - 3}`, 0, { id: 'lam-to-latent' });
+      label(g, 'Dummy state · 1D', center, target.y + target.h + 22, { class: 'wd-quiet', 'text-anchor': 'middle' });
+    }
   }
   function drawPosttrain() {
-    const g = panel(1);
+    const g = panel(1), p = layout.parts[1], video = layout.videos.robot;
     videoSlot(g, 'robot');
-    const x = mobile ? 60 : 44, y = mobile ? 970 : 692, width = mobile ? 480 : 282;
-    label(g, 'Robot action', x, y - (mobile ? 20 : 14), { class: 'wd-vector-title' });
-    actionVector(g, 'robot-targets', x, y, width, mobile ? 70 : 54);
+    if (mobile) {
+      label(g, 'Robot action', 60, 950, { class: 'wd-vector-title' });
+      actionVector(g, 'robot-targets', 60, 970, 480, 70);
+      return;
+    }
+    const x = video.x + video.width + 24, width = p.x + p.w - 24 - x, center = x + width / 2;
+    const action = box(g, 'robot-targets', x, video.y + 6, width, 56, 'Robot action', '80D', { fill: '#eef5fa', stroke: '#c5d9e6' });
+    action.setAttribute('data-dimension', '80');
+    element('title', {}, action).textContent = 'An 80D whole-body command: 14D hand targets, 2D neck targets and a 64D SONIC latent body command.';
+    label(g, 'Hands · Neck · SONIC token', center, video.y + 82, { class: 'wd-quiet', 'text-anchor': 'middle' });
+    const state = box(g, 'robot-state', x, video.y + 102, width, 56, 'Robot state', '45D', { fill: '#f1eff9', stroke: '#d0cbe6' });
+    element('title', {}, state).textContent = '45D proprioceptive state.';
   }
-  function drawTraining() {
-    const g = panel(2);
-    const model = mobile ? { x: 50, y: 1337, w: 500, h: 443 } : { x: 424, y: 201, w: 382, h: 420 };
-    const center = model.x + model.w / 2;
-    const inputY = mobile ? 1245 : 122, inputH = mobile ? 56 : 42;
-    const input = box(g, 'training-input', model.x, inputY, model.w, inputH, 'Visual context · Instruction · State', '', { fill: '#f7f9fc', stroke: '#d2deeb' });
-    element('title', {}, input).textContent = 'Conditioning: observed visual history, a language instruction, and state. Human pretraining uses a 1D dummy state; robot post-training uses 45D proprioception. Text and reference-image features enter cross-attention.';
-    wire(g, `M${center} ${inputY + inputH + 2} V${model.y - 3}`, 2, { id: 'inputs-to-model' });
+  // Fig. 2(c): modality encoders, the shared DiT with routed attention, and the two heads.
+  function drawModel() {
+    const g = panel(2), p = layout.parts[2];
+    const chip = mobile ? { x: p.x + p.w - 214, y: p.y + 16, w: 190, h: 38 } : { x: p.x + p.w - 174, y: p.y + 19, w: 150, h: 30 };
+    rect(g, chip.x, chip.y, chip.w, chip.h, { rx: chip.h / 2, fill: '#ffffff', 'fill-opacity': .8, stroke: '#c9d0e6' });
+    label(g, '16B parameters', chip.x + chip.w / 2, chip.y + chip.h / 2 + (mobile ? 7 : 5), { class: 'wd-chip', 'text-anchor': 'middle' });
+    const size = ROUTING_SIZE[mobile ? 'mobile' : 'desktop'];
+    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + 24, y: p.y + 212, ...size };
+    const encoders = [
+      { id: 'video', label: 'Video', title: 'VAE + patch embed', tokens: ['#a9c6e2', '#e1eef8', '#e1eef8'], strokes: ['#86a9cc', '#8fb4d2', '#8fb4d2'], frozen: true, note: 'Video frames are encoded by a frozen VAE and embedded into tokens.' },
+      { id: 'action', label: 'Action', title: 'Action encoder', tokens: ['#f8e1e9', '#f8e1e9', '#f8e1e9'], strokes: ['#d6a0b6', '#d6a0b6', '#d6a0b6'], note: 'Trainable action encoder: 32D latent actions in human pretraining, 80D robot actions in post-training.' },
+      { id: 'state', label: 'State', title: 'State encoder', tokens: ['#d5c9ea'], strokes: ['#a994cf'], note: 'Trainable state encoder: a 1D dummy state in human pretraining, 45D proprioception in post-training.' },
+      { id: 'text', label: 'Instruction + image', title: 'Text / CLIP', tokens: ['#dfe4ea', '#dfe4ea', '#dfe4ea'], strokes: ['#aab6c3', '#aab6c3', '#aab6c3'], frozen: true, cross: true, note: 'Frozen text and CLIP encoders condition the DiT on the instruction and a reference image through cross-attention.' },
+    ];
+    const metrics = mobile ? { boxW: 236, boxH: 52, label: 22, box: 34, token: 18, tokenY: 98 } : { boxW: 172, boxH: 36, label: 18, box: 30, token: 14, tokenY: 80 };
+    encoders.forEach((encoder, i) => {
+      const cx = mobile ? [170, 430][i % 2] : dit.x + dit.width * (i + .5) / 4;
+      const top = mobile ? p.y + 96 + Math.floor(i / 2) * 140 : p.y + 78;
+      const group = element('g', { 'data-node': `encoder-${encoder.id}` }, g);
+      element('title', {}, group).textContent = encoder.note;
+      label(group, encoder.label, cx, top + metrics.label, { class: 'wd-enc-label', 'text-anchor': 'middle' });
+      const bx = cx - metrics.boxW / 2, by = top + metrics.box;
+      rect(group, bx, by, metrics.boxW, metrics.boxH, { rx: mobile ? 16 : 12, fill: encoder.frozen ? '#f4f7fb' : '#fdfbff', stroke: encoder.frozen ? '#c4d2e2' : '#d3cbe6', ...(encoder.frozen ? { 'stroke-dasharray': '4 4' } : {}) });
+      label(group, encoder.title, cx, by + metrics.boxH / 2 + (mobile ? 7 : 5), { class: 'wd-enc-box', 'text-anchor': 'middle' });
+      if (encoder.frozen) {
+        const mark = createFrozenMark(group, { x: bx - (mobile ? 13 : 9), y: by - (mobile ? 18 : 13), size: mobile ? 40 : 28, variant: 'glassSnowflake' });
+        mark.render({ still: true });
+        staticMarks.push(mark);
+      }
+      const pitch = metrics.token + (mobile ? 5 : 4), span = encoder.tokens.length * pitch - (pitch - metrics.token);
+      encoder.tokens.forEach((fill, j) => element('rect', { x: cx - span / 2 + j * pitch, y: top + metrics.tokenY, width: metrics.token, height: metrics.token, rx: metrics.token * .24, fill, stroke: encoder.strokes[j], 'stroke-width': 1 }, group));
+      if (encoder.cross) label(group, 'cross-attn', cx + span / 2 + (mobile ? 12 : 10), top + metrics.tokenY + metrics.token - (mobile ? 3 : 2), { class: 'wd-quiet' });
+      if (!mobile) wire(g, `M${cx} ${top + metrics.tokenY + metrics.token + 4} V${dit.y - 3}`, 2, { id: `${encoder.id}-to-dit` });
+    });
+    const center = dit.x + dit.width / 2;
+    if (mobile) wire(g, `M${center} ${p.y + 360} V${dit.y - 3}`, 2, { id: 'inputs-to-model' });
     const core = element('g', { 'data-node': 'core' }, g);
-    rect(core, model.x + 3, model.y + 5, model.w, model.h, { fill: '#b8c7df', 'fill-opacity': '.13', stroke: 'none', rx: 21 });
-    rect(core, model.x, model.y, model.w, model.h, { fill: '#fbfcff', stroke: '#b7c7dc', rx: 21 });
-    label(core, 'Shared DiT', center, model.y + (mobile ? 42 : 39), { class: 'wd-core-title', 'text-anchor': 'middle' });
-    const routingBox = mobile
-      ? { x: 60, y: 1390, width: 480, height: 365 }
-      : { x: 438, y: 260, width: 354, height: 340 };
-    routingVisual = createRoutingVisual(core, { prefix, ...routingBox, mobile, variant: routeVariant });
-    const outputY = mobile ? 1840 : 666;
-    const outputW = mobile ? 236 : 182;
-    const leftX = mobile ? 50 : 424, rightX = mobile ? 314 : 624;
-    const junctionY = mobile ? 1810 : 644;
-    const leftCenter = leftX + outputW / 2, rightCenter = rightX + outputW / 2;
-    wire(g, `M${center} ${model.y + model.h + 1} V${junctionY - 6} Q${center} ${junctionY} ${center - 6} ${junctionY} H${leftCenter + 6} Q${leftCenter} ${junctionY} ${leftCenter} ${junctionY + 6} V${outputY - 3}`, 2, { id: 'video-prediction' });
-    wire(g, `M${center} ${model.y + model.h + 1} V${junctionY - 6} Q${center} ${junctionY} ${center + 6} ${junctionY} H${rightCenter - 6} Q${rightCenter} ${junctionY} ${rightCenter} ${junctionY + 6} V${outputY - 3}`, 2, { id: 'action-prediction' });
-    box(g, 'videoLoss', leftX, outputY, outputW, mobile ? 80 : 64, 'Video prediction', 'Video loss', { fill: '#f1f7fa' });
-    box(g, 'actionLoss', rightX, outputY, outputW, mobile ? 80 : 64, 'Action prediction', 'Action loss', { fill: '#f6f1fa' });
+    rect(core, dit.x + 3, dit.y + 5, dit.width, dit.height, { fill: '#b8c7df', 'fill-opacity': '.13', stroke: 'none', rx: 21 });
+    rect(core, dit.x, dit.y, dit.width, dit.height, { fill: '#fbfcff', stroke: '#b7c7dc', rx: 21 });
+    routingVisual = createRoutingVisual(core, { prefix, x: dit.x, y: dit.y, mobile, onMode: mode => { routeMode = mode; render(last); } });
+    const bottom = dit.y + dit.height;
+    if (mobile) {
+      const headY = bottom + 40, lossY = headY + 106;
+      box(g, 'video-head', 50, headY, 236, 70, 'Video head', '', { fill: '#f1f7fa' });
+      box(g, 'action-decoder', 314, headY, 236, 70, 'Action decoder', '', { fill: '#f6f1fa' });
+      box(g, 'loss', 120, lossY, 360, 64, 'Flow-matching loss', 'video + action', { fill: '#f7f9fc', stroke: '#d2deeb' });
+      [168, 432].forEach((x, i) => {
+        wire(g, `M${x} ${bottom + 1} V${headY - 3}`, 2, { id: i ? 'action-prediction' : 'video-prediction' });
+        wire(g, `M${x} ${headY + 71} V${lossY - 3}`, 2, { id: i ? 'action-loss' : 'video-loss' });
+      });
+    } else {
+      const headY = bottom + 32, mid = headY + 24, video = p.x + 64, loss = p.x + 280, action = p.x + 596;
+      box(g, 'video-head', video, headY, 180, 48, 'Video head', '', { fill: '#f1f7fa' });
+      box(g, 'loss', loss, headY, 280, 48, 'Flow-matching loss', 'video + action', { fill: '#f7f9fc', stroke: '#d2deeb' });
+      box(g, 'action-decoder', action, headY, 180, 48, 'Action decoder', '', { fill: '#f6f1fa' });
+      wire(g, `M${video + 90} ${bottom + 1} V${headY - 3}`, 2, { id: 'video-prediction' });
+      wire(g, `M${action + 90} ${bottom + 1} V${headY - 3}`, 2, { id: 'action-prediction' });
+      wire(g, `M${video + 181} ${mid} H${loss - 3}`, 2, { id: 'video-loss' });
+      wire(g, `M${action - 1} ${mid} H${loss + 283}`, 2, { id: 'action-loss' });
+    }
+    return dit;
+  }
+  function drawTokenBars(g, x, y, width) {
+    const height = mobile ? 180 : 124, pad = mobile ? 18 : 16;
+    const block = element('g', { 'data-node': 'action-only-policy', role: 'img', 'aria-label': 'Action-only inference updates 25 tokens per DiT pass instead of 465 in joint mode, 94.6% fewer. Mean server-side latency falls from 751 ms to 260 ms, a 2.9× speedup on one RTX 5090.' }, g);
+    element('title', {}, block).textContent = 'Token counts are for the default input size. Latency is mean server-side inference latency on one RTX 5090 with otherwise identical settings.';
+    rect(block, x, y, width, height, { rx: 16, fill: '#edf6f1', stroke: '#bfd9cb' });
+    const head = label(block, 'Action-only inference', x + pad, y + (mobile ? 38 : 27), { class: 'wd-vector-title' });
+    head.style.fontWeight = '600';
+    label(block, 'tokens per DiT pass', x + width - pad, y + (mobile ? 38 : 27), { class: 'wd-quiet', 'text-anchor': 'end' });
+    const barX = x + (mobile ? 150 : 100), barW = width - (mobile ? 220 : 154), barH = mobile ? 22 : 15, inset = 2;
+    const kept = mobile ? 14 : 10, rowY = mobile ? [y + 56, y + 90] : [y + 40, y + 63];
+    const rows = ['Joint', 'Action-only'].map((name, i) => {
+      const top = rowY[i], baseline = top + barH / 2 + (mobile ? 6 : 4.5), videoX = barX + inset + kept + 2, videoW = barW - kept - inset * 2 - 2;
+      const row = element('g', { 'data-token-row': i ? 'action-only' : 'joint', 'data-tokens': i ? 25 : 465 }, block);
+      const caption = label(row, name, x + pad, baseline, { class: 'wd-bar-label' });
+      if (i) { caption.style.fontWeight = '600'; caption.style.fill = '#497964'; }
+      element('rect', { x: barX, y: top, width: barW, height: barH, rx: barH / 3, fill: '#ffffff', 'fill-opacity': .85, stroke: i ? '#a9cbbb' : '#c9d6e2', 'stroke-width': 1 }, row);
+      element('rect', { x: barX + inset, y: top + inset, width: kept, height: barH - inset * 2, rx: 3, fill: '#f0c3d2' }, row);
+      if (i) element('rect', { x: videoX, y: top + inset, width: videoW, height: barH - inset * 2, rx: 3, fill: 'none', stroke: '#9dbfb0', 'stroke-width': 1, 'stroke-dasharray': '3 3' }, row);
+      const fill = element('rect', { x: videoX, y: top + inset, width: videoW, height: barH - inset * 2, rx: 3, fill: '#cfe2f1' }, row);
+      const note = label(row, i ? '94.6% fewer' : 'future video', videoX + videoW / 2, baseline - .5, { class: 'wd-bar-note', 'text-anchor': 'middle' });
+      if (i) note.style.fill = '#497964';
+      const value = label(row, i ? '25' : '465', x + width - pad, baseline + .5, { class: 'wd-bar-value', 'text-anchor': 'end' });
+      return { fill, note, value, videoW };
+    });
+    const ruleY = y + (mobile ? 128 : 88), lineY = y + (mobile ? 160 : 110);
+    element('path', { d: `M${x + pad} ${ruleY} H${x + width - pad}`, stroke: '#cfe3d8', 'stroke-width': 1 }, block);
+    label(block, '2.9× faster', x + pad, lineY, { class: 'wd-speedup' });
+    label(block, '751 → 260 ms mean latency', x + width - pad, lineY, { class: mobile ? 'wd-small' : 'wd-quiet', 'text-anchor': 'end' });
+    tokenBars = { ...rows[1], shown: '' };
+    return height;
   }
   function drawDeployment() {
-    const g = panel(3);
-    const x = mobile ? 60 : 904, width = mobile ? 480 : 372, center = x + width / 2;
-    const observationY = mobile ? 2120 : 122;
-    const policyY = mobile ? 2220 : 197;
-    const input = box(g, 'observed-context', x, observationY, width, mobile ? 60 : 42, 'Observations · Instruction · Robot state', '', { fill: '#f4f8f6', stroke: '#d2e2d9' });
-    input.querySelector('text').style.fontSize = mobile ? '23px' : '17px';
+    const g = panel(3), p = layout.parts[3], video = layout.videos.execution;
+    const x = mobile ? 60 : p.x + 24, width = mobile ? 480 : p.w - 48, center = x + width / 2;
+    const observationY = p.y + (mobile ? 100 : 76), observationH = mobile ? 60 : 38;
+    const blockY = p.y + (mobile ? 196 : 132);
+    const input = box(g, 'observed-context', x, observationY, width, observationH, 'Observations · Instruction · Robot state', '', { fill: '#f4f8f6', stroke: '#d2e2d9' });
+    input.querySelector('text').style.fontSize = mobile ? '23px' : '16px';
     element('title', {}, input).textContent = 'Observed head-camera frames and retained visual history, a language instruction, and the current 45D proprioceptive state condition action-only inference.';
-    box(g, 'action-only-policy', x, policyY, width, mobile ? 76 : 62, 'Action-only prediction', 'Future video omitted', { fill: '#edf6f1', stroke: '#bfd9cb' });
-    wire(g, `M${center} ${observationY + (mobile ? 62 : 44)} V${policyY - 3}`, 3, { id: 'context-to-policy' });
-    const chunkY = mobile ? 2340 : 296;
-    wire(g, `M${center} ${policyY + (mobile ? 78 : 64)} V${chunkY - (mobile ? 27 : 24)}`, 3, { id: 'policy-to-chunk' });
+    wire(g, `M${center} ${observationY + observationH + 2} V${blockY - 3}`, 3, { id: 'context-to-policy' });
+    const blockBottom = blockY + drawTokenBars(g, x, blockY, width);
+    const chunkY = p.y + (mobile ? 444 : 294);
+    wire(g, `M${center} ${blockBottom + 2} V${chunkY - (mobile ? 27 : 24)}`, 3, { id: 'policy-to-chunk' });
     const chunk = element('g', { 'data-node': 'chunk', 'data-actions': '24', 'data-replan-stride': '12', role: 'img', 'aria-label': 'Real-time chunking: 24-action prediction windows advance by 12 actions and overlap by 50%. Execution continues while a new chunk is predicted; the ready chunk takes over at the current time, without restarting. Animation timing is illustrative.' }, g);
     element('title', {}, chunk).textContent = '24-action windows, 12-action stride, 50% prediction overlap. The line marks the current execution time; rows alternate as ready chunks take over. Guidance decays across the overlap. Inference delay is illustrative, not measured.';
     label(chunk, 'RTC · 24-action chunks', center, chunkY, { class: 'wd-vector-title', 'text-anchor': 'middle' });
-    const chunkWidth = mobile ? 438 : 330;
+    const chunkWidth = mobile ? 438 : 318;
     const pitch = chunkWidth / 36, cellW = pitch - (mobile ? 3 : 2);
     const startX = center - chunkWidth / 2;
     const rowY = [chunkY + (mobile ? 20 : 15), chunkY + (mobile ? 48 : 37)];
@@ -299,52 +401,64 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
     element('path', { d: `M${cursorX} ${rowY[0] - 4} V${rowY[1] + rowH + 4}`, stroke: '#75a894', 'stroke-width': 1.4, 'stroke-linecap': 'round', opacity: .65, 'data-rtc-playhead': 'true' }, chunk);
     const dot = element('circle', { cx: cursorX, cy: rowY[0] + rowH / 2, r: mobile ? 4.5 : 3.3, fill: '#6c9e8b', stroke: '#ffffff', 'stroke-width': 1.3, 'data-rtc-executing': 'true' }, chunk);
     rtc = { chunk, strips, overlap, dot, startX, pitch, rowY, rowH };
-    const vectorY = mobile ? 2440 : 371;
-    actionVector(g, 'deployment-action', x, vectorY, width, mobile ? 72 : 58);
+    const vectorY = p.y + (mobile ? 544 : 365), vectorH = mobile ? 72 : 58;
+    actionVector(g, 'deployment-action', x, vectorY, width, vectorH);
     wire(g, `M${center} ${rowY[1] + rowH + 5} V${vectorY - 5}`, 3, { id: 'chunk-to-vector' });
-    const controlsY = mobile ? 2560 : 472;
-    const controlsH = mobile ? 60 : 48;
+    const controlsY = p.y + (mobile ? 664 : 462);
+    const controlsH = mobile ? 60 : 44;
     const controlsW = mobile ? 226 : 176;
-    const sonicX = mobile ? 314 : 1100;
+    const sonicX = x + width - controlsW;
     const directCenter = x + controlsW / 2, sonicCenter = sonicX + controlsW / 2;
-    const bottom = vectorY + (mobile ? 72 : 58);
+    const bottom = vectorY + vectorH;
     wire(g, `M${sonicCenter} ${bottom + 1} V${controlsY - 3}`, 3, { id: 'body-to-sonic' });
     box(g, 'sonic-control', sonicX, controlsY, controlsW, controlsH, 'SONIC controller', 'Body joints', { fill: '#eff7f2' });
-    const video = layout.videos.execution;
     wire(g, `M${directCenter} ${bottom + 1} V${video.y - 4}`, 3, { id: 'direct-to-execution' });
     wire(g, `M${sonicCenter} ${controlsY + controlsH + 1} V${video.y - 4}`, 3, { id: 'sonic-to-execution' });
     label(g, '30 Hz command stream', center, video.y - (mobile ? 15 : 10), { class: 'wd-quiet', 'text-anchor': 'middle' });
     videoSlot(g, 'execution');
   }
-  function drawConnections() {
+  function drawConnections(dit) {
     const g = element('g', { 'data-node': 'architecture-connections', 'aria-hidden': 'true' }, root);
-    const pre = layout.parts[0], post = layout.parts[1];
-    const transferX = pre.x + pre.w / 2;
-    wire(g, `M${transferX} ${pre.y + pre.h + 3} V${post.y - 5}`, 1, { id: 'pretrained-weights', owners: [0, 1], opacity: .6 });
-    label(g, 'Pretrained weights', transferX + 16, (pre.y + pre.h + post.y) / 2 + 4, { class: 'wd-quiet' });
+    const [pre, post, model, deploy] = layout.parts;
     if (mobile) {
-      wire(g, 'M542 443 H570 Q588 443 588 461 V1470 Q588 1482 576 1482 H553', 0, { id: 'latent-to-model', owners: [0, 2], opacity: .42 });
-      wire(g, 'M542 1005 H566 Q588 1005 588 1027 V1482', 1, { id: 'robot-to-model', owners: [1, 2], opacity: .42 });
-      wire(g, 'M300 1963 V2015', 3, { id: 'trained-model-to-deployment', owners: [2, 3], opacity: .6 });
-    } else {
-      wire(g, 'M328 307 H421', 0, { id: 'latent-to-model', owners: [0, 2] });
-      wire(g, 'M328 719 H367 Q375 719 375 711 V593 Q375 585 383 585 H421', 1, { id: 'robot-to-model', owners: [1, 2] });
-      wire(g, 'M809 228 H901', 3, { id: 'trained-model-to-deployment', owners: [2, 3] });
+      const transferX = pre.x + pre.w / 2, entry = dit.y + 60;
+      wire(g, `M${transferX} ${pre.y + pre.h + 3} V${post.y - 5}`, 1, { id: 'pretrained-weights', owners: [0, 1], opacity: .6 });
+      label(g, 'Pretrained weights', transferX + 16, (pre.y + pre.h + post.y) / 2 + 4, { class: 'wd-quiet' });
+      wire(g, `M542 443 H570 Q588 443 588 461 V${entry - 12} Q588 ${entry} 576 ${entry} H${dit.x + dit.width + 3}`, 0, { id: 'latent-to-model', owners: [0, 2], opacity: .42 });
+      wire(g, `M542 1005 H566 Q588 1005 588 1027 V${entry}`, 1, { id: 'robot-to-model', owners: [1, 2], opacity: .42 });
+      wire(g, `M300 ${model.y + model.h + 3} V${deploy.y - 5}`, 3, { id: 'trained-model-to-deployment', owners: [2, 3], opacity: .6 });
+      return;
     }
+    const middle = (pre.x + pre.w + post.x) / 2, weightsY = pre.y + pre.h / 2 + 12;
+    wire(g, `M${pre.x + pre.w + 4} ${weightsY} H${post.x - 5}`, 1, { id: 'pretrained-weights', owners: [0, 1], opacity: .6 });
+    label(g, 'Pretrained', middle, weightsY - 30, { class: 'wd-quiet', 'text-anchor': 'middle' });
+    label(g, 'weights', middle, weightsY - 13, { class: 'wd-quiet', 'text-anchor': 'middle' });
+    const gapY = (pre.y + pre.h + model.y) / 2 + 4, latentX = pre.x + 220, robotX = post.x + 65;
+    wire(g, `M${latentX} ${pre.y + pre.h + 3} V${model.y - 5}`, 0, { id: 'latent-to-model', owners: [0, 2] });
+    label(g, 'Latent-action targets', latentX + 14, gapY, { class: 'wd-quiet' });
+    wire(g, `M${robotX} ${post.y + post.h + 3} V${model.y - 5}`, 1, { id: 'robot-to-model', owners: [1, 2] });
+    label(g, 'Robot actions · state', robotX - 14, gapY, { class: 'wd-quiet', 'text-anchor': 'end' });
+    const deployY = routingVisual.anchors.actionLaneY;
+    wire(g, `M${dit.x + dit.width + 2} ${deployY} H${deploy.x - 4}`, 3, { id: 'trained-model-to-deployment', owners: [2, 3] });
+    label(g, 'deploy', (model.x + model.w + deploy.x) / 2, deployY - 10, { class: 'wd-quiet', 'text-anchor': 'middle' });
   }
   function build() {
     routingVisual?.destroy();
     routingVisual = null;
     frozenMark?.destroy();
     frozenMark = null;
+    staticMarks.forEach(mark => mark.destroy());
+    staticMarks = [];
     root?.remove();
-    parts = []; flows = []; rtc = null;
+    parts = []; flows = []; rtc = null; tokenBars = null;
     previousFocus = Symbol();
     layout = geometry(mobile);
     svg.setAttribute('viewBox', layout.viewBox.join(' '));
     svg.dataset.mobile = String(mobile);
     root = element('g', {}, svg);
-    drawPretrain(); drawPosttrain(); drawTraining(); drawDeployment(); drawConnections();
+    drawPretrain(); drawPosttrain();
+    const dit = drawModel();
+    drawDeployment(); drawConnections(dit);
   }
   function render({ focus = null, time = 0, still = false } = {}) {
     if (destroyed) return;
@@ -376,7 +490,23 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
       flow.dot.setAttribute('cx', point.x);
       flow.dot.setAttribute('cy', point.y);
     });
-    routingVisual?.render({ time, still, active: focus === null || focus === 2 });
+    // Focusing deployment shows the same checkpoint in its inference modes.
+    const mode = focus === 3 ? 'infer' : routeMode;
+    svg.dataset.routingView = mode;
+    routingVisual?.render({ time, still, active: focus === null || focus >= 2, mode });
+    if (tokenBars) {
+      // Future-video tokens leave the action-only pass; counts follow the bar.
+      const phase = !still && (focus === null || focus === 3) ? (time % 9000) / 9000 : .5;
+      const ease = value => value * value * (3 - 2 * value);
+      const refill = phase >= .9 ? ease((phase - .9) / .1) : 0;
+      const present = phase < .12 ? 1 : phase < .3 ? 1 - ease((phase - .12) / .18) : 0;
+      const share = Math.max(present, refill);
+      tokenBars.fill.setAttribute('width', (tokenBars.videoW * (phase >= .9 ? 1 : present)).toFixed(2));
+      tokenBars.fill.setAttribute('opacity', (phase >= .9 ? refill : 1).toFixed(3));
+      tokenBars.note.setAttribute('opacity', (1 - share).toFixed(3));
+      const tokens = String(Math.round(25 + 440 * share));
+      if (tokens !== tokenBars.shown) { tokenBars.shown = tokens; tokenBars.value.textContent = tokens; }
+    }
     frozenMark?.render({ time, still: still || (focus !== null && focus !== 0) });
     if (rtc) {
       const moving = !still && (focus === null || focus === 3);
@@ -419,5 +549,5 @@ export function createMethodDiagram(host, { onFocus, routeVariant = 'pulse' } = 
   }
   build();
   render(last);
-  return { render, resize, getLayout: () => layout, destroy() { destroyed = true; routingVisual?.destroy(); frozenMark?.destroy(); root?.remove(); svg.remove(); } };
+  return { render, resize, getLayout: () => layout, destroy() { destroyed = true; routingVisual?.destroy(); frozenMark?.destroy(); staticMarks.forEach(mark => mark.destroy()); root?.remove(); svg.remove(); } };
 }
