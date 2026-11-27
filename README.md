@@ -17,7 +17,7 @@ node scripts/build-site.mjs --check
 
 The script uses pinned esbuild 0.25.12 through npm's tool cache. Its first run needs access to the npm registry; no project dependency installation or persistent `node_modules` directory is needed. It bundles the opening application separately from the Method, Data, Results, and vendored HLS modules. Those modules load only when a section approaches the viewport or playback is requested. The CSS entry order matches the source preview, and font URLs retain their relative `assets/fonts/` paths.
 
-A build writes `app.bundle.<sha256-prefix>.js`, `styles.bundle.<sha256-prefix>.css`, and hashed modules in `chunks/`, then updates their two URL attributes and the managed search/share metadata in `index.html`. It preserves the embedded hero atlas and visible page content, leaves media untouched, and keeps historical bundles. Rebuild after each completed editing pass, refresh the homepage-derived sharing cover, and check the generated metadata. Deployment is a separate operation.
+A build writes `app.bundle.<sha256-prefix>.js`, `styles.bundle.<sha256-prefix>.css`, and hashed modules in `chunks/`, then updates their two URL attributes and the managed search/share metadata in `index.html`. It preserves the embedded hero atlas and visible page content, and leaves media untouched. It does not delete the bundles it replaces; remove superseded bundles and chunks before committing, so the branch holds one current build. Rebuild after each completed editing pass, refresh the homepage-derived sharing cover, and check the generated metadata. Deployment is a separate operation.
 
 `--check` compiles into a temporary directory and exits nonzero if the production bundles, their entry URLs, page metadata, or sharing-cover source fingerprint are stale. It does not modify website files. This verifies packaging, not the availability of every video or browser playback. Add any new standalone stylesheet to `styleSources` in the build script and to the local source preview's stylesheet list, in the same cascade order.
 
@@ -35,7 +35,13 @@ node scripts/build-site.mjs --check
 
 If deliberately preparing an existing sparse checkout for deployment, `git sparse-checkout disable` materializes the omitted tracked files and can download substantial media. Do this only when a full deployment checkout is needed. Do not publish the current sparse working folder by copying its visible files. Production has no fallback to the original website; all referenced assets must be served from the new site's own checkout.
 
-When publication is authorized, build a deployment artifact from the `website` branch and publish it through GitHub Pages. Include the current bundles and referenced assets, rather than uploading every historical media variant. Keep `.nojekyll`. Review the bundled page through a static server at a project subpath such as `/WE-Dream/`, and verify Data videos, ID/L1/L2 navigation and playback, fonts, Method, and Results there. Do not use the source-preview middleware for this production check, because it replaces the bundles with source modules and may conceal missing media. The build command itself never commits, pushes, changes Pages settings, or publishes.
+When publication is authorized, build a deployment artifact from the `website` branch and publish it through GitHub Pages. The branch holds the current bundles and the assets the page references, so it can be published as it is. Keep `.nojekyll`. Review the bundled page through a static server at a project subpath such as `/WE-Dream/`, and verify Data videos, ID/L1/L2 navigation and playback, fonts, Method, and Results there. Do not use the source-preview middleware for this production check, because it replaces the bundles with source modules and may conceal missing media. The build command itself never commits, pushes, changes Pages settings, or publishes.
+
+## Site size
+
+GitHub Pages supports published sites up to 1 GB. The `website` branch holds the files the page references, together with the source modules, build scripts and license notices: about 981 MB in total. The two 1080p copies of each demonstration, the `stream1080` HLS rendition and the `hd1080` MP4 fallback, account for about 708 MB of that.
+
+Check the total before adding media. Replace a file rather than keeping the earlier variant beside it, and remove media that no playlist or data file references. Earlier versions remain available in the Git history. License and source notices stay with the directories they cover, including where the media they describe has been replaced.
 
 ## Opening-wall media loading
 
