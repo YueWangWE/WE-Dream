@@ -47,3 +47,42 @@ updateCurrentSection();
 
 
 (()=>{function align(){const c=document.querySelector('.hero-content'),h=document.querySelector('.hero'),t=document.querySelector('.hero-tldr');if(!c||!h||!t)return;c.style.setProperty('--hero-shift','0px');if(innerWidth<=760)return;const distance=h.getBoundingClientRect().bottom-t.getBoundingClientRect().bottom-36;c.style.setProperty('--hero-shift',Math.max(0,distance)*(2/3)+'px')}document.fonts.ready.then(align);window.addEventListener('resize',align)})();
+
+
+// Keep the project movie entirely out of the opening-page media requests.
+const overviewVideo = document.querySelector('.overview-video');
+const overviewPlay = document.querySelector('.overview-video-play');
+if (overviewVideo && overviewPlay) {
+  function revealOverviewPoster() {
+    if (!overviewVideo.getAttribute('poster')) overviewVideo.poster = overviewVideo.dataset.poster;
+  }
+  if ('IntersectionObserver' in window) {
+    const posterObserver = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      revealOverviewPoster();
+      posterObserver.disconnect();
+    }, { rootMargin: '300px 0px' });
+    posterObserver.observe(overviewVideo);
+  }
+  overviewPlay.addEventListener('click', async () => {
+    if (overviewPlay.disabled) return;
+    overviewPlay.disabled = true;
+    revealOverviewPoster();
+    if (!overviewVideo.getAttribute('src')) overviewVideo.src = overviewVideo.dataset.src;
+    overviewVideo.controls = true;
+    overviewPlay.hidden = true;
+    try {
+      await overviewVideo.play();
+      overviewVideo.focus({ preventScroll: true });
+    } catch {
+      overviewPlay.hidden = false;
+      overviewPlay.focus({ preventScroll: true });
+    } finally {
+      overviewPlay.disabled = false;
+    }
+  });
+  overviewVideo.addEventListener('error', () => {
+    overviewPlay.hidden = false;
+    overviewPlay.disabled = false;
+  });
+}

@@ -23,3 +23,12 @@
 @media(prefers-reduced-motion:reduce){.site-header nav a,.site-header .wordmark{transition:none}}
 /* Keep the original, non-floating navigation on phones. */
 @media(max-width:760px){.site-header{position:absolute;padding:23px 20px}.mobile-nav{position:absolute;top:78px}.site-header.is-scrolled .wordmark{background:transparent;box-shadow:none;padding:0;margin:0;backdrop-filter:none}}
+
+/* The full video is requested only after an explicit play action. */
+.overview-video-frame{position:relative}
+.overview-video-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:68px;height:68px;padding:0;border:1px solid #ffffffa6;border-radius:50%;background:#263f58eb;color:#fff;box-shadow:0 5px 24px #172f4940;cursor:pointer;transition:background .18s ease,box-shadow .18s ease}
+.overview-video-play svg{width:30px;height:30px;fill:currentColor}
+.overview-video-play:hover{background:#3a5874;box-shadow:0 7px 30px #172f4959}
+.overview-video-play:focus-visible{outline:3px solid #fff;outline-offset:5px}
+.overview-video-play[hidden]{display:none}
+@media(max-width:760px){.overview-video-play{width:56px;height:56px}.overview-video-play svg{width:26px;height:26px}}
