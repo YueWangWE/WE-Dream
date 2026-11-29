@@ -42,8 +42,7 @@ export async function mountResultsExplorer(root) {
     <div class="rx-toolbar"><div class="rx-chart-label"><span></span><button type="button" class="rx-reset" hidden>Overall ↗</button></div></div>
     <div class="rx-chart"></div>
     <section class="rx-deployment" aria-labelledby="rx-deployment-title" hidden></section>
-    <details class="rx-per-task"><summary><span class="rx-per-task-label">Per-task results</span><span class="rx-per-task-toggle" aria-hidden="true"></span></summary><div class="rx-table-wrap" tabindex="0" role="region" aria-label="Per-task results; scroll horizontally for more tasks"></div><div class="rx-task-detail" aria-live="polite" hidden></div></details>
-    <div class="rx-foot"><p class="rx-definition"></p></div>`;
+    <details class="rx-per-task"><summary><span class="rx-per-task-label">Per-task results</span><span class="rx-per-task-toggle" aria-hidden="true"></span></summary><div class="rx-table-wrap" tabindex="0" role="region" aria-label="Per-task results; scroll horizontally for more tasks"></div><div class="rx-task-detail" aria-live="polite" hidden></div></details>`;
   const chart = root.querySelector('.rx-chart');
   const table = root.querySelector('.rx-table-wrap');
   const detail = root.querySelector('.rx-task-detail');
@@ -153,7 +152,7 @@ export async function mountResultsExplorer(root) {
           <strong></strong><span class="rx-route-tip" id="rx-tip-${r.key}" role="tooltip"></span>
         </button>`).join('')}
         <div class="rx-route-scale" aria-hidden="true"><span>0</span><span>100%</span></div>
-      </section>`).join('')}</div><p class="rx-route-note">Both mixed routes use the same checkpoint.</p>`;
+      </section>`).join('')}</div><p class="rx-route-note">Initialized from Wan2.1 without human-video pretraining. Both mixed-routing inference modes use the same checkpoint.</p>`;
       // Establish the starting widths once; subsequent metric changes reuse the bars.
       void chart.offsetWidth;
     }
@@ -206,8 +205,8 @@ export async function mountResultsExplorer(root) {
     root.querySelector('.rx-deployment').hidden = !isRouting;
     root.dataset.level = level; root.dataset.study = study;
     const summaryKey = study === 'objective' ? 'latent-2k' : 'we-dream-10k';
-    root.querySelector('.rx-summary-model').textContent = isRouting ? 'In-distribution · Wan2.1 initialization, no human-video pretraining' : methods[summaryKey].label;
-    root.querySelector('.rx-toolbar').hidden = isRouting && task === 'overall';
+    root.querySelector('.rx-summary-model').textContent = isRouting ? 'In-distribution' : methods[summaryKey].label;
+    root.querySelector('.rx-toolbar').hidden = task === 'overall';
     root.querySelectorAll('.rx-level-card').forEach(b => {
       const result = lookup.get(`${summaryKey}:${b.dataset.level}`).overall[metric];
       b.querySelector('.rx-level-value').textContent = pct(result);
@@ -222,12 +221,7 @@ export async function mountResultsExplorer(root) {
     root.querySelector('.rx-reset').hidden = task === 'overall';
     if (isRouting) renderRouting(); else if (study === 'scaling') renderScaling(list); else renderBars(list);
     if (rebuildTable) renderTable(list);
-    const definition = metric === 'sr' ? 'Success rate measures fully completed trials.' : 'Task progress is the average fraction of task stages completed.';
-    const unit = level === 'l1' ? 'condition' : level === 'l2' ? 'task composition' : 'task';
-    const protocol = task === 'overall'
-      ? `Each model is evaluated 10 times per ${unit} (${l.tasks.length} ${unit}s in total).`
-      : `Each model is evaluated 10 times for this ${unit}.`;
-    root.querySelector('.rx-definition').textContent = `${protocol} ${definition}`;
+
   }
   root.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => { level = b.dataset.level; task = 'overall'; render(); }, { signal }));
   root.querySelectorAll('[data-study]').forEach(b => b.addEventListener('click', () => { study = b.dataset.study; task = 'overall'; render(); }, { signal }));

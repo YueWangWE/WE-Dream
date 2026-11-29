@@ -1,6 +1,13 @@
+import { createFrozenMark } from './frozen-mark.js?v=v38';
 import { videoFullyBuffered } from './video-warm.js?v=v38';
-import { METHOD_OVERVIEW, METHOD_PARTS, createMethodDiagram } from './method-diagram.js?v=v38';
-
+import { METHOD_PARTS, createMethodDiagram, sampleMethodFlow } from './method-diagram.js?v=v38';
+const media='assets/media/inline-v1/';
+function video(name){const descriptions={human:'Human first-person demonstrations',robot:'Robot demonstrations from the head camera',execution:'Whole-body clothes collection'};return `<video aria-label="${descriptions[name]}" muted playsinline loop preload="none" data-src="${media}method-${name}.mp4" poster="${media}method-${name}-poster.webp"></video>`}
+function expandedStages(){return `<div class="mo-stages mo-stages-expanded">
+ <article class="mo-stage mo-human"><h3>Latent-action pretraining</h3><div class="mo-stage-flow" data-training-flow="human"><div class="mo-stage-video">${video('human')}</div><div class="mo-stage-targets"><div class="mo-lam mo-flow-node"><svg class="mo-lam-frost" viewBox="0 0 32 32" aria-hidden="true"></svg>Frozen LAM</div><div class="mo-latent mo-flow-node">Latent action <span>32D</span></div></div><svg class="mo-stage-wires" aria-hidden="true"></svg></div></article>
+ <div class="mo-transfer"><span>Pretrained weights</span><i aria-hidden="true">→</i></div>
+ <article class="mo-stage mo-robot"><h3>Robot post-training</h3><div class="mo-stage-flow" data-training-flow="robot"><div class="mo-stage-video">${video('robot')}</div><div class="mo-stage-targets"><div class="mo-robot-actions"><div class="mo-target-label">Robot actions</div><div class="mo-action-components"><span>Neck<small>2D</small></span><span>Hands<small>14D</small></span><span>SONIC token<small>64D</small></span></div></div></div><svg class="mo-stage-wires" aria-hidden="true"></svg></div></article>
+ </div>`}
 export function createMethodVideoController(video, { mayPlay, shouldSuspend, signal } = {}) {
   let saved = null, restoring = false, disposed = false;
   function suspend() {
@@ -53,109 +60,106 @@ export function createMethodVideoController(video, { mayPlay, shouldSuspend, sig
   return { sync, destroy };
 }
 
-export function mountMethodFigure(root) {
-  if (!root) return;
-  const abort = new AbortController(), { signal } = abort;
-  const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
-  let selected = null, preview;
-  let inView = false, destroyed = false, frame = 0, last = 0, drawn = 0, time = 0;
-  const focus = () => preview === undefined ? selected : preview;
-  root.classList.add('method-explorer', 'method-overview');
-  root.innerHTML = `
-    <div class="mf-parts" role="group" aria-label="Highlight a part of the method">
-      <button class="mf-overview-button" type="button" data-focus="all" aria-pressed="true">Full method</button>
-      ${METHOD_PARTS.map((part,i)=>`<button type="button" data-focus="${i}" aria-pressed="false"><span class="mf-part-index">0${i+1}</span><span>${part.label}</span></button>`).join('')}
-    </div>
-    <div class="mf-viewport">
-      <div class="mf-diagram"></div>
-      <div class="mf-method-film" data-method-film="human" data-part="0"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/inline-v1/method-human.mp4" poster="assets/media/inline-v1/method-human-poster.webp" aria-label="One EgoDex, one EgoVerse and two EgoWE first-person demonstrations in a video mosaic"></video></div></div>
-      <div class="mf-method-film" data-method-film="robot" data-part="1"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/inline-v1/method-robot.mp4" poster="assets/media/inline-v1/method-robot-poster.webp" aria-label="Four robot demonstrations from the G1 head camera in a video mosaic"></video></div></div>
-      <div class="mf-method-film" data-method-film="execution" data-part="3"><div class="mf-film-frame"><video muted loop playsinline preload="none" data-src="assets/media/inline-v1/method-execution.mp4" poster="assets/media/inline-v1/method-execution-poster.webp" aria-label="WE-Dream executing a whole-body clothes collection task"></video></div></div>
-    </div>
-    <div class="mf-overview-footer" aria-label="Method explanation"><h3 class="mf-focus-title"></h3><p class="mf-focus-caption"></p></div>`;
-  const viewport = root.querySelector('.mf-viewport');
-  const buttons = [...root.querySelectorAll('[data-focus]')];
-  const films = [...root.querySelectorAll('[data-method-film]')];
-  const on = (target,event,fn) => target.addEventListener(event,fn,{signal});
-  const diagram = createMethodDiagram(root.querySelector('.mf-diagram'), {onFocus:index=>selectPart(index)});
-  function videoVisible(video) {
-    const r=video.getBoundingClientRect();
-    return r.width>0 && r.height>0 && Math.min(r.bottom,innerHeight)-Math.max(r.top,0)>r.height*.25;
-  }
-  const controllers = films.map(film => {
-    const video = film.querySelector('video');
-    on(video, 'loadeddata', () => { video.dataset.firstDataAt ||= performance.now().toFixed(1); });
-    on(video, 'playing', () => { video.dataset.firstPlayingAt ||= performance.now().toFixed(1); });
-    return createMethodVideoController(video, {
-      mayPlay: () => !destroyed && inView && !motionQuery.matches && !document.hidden && videoVisible(video),
-      shouldSuspend: () => document.hidden || !inView || !videoVisible(video), signal,
-    });
+export function mountMethodFigure(root){
+ if(!root)return;
+ root.className='mo-method mo-a';
+ const abort=new AbortController(),{signal}=abort;
+ const resources=[],controllers=[];let stageResize;let frame=0,time=0,previous=0,drawn=0,visible=false,mode='train',disposed=false,selected=null,hovered=undefined;
+ const activePart=()=>hovered===undefined?selected:hovered;
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ function diagram(host,key){
+  const d=createMethodDiagram(host,{desktopOnly:true,compact:true,onRouteMode:next=>{if(key==='routing'){mode=next;selected=2;hovered=undefined;updateFocus()}},onFocus:i=>{selected=i;hovered=undefined;updateFocus()}}); const svg=host.querySelector('svg');
+  svg.style.overflow='hidden';svg.setAttribute('aria-label',key==='routing'?'Shared world-action model architecture':'Real-time action chunking');
+  const p=d.getLayout().parts[key==='routing'?2:3];const box=[p.x,p.y,p.w,p.h];
+  svg.setAttribute('viewBox',box.join(' '));
+  svg.querySelectorAll('.wd-part').forEach(g=>{if(g.dataset.part!==key)g.style.display='none'});
+  svg.querySelector('[data-node="architecture-connections"]').style.display='none';
+  resources.push({render(t){d.render({time:t,focus:activePart(),still:reduce.matches})},destroy:()=>d.destroy(),host});
+ }
+  root.innerHTML=`<div class="mf-parts mo-parts" role="group" aria-label="Highlight a part of the method"><button class="mf-overview-button" data-focus="all" aria-pressed="true">Full method</button>${METHOD_PARTS.map((p,i)=>`<button data-focus="${i}" aria-pressed="false"><span class="mf-part-index">0${i+1}</span><span>${p.label}</span></button>`).join('')}</div>`+expandedStages()+`<div class="mo-all-model"><div class="mo-full-model"></div><div class="mo-full-deploy"></div></div><p class="mo-caption"></p>`;
+  const pulsePath=(d,link,owners,color)=>`<g class="mo-flow" data-flow-link="${link}" data-owners="${owners}"><path d="${d}" fill="none" stroke="none"/><circle class="mo-flow-dot" r="2.4" fill="${color}" stroke="white" stroke-width="1.35" opacity="0"/></g>`;
+  const externalPaths=['M240 1V30','M860 1V12Q860 17 855 17H700Q695 17 695 22V30'];
+  root.querySelector('.mo-stages').insertAdjacentHTML('beforeend', `<svg class="mo-training-connectors" viewBox="0 0 1100 34" preserveAspectRatio="none" aria-hidden="true">${externalPaths.map((d,i)=>`<path d="${d}" fill="none" stroke="#91acc2" stroke-width="1.3"/>${pulsePath(d,i?'robot-to-model':'latent-to-model',i?'1,2':'0,2',i?'#7eaac3':'#a291c5')}`).join('')}<path d="M236 25l4 5 4 -5 M691 25l4 5 4 -5" fill="none" stroke="#91acc2" stroke-width="1.3"/></svg>`);
+  root.querySelector('.mo-transfer i').outerHTML=`<svg class="mo-transfer-arrow" viewBox="0 0 78 22" aria-hidden="true"><path d="M4 11H72m-7 -6 7 6 -7 6" fill="none" stroke="#91acc2" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>${pulsePath('M4 11H72','pretrained-weights','0,1','#7eaac3')}</svg>`;
+  let stageFlows=[];
+  diagram(root.querySelector('.mo-full-model'),'routing');
+  // Keep the full deployment animation and overlay its original execution video.
+  const h=root.querySelector('.mo-full-deploy');diagram(h,'deploy');h.insertAdjacentHTML('beforeend',`<div class="mo-full-film">${video('execution')}</div>`);
+  const film=h.querySelector('.mo-full-film');film.style.cssText='left:14.1%;top:72.31%;width:71.8%;height:24.23%;';
+  const bar=root.querySelector('.mo-parts');
+  const buttons=[...bar.querySelectorAll('button')];
+  for(const b of buttons){const i=b.dataset.focus==='all'?null:Number(b.dataset.focus);b.onclick=()=>{selected=i;hovered=undefined;updateFocus()};b.onpointerenter=e=>{if(e.pointerType!=='touch'){hovered=i;updateFocus()}};b.onfocus=()=>{hovered=i;updateFocus()};}
+  bar.onpointerleave=()=>{hovered=undefined;updateFocus()};bar.onfocusout=e=>{if(!bar.contains(e.relatedTarget)){hovered=undefined;updateFocus()}};
+  bar.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;const i=buttons.indexOf(e.target);if(i<0)return;e.preventDefault();buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length].focus()};
+  [root.querySelector('.mo-human'),root.querySelector('.mo-robot')].forEach((card,i)=>{card.setAttribute('tabindex','0');card.setAttribute('role','button');card.onclick=()=>{selected=i;hovered=undefined;updateFocus()};card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click()}}});
+  const updateStageWires=()=>root.querySelectorAll('[data-training-flow]').forEach(body=>{
+   const svg=body.querySelector('.mo-stage-wires'),rect=body.getBoundingClientRect();if(!rect.width)return;
+   svg.setAttribute('viewBox',`0 0 ${rect.width} ${rect.height}`);
+   const box=selector=>{const b=body.querySelector(selector).getBoundingClientRect();return {x:b.left-rect.left,y:b.top-rect.top,w:b.width,h:b.height,cx:b.left-rect.left+b.width/2,bottom:b.bottom-rect.top}};
+   const v=box('.mo-stage-video'),id='mo-stage-'+body.dataset.trainingFlow;
+   let paths=[];
+   if(body.dataset.trainingFlow==='human'){
+    const lam=box('.mo-lam'),latent=box('.mo-latent');
+    const leftward=v.x>lam.x;
+    paths.push(leftward?`M${v.x-2} ${lam.y+lam.h/2} H${lam.x+lam.w+4}`:`M${v.x+v.w+2} ${lam.y+lam.h/2} H${lam.x-4}`,leftward?`M${lam.x-2} ${lam.y+lam.h/2} H${latent.x+latent.w+4}`:`M${lam.x+lam.w+2} ${lam.y+lam.h/2} H${latent.x-4}`);
+   }
+   svg.innerHTML=`<defs><marker id="${id}" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L5 3L0 6" fill="none" stroke="#9caec5" stroke-width="1"/></marker></defs>`+paths.map((d,i)=>`<path d="${d}" fill="none" stroke="#9caec5" stroke-width="1.1" stroke-linejoin="round" marker-end="url(#${id})"/>${pulsePath(d,i?'lam-to-latent':'human-to-lam','0','#a291c5')}`).join('');
+   const referenceDots=[...root.querySelectorAll('.mo-full-model .wd-flow-dot')];
+   stageFlows=[...root.querySelectorAll('.mo-flow')].map(g=>({path:g.querySelector('path'),dot:g.querySelector('circle'),owners:g.dataset.owners.split(',').map(Number),index:Math.max(0,referenceDots.findIndex(dot=>dot.parentElement.dataset.link===g.dataset.flowLink))}));
   });
-  const syncVideos = () => controllers.forEach(controller => controller.sync());
-  function positionVideos() {
-    const layout=diagram.getLayout(), [,,w,h]=layout.viewBox;
-    films.forEach(film => {
-      const box=layout.videos[film.dataset.methodFilm];
-      film.style.left=`${box.x/w*100}%`;film.style.top=`${box.y/h*100}%`;
-      film.style.width=`${box.width/w*100}%`;film.style.height=`${box.height/h*100}%`;
-    });
-  }
-  function render() {
-    const active=focus();
-    root.dataset.methodFocus=active===null?'all':METHOD_PARTS[active].key;
-    diagram.render({focus:active,time,still:motionQuery.matches});
-  }
-  function updateFocus() {
-    const active=focus();
-    buttons.forEach(button=>{
-      const index=button.dataset.focus==='all'?null:Number(button.dataset.focus);
-      button.setAttribute('aria-pressed',String(index===selected));
-      button.classList.toggle('is-active',index===active);
-    });
-    films.forEach(film => film.classList.toggle('is-muted',active!==null && active!==Number(film.dataset.part)));
-    const explanation=active===null?METHOD_OVERVIEW:METHOD_PARTS[active];
-    root.querySelector('.mf-focus-title').textContent=explanation.title;
-    root.querySelector('.mf-focus-caption').textContent=explanation.caption;
-    render();syncVideos();
-  }
-  function selectPart(index) {
-    if(index!==null&&(!Number.isInteger(index)||index<0||index>=METHOD_PARTS.length))return;
-    selected=index;preview=undefined;updateFocus();
-  }
-  buttons.forEach(button=>{
-    const index=button.dataset.focus==='all'?null:Number(button.dataset.focus);
-    on(button,'click',()=>selectPart(index));
-    on(button,'pointerenter',event=>{if(event.pointerType!=='touch'){preview=index;updateFocus();}});
-    on(button,'focus',()=>{preview=index;updateFocus();});
-  });
-  const parts=root.querySelector('.mf-parts');
-  on(parts,'pointerleave',()=>{preview=undefined;updateFocus();});
-  on(parts,'focusout',event=>{if(!parts.contains(event.relatedTarget)){preview=undefined;updateFocus();}});
-  on(parts,'keydown',event=>{
-    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-    const index=buttons.indexOf(event.target);if(index<0)return;
-    event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;
-    buttons[next].focus({preventScroll:true});
-  });
-  function tick(now) {
-    frame=0;if(destroyed||!inView||document.hidden||motionQuery.matches){last=0;return;}
-    time+=last?Math.min(100,now-last):0;last=now;
-    if(now-drawn>=1000/30){render();drawn=now;}
-    frame=requestAnimationFrame(tick);
-  }
-  function sync() {
-    if(destroyed)return;
-    syncVideos();
-    if(!inView||document.hidden||motionQuery.matches){cancelAnimationFrame(frame);frame=0;last=0;}
-    else if(!frame){last=0;frame=requestAnimationFrame(tick);}
-  }
-  on(document,'visibilitychange',sync);
-  on(motionQuery,'change',()=>{render();sync();});
-  on(window,'resize',()=>{diagram.resize();positionVideos();render();sync();});
-  on(window,'scroll',()=>{if(inView)syncVideos();});
-  let observer;
-  if('IntersectionObserver' in window){observer=new IntersectionObserver(entries=>{inView=entries[0].isIntersecting;sync();},{threshold:0});observer.observe(viewport);}
-  else inView=true;
-  positionVideos();updateFocus();sync();
-  return {selectStage(key){if(key==='all'){selectPart(null);return;}const i=METHOD_PARTS.findIndex(s=>s.key===key);if(i>=0)selectPart(i);},destroy(){destroyed=true;abort.abort();observer?.disconnect();cancelAnimationFrame(frame);controllers.forEach(controller=>controller.destroy());diagram.destroy();root.replaceChildren();root.classList.remove('method-explorer','method-overview');}};
+  const frostHost=root.querySelector('.mo-lam-frost');const frost=createFrozenMark(frostHost,{x:0,y:0,size:32,variant:'glassSnowflake'});resources.push({host:frostHost,render:t=>frost.render({time:t,still:reduce.matches}),destroy:()=>frost.destroy()});
+  stageResize=new ResizeObserver(updateStageWires);root.querySelectorAll('[data-training-flow]').forEach(e=>stageResize.observe(e));updateStageWires();
+  resources.push({host:root,render(t){stageFlows.forEach(flow=>{
+   const active=activePart()===null||flow.owners.includes(activePart());
+   flow.dot.style.opacity=active&&!reduce.matches?'.8':'0';
+   if(!active||reduce.matches)return;
+   flow.length??=flow.path.getTotalLength();
+   const point=flow.path.getPointAtLength(flow.length*sampleMethodFlow(t,flow.index));
+   flow.dot.setAttribute('cx',point.x);flow.dot.setAttribute('cy',point.y);
+  });},destroy(){}});
+  updateFocus();
+ function updateFocus(){
+  const active=activePart();root.dataset.focus=active===null?'all':String(active);
+  root.querySelectorAll('.mo-parts button').forEach(b=>{const i=b.dataset.focus==='all'?null:Number(b.dataset.focus);b.classList.toggle('is-active',i===active);b.setAttribute('aria-pressed',String(i===selected))});
+  [root.querySelector('.mo-human'),root.querySelector('.mo-robot'),root.querySelector('.mo-full-model'),root.querySelector('.mo-full-deploy')].forEach((e,i)=>{e.classList.toggle('mo-highlight',active===i);e.classList.toggle('mo-context',active!==null&&active!==i)});
+  const captions=[
+   'A frozen latent action model encodes consecutive human-video frames into latent actions. Pretraining jointly predicts these actions and future video.',
+   'Robot demonstrations adapt the shared WAM to whole-body control, using observed video, instructions and robot state to predict robot actions.',
+   mode==='infer'?'The same checkpoint supports two inference modes: joint inference generates future video and actions; action-only inference predicts actions without generating future video. Both use observed context, instructions and robot state.':'During training, each microbatch samples whether action queries can access noisy future-video tokens, with p = 0.5. Both routes retain observed context and the video and action losses.',
+   'At deployment, the model predicts actions from observations, instructions and robot state without generating future video. Real-time chunking predicts 24 actions and replans every 12, providing a continuous 30 Hz command stream for the hands, neck and SONIC body controller.'];root.querySelector('.mo-caption').textContent=active===null?'WE-Dream is a 16B world-action model pretrained on human video with latent actions and post-trained for whole-body robot control. Routed attention retains video supervision during training and enables action-only deployment.':captions[active];draw();
+ }
+ function videoVisible(video){
+  const box=video.getBoundingClientRect();
+  return box.width>0 && box.height>0 && Math.min(box.bottom,innerHeight)-Math.max(box.top,0)>box.height*.25;
+ }
+ for(const video of root.querySelectorAll('video')){
+  controllers.push(createMethodVideoController(video,{
+   mayPlay:()=>!disposed&&visible&&!document.hidden&&!reduce.matches&&videoVisible(video),
+   shouldSuspend:()=>document.hidden||!visible||!videoVisible(video),signal,
+  }));
+ }
+ const syncVideos=()=>controllers.forEach(c=>c.sync());
+ function draw(){for(const resource of resources){if(resource.host.getBoundingClientRect().width>0)resource.render(time)}}
+ function tick(now){
+  frame=0;if(disposed||!visible||document.hidden||reduce.matches){previous=0;return;}
+  time+=previous?Math.min(now-previous,100):0;previous=now;
+  if(now-drawn>=1000/30){draw();drawn=now;}
+  frame=requestAnimationFrame(tick);
+ }
+ function sync(){
+  if(disposed)return;
+  syncVideos();draw();
+  if(!visible||document.hidden||reduce.matches){cancelAnimationFrame(frame);frame=0;previous=0;}
+  else if(!frame){previous=0;frame=requestAnimationFrame(tick);}
+ }
+ const observer=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;sync()});observer.observe(root);
+ document.addEventListener('visibilitychange',sync,{signal});
+ reduce.addEventListener('change',sync,{signal});
+ window.addEventListener('scroll',()=>{if(visible)syncVideos()},{signal,passive:true});
+ window.addEventListener('resize',sync,{signal});
+ sync();
+ return {
+  selectStage(key){const index=key==='all'?null:METHOD_PARTS.findIndex(part=>part.key===key);if(index===null||index>=0){selected=index;hovered=undefined;updateFocus();draw();}},
+  destroy(){disposed=true;abort.abort();stageResize?.disconnect();cancelAnimationFrame(frame);observer.disconnect();controllers.forEach(c=>c.destroy());resources.forEach(r=>r.destroy());root.replaceChildren();root.classList.remove('mo-method','mo-a');}
+ };
 }

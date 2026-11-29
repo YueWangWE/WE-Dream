@@ -18,6 +18,7 @@ const styleSources = [
   'modules/stage-player.css',
   'modules/skill-mix.css',
   'modules/method-figure.css',
+  'modules/method-layout.css',
   'modules/dataset-films.css',
   'modules/results-explorer.css',
   'modules/scroll-reveal.css',
