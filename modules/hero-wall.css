@@ -102,7 +102,7 @@
 .author-list::before{content:"";flex-basis:100%;height:0;order:1}
 .author-list li:nth-child(n+7){order:2}
 .author-list li{display:inline-flex;align-items:baseline;white-space:nowrap;gap:3px}
-.author-name{font-family:"Source Serif 4",Georgia,serif;font-weight:400;letter-spacing:0;font-style:normal}
+.author-name{font-family:"Source Serif 4","Source Serif 4 Fallback",Georgia,serif;font-weight:400;letter-spacing:0;font-style:normal}
 a.author-name{color:inherit;border-radius:2px;text-decoration-line:underline;text-decoration-color:transparent;text-decoration-thickness:1.5px;text-underline-offset:4px;transition:color .18s,text-decoration-color .18s}
 a.author-name:hover,a.author-name:focus-visible{color:#69559b;text-decoration-color:currentColor}
 a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
@@ -151,3 +151,5 @@ a.author-name:focus-visible{outline:2px solid #7c8cad;outline-offset:4px}
 /* Keep the full overview clear of the navigation without excess top padding. */
 @media(min-width:761px){.hero{height:auto;min-height:max(840px,100svh);max-height:none}.hero-content{padding-top:110px;padding-bottom:72px}}
 @media(max-width:760px){.hero-tldr{font-size:15px;line-height:1.65;margin-top:23px;text-align:left;max-width:480px}.hero-tldr strong{font-size:12px}.hero-content{padding-bottom:52px}}
+/* Indices keep their width while the web font loads; see assets/fonts/fonts.css. */
+.author-affil-index,.author-affiliations sup{font-family:'DM Sans','DM Sans Index Fallback',Arial,sans-serif}

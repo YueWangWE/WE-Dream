@@ -316,7 +316,7 @@
   .rx-latency-row { margin-top:2px; padding-block:8px; }
 }
 /* Short windows: one more step, so the default study still fits. */
-@media (min-width:1101px) and (max-height:860px) {
+@media (min-width:1101px) and (max-height:890px) {
   .results-explorer { padding-block:16px 14px; }
   .rx-heading { padding:10px 0 9px; }
   .rx-heading p { line-height:1.55; }

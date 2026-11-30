@@ -49,12 +49,19 @@
 .site-header.has-chapter-nav .wordmark{opacity:0;visibility:hidden;pointer-events:none}
 #method,#dataset,#in-domain,#level-one,#level-two,#results,#demo-overview,#long-horizon,#video,#citation{scroll-margin-top:0}
 }
-/* Keep the labels clear of content on narrow desktop windows. */
-@media(min-width:761px) and (max-width:1250px){
-.site-header nav{right:8px;width:32px}
-.site-header nav a{padding:0;justify-content:center}
-.site-header nav a .chapter-label{position:absolute;right:36px;top:50%;transform:translateY(-50%);padding:6px 10px;border-radius:9px;background:#fafbfdf2;opacity:0;visibility:hidden;white-space:nowrap;transition:opacity .2s}
-.site-header nav:hover .chapter-label,.site-header nav:focus-within .chapter-label{opacity:1;visibility:visible}
+/* Where the margin beside the 1280px galleries cannot hold the labels, the rail folds to markers at
+   the window edge. It opens as one panel on hover or keyboard focus, so the pointer never crosses a
+   gap on its way to a label, and it closes after a short delay. */
+@media(min-width:761px) and (max-width:1559px){
+.site-header nav{right:0;width:auto;gap:2px;padding:8px 9px 8px 12px;border:1px solid transparent;border-right:0;border-radius:16px 0 0 16px;transition:transform .35s ease,opacity .3s ease,visibility .3s,background .2s ease .3s,border-color .2s ease .3s,box-shadow .2s ease .3s}
+.site-header nav::before{display:none}
+.site-header nav a{justify-content:flex-end;min-height:34px;padding:0 16px 0 0;border-radius:9px}
+.site-header nav a::after{right:5px;width:6px;height:6px;background:#9bb1c4}
+.site-header nav a[aria-current="location"]::after{height:18px;background:#5f8aaa}
+.site-header nav a .chapter-label{max-width:0;padding:0;opacity:0;overflow:hidden;white-space:nowrap;transition:max-width .22s ease .3s,padding .22s ease .3s,opacity .16s ease .3s}
+.site-header nav:hover,.site-header nav:focus-within{background:#fbfcfef7;border-color:#dfe7ef;box-shadow:0 8px 30px #38547722;transition-delay:0s}
+.site-header nav:hover .chapter-label,.site-header nav:focus-within .chapter-label{max-width:120px;padding:0 4px 0 10px;opacity:1;transition-delay:0s}
+.site-header nav a:hover{background:#e6edf5}
 }
 @media(prefers-reduced-motion:reduce){.site-header nav,.site-header nav a::after,.site-header nav a .chapter-label,.site-header .wordmark{transition:none}}
 /* Chapter subtitles sit below their headings; Method follows its figure width. */
@@ -62,5 +69,6 @@
 .section-heading .section-subtitle{margin:13px 0 0}
 @media(max-width:760px){.section-heading .section-subtitle{margin-top:9px}}
 
-/* Keep the full chapter spacing in the page flow; navigation lands at the title. */
-@media(min-width:1101px){#method{scroll-margin-top:-64px}}
+/* Keep the full chapter spacing in the page flow; navigation lands at the title, so Method and
+   Results each fit one window. */
+@media(min-width:1101px){#method,#results{scroll-margin-top:-64px}}
