@@ -3,6 +3,13 @@ const links = [...document.querySelectorAll('#site-header nav a, #mobile-nav a')
 const sections = [...document.querySelectorAll('#site-header nav a')]
   .map(link => ({ hash: link.hash, element: document.querySelector(link.hash) }))
   .filter(section => section.element);
+const chapterRail = header.querySelector('nav');
+for (const link of chapterRail.querySelectorAll('a')) {
+  const label = document.createElement('span');
+  label.className = 'chapter-label';
+  label.textContent = link.textContent;
+  link.replaceChildren(label);
+}
 let scheduled = false;
 let current = null;
 let requested = null;
@@ -15,6 +22,9 @@ function updateCurrentSection() {
   }
   if (scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 4) active = requested || sections.at(-1)?.hash || active;
   header.classList.toggle('is-scrolled', scrollY > 40);
+  const showChapters = document.querySelector('.hero').getBoundingClientRect().bottom <= innerHeight * .45;
+  header.classList.toggle('has-chapter-nav', showChapters);
+  chapterRail.inert = innerWidth > 760 && !showChapters;
   if (current === active) return;
   current = active;
   for (const link of links) {

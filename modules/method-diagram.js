@@ -97,7 +97,7 @@ function geometry(mobile, compact = false) {
   };
 }
 
-export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = false, compact = false } = {}) {
+export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = false, compact = false, getHorizontalScale = () => 1 } = {}) {
   const prefix = `wd-method-${++instances}`;
   const svg = element('svg', { class: 'wd-diagram', role: 'group', 'aria-label': 'Complete WE-Dream method: human-video pretraining and robot post-training feed a shared world-action model with routed attention, which is deployed with action-only inference.', preserveAspectRatio: 'xMidYMid meet' }, host);
   svg.style.cssText = 'display:block;width:100%;height:auto;overflow:visible;';
@@ -161,7 +161,17 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     @media(prefers-reduced-motion:reduce){.wd-diagram .wd-part,.wd-diagram .wd-panel{transition:none}}
   `;
   let mobile = !desktopOnly && window.matchMedia('(max-width: 760px)').matches;
-  let layout = geometry(mobile, compact);
+  let horizontalScale = getHorizontalScale();
+  function currentGeometry() {
+    const next = geometry(mobile, compact);
+    if (compact && !mobile) {
+      next.parts[2].w *= horizontalScale;
+      next.parts[3].w *= horizontalScale;
+      next.videos.execution.x += (next.parts[3].w - 390) / 2;
+    }
+    return next;
+  }
+  let layout = currentGeometry();
   let root, parts = [], flows = [], rtc = null, tokenBars = null, routingVisual = null, frozenMark = null, staticMarks = [];
   let routeMode = 'train';
   let last = { focus: null, time: 0, still: false };
@@ -277,16 +287,16 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     if(!compact)rect(g, chip.x, chip.y, chip.w, chip.h, { rx: chip.h / 2, fill: '#ffffff', 'fill-opacity': .8, stroke: '#c9d0e6' });
     if(!compact)label(g, '16B parameters', chip.x + chip.w / 2, chip.y + chip.h / 2 + (mobile ? 7 : 5), { class: 'wd-chip', 'text-anchor': 'middle' });
     const size = {...ROUTING_SIZE[mobile ? 'mobile' : 'desktop']};
-    if (compact && !mobile) size.height = 404;
+    if (compact && !mobile) { size.height = 404; size.width = p.w - 24; }
 
-    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + 24, y: p.y + (compact ? 152 : 212), ...size };
+    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + (compact ? 12 : 24), y: p.y + (compact ? 152 : 212), ...size };
     const encoders = [
       { id: 'video', label: 'Video', title: 'VAE + patch embed', tokens: ['#a9c6e2', '#e1eef8', '#e1eef8'], strokes: ['#86a9cc', '#8fb4d2', '#8fb4d2'], frozen: true, note: 'Video frames are encoded by a frozen VAE and embedded into tokens.' },
       { id: 'action', label: 'Action', title: 'Action encoder', tokens: ['#f8e1e9', '#f8e1e9', '#f8e1e9'], strokes: ['#d6a0b6', '#d6a0b6', '#d6a0b6'], note: 'Trainable action encoder: 32D latent actions in human pretraining, 80D robot actions in post-training.' },
       { id: 'state', label: 'State', title: 'State encoder', tokens: ['#d5c9ea'], strokes: ['#a994cf'], note: 'Trainable state encoder: a 1D dummy state in human pretraining, 45D proprioception in post-training.' },
       { id: 'text', label: 'Instruction + image', title: 'Text / CLIP', tokens: ['#dfe4ea', '#dfe4ea', '#dfe4ea'], strokes: ['#aab6c3', '#aab6c3', '#aab6c3'], frozen: true, cross: true, note: 'Frozen text and CLIP encoders condition the DiT on the instruction and a reference image through cross-attention.' },
     ];
-    const metrics = mobile ? { boxW: 236, boxH: 52, label: 22, box: 34, token: 18, tokenY: 98 } : { boxW: 172, boxH: 36, label: 18, box: 30, token: 14, tokenY: compact ? 70 : 80 };
+    const metrics = mobile ? { boxW: 236, boxH: 52, label: 22, box: 34, token: 18, tokenY: 98 } : { boxW: compact ? 184 : 172, boxH: 36, label: 18, box: 30, token: 14, tokenY: compact ? 70 : 80 };
     encoders.forEach((encoder, i) => {
       const cx = mobile ? [170, 430][i % 2] : dit.x + dit.width * (i + .5) / 4;
       const top = mobile ? p.y + 96 + Math.floor(i / 2) * 140 : p.y + (compact ? 46 : 78);
@@ -311,7 +321,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     const core = element('g', { 'data-node': 'core' }, g);
     rect(core, dit.x + 3, dit.y + 5, dit.width, dit.height, { fill: '#b8c7df', 'fill-opacity': '.13', stroke: 'none', rx: 21 });
     rect(core, dit.x, dit.y, dit.width, dit.height, { fill: '#fbfcff', stroke: '#b7c7dc', rx: 21 });
-    routingVisual = createRoutingVisual(core, { prefix, x: dit.x, y: dit.y, mobile, compact, onMode: mode => { routeMode = mode; render(last); onRouteMode?.(mode); } });
+    routingVisual = createRoutingVisual(core, { prefix, x: dit.x, y: dit.y, mobile, compact, spread: compact && !mobile ? dit.width - ROUTING_SIZE.desktop.width : 0, onMode: mode => { routeMode = mode; render(last); onRouteMode?.(mode); } });
     const bottom = dit.y + dit.height;
     if (mobile) {
       const headY = bottom + 40, lossY = headY + 106;
@@ -323,7 +333,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
         wire(g, `M${x} ${headY + 71} V${lossY - 3}`, 2, { id: i ? 'action-loss' : 'video-loss' });
       });
     } else {
-      const headY = bottom + (compact ? 12 : 32), mid = headY + 24, video = p.x + 64, loss = p.x + 280, action = p.x + 596;
+      const headY = bottom + (compact ? 12 : 32), mid = headY + 24, video = p.x + 64, loss = p.x + (p.w - 280) / 2, action = p.x + p.w - 244;
       box(g, 'video-head', video, headY, 180, 48, 'Video head', '', { fill: '#f1f7fa' });
       box(g, 'loss', loss, headY, 280, 48, 'Flow-matching loss', compact ? '' : 'video + action', { fill: '#f7f9fc', stroke: '#d2deeb' });
       box(g, 'action-decoder', action, headY, 180, 48, 'Action decoder', '', { fill: '#f6f1fa' });
@@ -367,7 +377,8 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
   }
   function drawDeployment() {
     const g = panel(3), p = layout.parts[3], video = layout.videos.execution;
-    const x = mobile ? 60 : p.x + 24, width = mobile ? 480 : p.w - 48, center = x + width / 2;
+    const inset = compact && !mobile ? 12 : 24;
+    const x = mobile ? 60 : p.x + inset, width = mobile ? 480 : p.w - inset * 2, center = x + width / 2;
     const observationY = p.y + (mobile ? 100 : compact ? 60 : 76), observationH = mobile ? 60 : 38;
     const blockY = p.y + (mobile ? 196 : compact ? 112 : 132);
     const input = box(g, 'observed-context', x, observationY, width, observationH, 'Observations · Instruction · Robot state', '', { fill: '#f4f8f6', stroke: '#d2e2d9' });
@@ -380,7 +391,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     const chunk = element('g', { 'data-node': 'chunk', 'data-actions': '24', 'data-replan-stride': '12', role: 'img', 'aria-label': 'Real-time chunking: 24-action prediction windows advance by 12 actions and overlap by 50%. Execution continues while a new chunk is predicted; the ready chunk takes over at the current time, without restarting. Animation timing is illustrative.' }, g);
     element('title', {}, chunk).textContent = '24-action windows, 12-action stride, 50% prediction overlap. The line marks the current execution time; rows alternate as ready chunks take over. Guidance decays across the overlap. Inference delay is illustrative, not measured.';
     label(chunk, compact ? 'Real-time chunking' : 'RTC · 24-action chunks', center, chunkY, { class: 'wd-vector-title', 'text-anchor': 'middle' });
-    const chunkWidth = mobile ? 438 : 318;
+    const chunkWidth = mobile ? 438 : compact ? p.w - 48 : 318;
     const pitch = chunkWidth / 36, cellW = pitch - (mobile ? 3 : 2);
     const startX = center - chunkWidth / 2;
     const rowY = [chunkY + (mobile ? 20 : 15), chunkY + (mobile ? 48 : 37)];
@@ -411,7 +422,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     actionVector(g, 'deployment-action', x, vectorY, width, vectorH);
     wire(g, `M${center} ${rowY[1] + rowH + 5} V${vectorY - 5}`, 3, { id: 'chunk-to-vector' });
     const controlsY = p.y + (mobile ? 664 : compact ? 402 : 462);
-    const controlsH = mobile ? 60 : 44;
+    const controlsH = mobile ? 60 : compact ? 38 : 44;
     const controlsW = mobile ? 226 : 176;
     const sonicX = x + width - controlsW;
     const directCenter = x + controlsW / 2, sonicCenter = sonicX + controlsW / 2;
@@ -420,7 +431,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     box(g, 'sonic-control', sonicX, controlsY, controlsW, controlsH, 'SONIC controller', compact ? '' : 'Body joints', { fill: '#eff7f2' });
     wire(g, `M${directCenter} ${bottom + 1} V${video.y - 4}`, 3, { id: 'direct-to-execution' });
     wire(g, `M${sonicCenter} ${controlsY + controlsH + 1} V${video.y - 4}`, 3, { id: 'sonic-to-execution' });
-    label(g, '30 Hz command stream', center, video.y - (mobile ? 15 : 10), { class: 'wd-quiet', 'text-anchor': 'middle' });
+    label(g, '30 Hz command stream', center, video.y - (mobile ? 15 : compact ? 8 : 10), { class: 'wd-quiet', 'text-anchor': 'middle' });
     videoSlot(g, 'execution');
   }
   function drawConnections(dit) {
@@ -458,7 +469,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     root?.remove();
     parts = []; flows = []; rtc = null; tokenBars = null;
     previousFocus = Symbol();
-    layout = geometry(mobile, compact);
+    layout = currentGeometry();
     delete svg.dataset.outputView;
     svg.setAttribute('viewBox', layout.viewBox.join(' '));
     svg.dataset.mobile = String(mobile);
@@ -559,7 +570,10 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
   function resize() {
     if (destroyed) return;
     const next = !desktopOnly && window.matchMedia('(max-width: 760px)').matches;
-    if (next !== mobile) { mobile = next; build(); render(last); }
+    const nextScale = getHorizontalScale();
+    if (next !== mobile || Math.abs(nextScale - horizontalScale) > .001) {
+      mobile = next; horizontalScale = nextScale; build(); render(last);
+    }
     return layout;
   }
   build();

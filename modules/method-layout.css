@@ -201,8 +201,22 @@
 .mo-a .mo-human .mo-flow-node { height:40px;min-height:40px }
 .mo-method .mo-caption { margin-top:10px;padding-top:9px;font-size:14.5px;line-height:1.55 }
 }
-/* Most of the figure scales with its width. In a short window, narrow the section just enough
-   for the heading and figure to fit together: height is about 0.512 x width + 243px. */
+/* Match the other chapter boundaries on desktop. */
 @media(min-width:1101px) {
-#method { width:min(var(--wrap), calc(100% - 80px), max(1000px, calc((100vh - 343px) * 1.952))) }
+#method {
+  width:min(var(--wrap),calc(100% - 80px));padding-top:76px;
+}
+#method .mo-method { padding-inline:20px }
+#method .section-heading { margin-bottom:16px }
+.mo-method.mo-a { padding-top:10px;padding-bottom:12px }
+.mo-a .mo-caption { min-height:0 }
+.mo-a .mo-stages { margin-bottom:26px }
+.mo-a .mo-training-connectors { bottom:-26px;height:26px!important }
+}
+
+/* Spread contents horizontally; preserve vertical geometry. */
+@media(min-width:1101px) {
+.mo-a .mo-human .mo-stage-targets { grid-template-columns:88px minmax(0,1fr);column-gap:28px }
+.mo-a .mo-action-components span { flex:1.1 }
+.mo-a .mo-action-components span:last-child { flex:1.45 }
 }

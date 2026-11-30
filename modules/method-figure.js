@@ -69,7 +69,12 @@ export function mountMethodFigure(root){
  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
  function diagram(host,key){
   // The model panel has its own stacked layout on phones; deployment keeps the desktop panel, which fits.
-  const d=createMethodDiagram(host,{desktopOnly:key!=='routing',compact:true,onRouteMode:next=>{if(key==='routing'){mode=next;selected=2;hovered=undefined;updateFocus()}},onFocus:i=>{selected=i;hovered=undefined;updateFocus()}}); const svg=host.querySelector('svg');
+  const d=createMethodDiagram(host,{desktopOnly:key!=='routing',compact:true,getHorizontalScale:()=>{
+    if(innerWidth<=1100)return 1;
+    const width=root.getBoundingClientRect().width;
+    const fittedWidth=Math.min(width,Math.max(1000,(innerHeight-390)*1.952));
+    return (width-60)/(fittedWidth-60);
+  },onRouteMode:next=>{if(key==='routing'){mode=next;selected=2;hovered=undefined;updateFocus()}},onFocus:i=>{selected=i;hovered=undefined;updateFocus()}}); const svg=host.querySelector('svg');
   svg.style.overflow='hidden';svg.setAttribute('aria-label',key==='routing'?'Shared world-action model architecture':'Real-time action chunking');
   // Show only this panel. The diagram rebuilds when the breakpoint changes, so crop again after each resize.
   const crop=()=>{
@@ -77,6 +82,8 @@ export function mountMethodFigure(root){
    svg.setAttribute('viewBox',[p.x,p.y,p.w,p.h].join(' '));
    svg.querySelectorAll('.wd-part').forEach(g=>{g.style.display=g.dataset.part===key?'':'none'});
    svg.querySelector('[data-node="architecture-connections"]').style.display='none';
+   const film=host.querySelector('.mo-full-film');
+   if(film){const v=layout.videos.execution;film.style.left=`${(v.x-p.x)/p.w*100}%`;film.style.width=`${v.width/p.w*100}%`;}
    return {layout,p};
   };
   crop();

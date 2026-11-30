@@ -113,7 +113,7 @@ function tokenLayout(token) {
 }
 
 /** time is milliseconds; mode is 'train' or 'infer'; still freezes sampling. */
-export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0, mobile = false, compact = false, onMode } = {}) {
+export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0, mobile = false, compact = false, spread = 0, onMode } = {}) {
   const id = `${prefix}-routing-${++count}`;
   const g = structuredClone(GEOMETRY[mobile ? 'mobile' : 'desktop']), f = g.font;
   if(compact && !mobile){
@@ -124,6 +124,15 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
     g.sampler.y=147; g.legend.y=366; g.caption.y=390;
     g.mask.title.x=g.mask.joint.x+(g.mask.cell*4+g.mask.gap*3)/2;
     g.mask.title.y=g.mask.joint.y-34;
+  }
+  if (!mobile && spread) {
+    g.toggle.x += spread;
+    g.lane.width += spread;
+    g.token.gap += Math.min(spread / 12, 6);
+    g.mask.joint.x += spread;
+    g.mask.action.x += spread;
+    g.mask.title.x += spread;
+    g.caption.x += spread / 2;
   }
   const captions = CAPTIONS[mobile ? 'mobile' : 'desktop'];
   const tokens = tokenLayout(g.token);
@@ -155,7 +164,7 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
   marker('joint', ROUTES.joint.color); marker('action', ROUTES.action.color); marker('accent', ACCENT.stroke);
 
   text(group, 'Shared DiT', g.title.x, g.title.y, f.title, { weight: 600, anchor: g.title.anchor, fill: '#425f76' });
-  text(group, 'Block-causal attention', g.subtitle.x, g.subtitle.y, f.body, { anchor: g.subtitle.anchor, fill: QUIET, weight: 400 });
+  text(group, 'Block-causal attention', g.subtitle.x, g.subtitle.y, mobile ? f.body : f.small, { anchor: g.subtitle.anchor, fill: '#718497', weight: 400 });
 
   // View switch: sampled training routes or the two inference modes.
   const toggle = el('g', { class: 'wd-route-toggle', role: 'group', 'aria-label': 'Routed attention view' }, group);
@@ -303,8 +312,8 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
     const bar = mobile ? { x: s.x + s.width - 124, y: s.y + 20, width: 108 } : { x: s.x + 16, y: s.y + 84, width: s.width - 32 };
     el('rect', { x: bar.x, y: bar.y, width: bar.width / 2 - 1, height: 6, rx: 3, fill: ROUTES.joint.color }, train);
     el('rect', { x: bar.x + bar.width / 2 + 1, y: bar.y, width: bar.width / 2 - 1, height: 6, rx: 3, fill: ROUTES.action.color }, train);
-    text(train, 'p', bar.x + bar.width / 4, bar.y + (mobile ? 28 : 22), f.small, { fill: ROUTES.joint.ink, weight: 600 });
-    text(train, '1 − p', bar.x + bar.width * .75, bar.y + (mobile ? 28 : 22), f.small, { fill: ROUTES.action.ink, weight: 600 });
+    text(train, 'p', bar.x + bar.width / 4, bar.y + (mobile ? 28 : 22), f.small, { fill: ROUTES.joint.ink, weight: 500 });
+    text(train, '1 − p', bar.x + bar.width * .75, bar.y + (mobile ? 28 : 22), f.small, { fill: ROUTES.action.ink, weight: 500 });
     if (mobile) {
       const tx = s.x + 62;
       text(train, 'Route sampled per microbatch', tx, s.y + 27, f.small, { anchor: 'start', weight: 600 });
@@ -313,13 +322,13 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
       text(infer, 'One checkpoint · two inference modes', tx, s.y + 50, f.tiny, { anchor: 'start', fill: QUIET, weight: 400 });
     } else {
       const cx = s.x + s.width / 2;
-      text(train, 'Mixed-routing', cx, s.y + 22, f.small, { weight: 600 }); text(train, 'training', cx, s.y + 38, f.small, { weight: 600 });
+      text(train, 'Mixed-routing', cx, s.y + 22, f.small, { weight: 500, fill: '#61788d' }); text(train, 'training', cx, s.y + 38, f.small, { weight: 500, fill: '#61788d' });
       text(train, 'p = 0.5', cx, s.y + 124, f.small, { fill: INK });
-      text(train, 'per microbatch', cx, s.y + 139, f.tiny, { fill: QUIET, weight: 400 });
-      text(infer, 'Shared', cx, s.y + 22, f.small, { weight: 600 }); text(infer, 'weights', cx, s.y + 38, f.small, { weight: 600 });
-      text(infer, 'one checkpoint,', cx, s.y + 104, f.tiny, { fill: QUIET, weight: 400 });
-      text(infer, 'two inference', cx, s.y + 120, f.tiny, { fill: QUIET, weight: 400 });
-      text(infer, 'modes', cx, s.y + 136, f.tiny, { fill: QUIET, weight: 400 });
+      text(train, 'per microbatch', cx, s.y + 139, f.tiny, { fill: '#718497', weight: 400 });
+      text(infer, 'Shared', cx, s.y + 22, f.small, { weight: 500, fill: '#61788d' }); text(infer, 'weights', cx, s.y + 38, f.small, { weight: 500, fill: '#61788d' });
+      text(infer, 'one checkpoint,', cx, s.y + 104, f.tiny, { fill: '#718497', weight: 400 });
+      text(infer, 'two inference', cx, s.y + 120, f.tiny, { fill: '#718497', weight: 400 });
+      text(infer, 'modes', cx, s.y + 136, f.tiny, { fill: '#718497', weight: 400 });
       // One draw fans out to the two routes.
       const fromX = s.x + s.width, fromY = s.y + s.height / 2;
       Object.keys(ROUTES).forEach(route => {
@@ -349,7 +358,7 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
     if (mobile) { items.forEach(({ item }, i) => item.setAttribute('transform', `translate(${g.legend.columns[i % 2]} ${g.legend.y + Math.floor(i / 2) * g.legend.step})`)); return; }
     const fit = () => {
       const spacing = 24, widths = items.map(item => item.width()), total = widths.reduce((sum, width) => sum + width, 0) + spacing * (items.length - 1);
-      let cursor = (ROUTING_SIZE.desktop.width - total) / 2;
+      let cursor = (ROUTING_SIZE.desktop.width + spread - total) / 2;
       items.forEach(({ item }, i) => { item.setAttribute('transform', `translate(${cursor} ${g.legend.y})`); cursor += widths[i] + spacing; });
     };
     fit(); refits.push(fit);
@@ -368,7 +377,7 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
   buildLegend();
   ['train', 'infer'].forEach(mode => {
     const host = el('g', { 'data-show': mode, 'data-node': `routing-caption-${mode}` }, group);
-    captions[mode].forEach((line, i) => text(host, line, g.caption.x, g.caption.y + i * g.caption.step, f.body, { fill: '#566f89' }));
+    captions[mode].forEach((line, i) => text(host, line, g.caption.x, g.caption.y + i * g.caption.step, mobile ? f.body : f.small, { fill: '#718497', weight: 400 }));
   });
 
   let destroyed = false, shownMode = null, shownFace = -1;
