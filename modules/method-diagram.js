@@ -287,9 +287,9 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     if(!compact)rect(g, chip.x, chip.y, chip.w, chip.h, { rx: chip.h / 2, fill: '#ffffff', 'fill-opacity': .8, stroke: '#c9d0e6' });
     if(!compact)label(g, '16B parameters', chip.x + chip.w / 2, chip.y + chip.h / 2 + (mobile ? 7 : 5), { class: 'wd-chip', 'text-anchor': 'middle' });
     const size = {...ROUTING_SIZE[mobile ? 'mobile' : 'desktop']};
-    if (compact && !mobile) { size.height = 404; size.width = p.w - 24; }
+    if (compact && !mobile) { size.height = 404; size.width = p.w - 40; }
 
-    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + (compact ? 12 : 24), y: p.y + (compact ? 152 : 212), ...size };
+    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + (compact ? 20 : 24), y: p.y + (compact ? 152 : 212), ...size };
     const encoders = [
       { id: 'video', label: 'Video', title: 'VAE + patch embed', tokens: ['#a9c6e2', '#e1eef8', '#e1eef8'], strokes: ['#86a9cc', '#8fb4d2', '#8fb4d2'], frozen: true, note: 'Video frames are encoded by a frozen VAE and embedded into tokens.' },
       { id: 'action', label: 'Action', title: 'Action encoder', tokens: ['#f8e1e9', '#f8e1e9', '#f8e1e9'], strokes: ['#d6a0b6', '#d6a0b6', '#d6a0b6'], note: 'Trainable action encoder: 32D latent actions in human pretraining, 80D robot actions in post-training.' },
@@ -377,7 +377,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
   }
   function drawDeployment() {
     const g = panel(3), p = layout.parts[3], video = layout.videos.execution;
-    const inset = compact && !mobile ? 12 : 24;
+    const inset = compact && !mobile ? 20 : 24;
     const x = mobile ? 60 : p.x + inset, width = mobile ? 480 : p.w - inset * 2, center = x + width / 2;
     const observationY = p.y + (mobile ? 100 : compact ? 60 : 76), observationH = mobile ? 60 : 38;
     const blockY = p.y + (mobile ? 196 : compact ? 112 : 132);

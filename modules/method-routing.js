@@ -119,6 +119,9 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
   if(compact && !mobile){
     // Shorter lanes for the one-window overview; everything inside keeps its order.
     g.lane.height=116; g.lane.y={joint:98,action:224}; g.lane.chip.y=6;
+    g.lane.width-=8;
+    g.sampler.x=20;
+    g.toggle.x-=4;
     g.token.y=56;
     g.mask.cell=20; g.mask.joint.y=118; g.mask.action.y=244;
     g.sampler.y=147; g.legend.y=366; g.caption.y=390;
@@ -127,8 +130,11 @@ export function createRoutingVisual(parent, { prefix = 'wd-route', x = 0, y = 0,
   }
   if (!mobile && spread) {
     g.toggle.x += spread;
-    g.lane.width += spread;
-    g.token.gap += Math.min(spread / 12, 6);
+    // Share new width between branches and token groups; keep the mask gap stable.
+    g.lane.x += spread * .22;
+    g.lane.width += spread * .78;
+    g.token.gap += spread * .30 / 11;
+    g.token.slot += spread * .48 / 3;
     g.mask.joint.x += spread;
     g.mask.action.x += spread;
     g.mask.title.x += spread;

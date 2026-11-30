@@ -72,8 +72,10 @@ export function mountMethodFigure(root){
   const d=createMethodDiagram(host,{desktopOnly:key!=='routing',compact:true,getHorizontalScale:()=>{
     if(innerWidth<=1100)return 1;
     const width=root.getBoundingClientRect().width;
-    const fittedWidth=Math.min(width,Math.max(1000,(innerHeight-390)*1.952));
-    return (width-60)/(fittedWidth-60);
+    const gap=parseFloat(getComputedStyle(root.querySelector('.mo-all-model')).columnGap);
+    const available=width-42-gap;
+    const fittedAvailable=Math.min(available,Math.max(1000,(innerHeight-390)*1.952)-60);
+    return available/fittedAvailable;
   },onRouteMode:next=>{if(key==='routing'){mode=next;selected=2;hovered=undefined;updateFocus()}},onFocus:i=>{selected=i;hovered=undefined;updateFocus()}}); const svg=host.querySelector('svg');
   svg.style.overflow='hidden';svg.setAttribute('aria-label',key==='routing'?'Shared world-action model architecture':'Real-time action chunking');
   // Show only this panel. The diagram rebuilds when the breakpoint changes, so crop again after each resize.

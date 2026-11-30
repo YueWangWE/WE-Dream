@@ -220,3 +220,7 @@
 .mo-a .mo-action-components span { flex:1.1 }
 .mo-a .mo-action-components span:last-child { flex:1.45 }
 }
+
+@media(min-width:1101px) {
+.mo-a .mo-all-model { column-gap:28px }
+}
