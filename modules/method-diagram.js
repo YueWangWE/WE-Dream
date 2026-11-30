@@ -86,13 +86,13 @@ function geometry(mobile, compact = false) {
     parts: [
       { x: 20, y: 25, w: 565, h: 300 },
       { x: 735, y: 25, w: 565, h: 300 },
-      { x: 20, y: 385, w: 840, h: compact ? 650 : 750 },
-      { x: 910, y: 385, w: 390, h: compact ? 650 : 750 },
+      { x: 20, y: 385, w: 840, h: compact ? 630 : 750 },
+      { x: 910, y: 385, w: 390, h: compact ? 630 : 750 },
     ],
     videos: {
       human: { x: 44, y: 111, width: 320, height: 180 },
       robot: { x: 759, y: 111, width: 320, height: 180 },
-      execution: compact ? { x: 965, y: 855, width: 280, height: 157.5 } : { x: 934, y: 933, width: 342, height: 192.375 },
+      execution: compact ? { x: 973, y: 851, width: 264, height: 148.5 } : { x: 934, y: 933, width: 342, height: 192.375 },
     },
   };
 }
@@ -173,7 +173,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     const group = element('g', { class: 'wd-part', 'data-part': METHOD_PARTS[index].key, role: 'button', tabindex: 0, 'aria-label': `Focus ${METHOD_PARTS[index].label}` }, root);
     const background = rect(group, p.x, p.y, p.w, p.h, { class: 'wd-panel', rx: 23, fill: `url(#${prefix}-panel-${index})` });
     if(!compact)label(group, `0${index + 1}${index === 2 ? ' / MODEL' : index === 3 ? ' / DEPLOYMENT' : ''}`, p.x + 24, p.y + (mobile ? 32 : 27), { class: 'wd-part-number' });
-    label(group, index === 2 ? (mobile || compact ? 'World-action model' : METHOD_PARTS[index].panelTitle) : METHOD_PARTS[index].label, p.x + 24, p.y + (mobile ? 66 : compact ? 36 : 55), { class: 'wd-part-title' });
+    label(group, index === 2 ? (mobile || compact ? 'World-action model' : METHOD_PARTS[index].panelTitle) : METHOD_PARTS[index].label, p.x + 24, p.y + (mobile ? (compact ? 50 : 66) : compact ? 36 : 55), { class: 'wd-part-title' });
     group.addEventListener('click', () => onFocus?.(index));
     group.addEventListener('keydown', event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); onFocus?.(index); } });
     parts.push({ group, background });
@@ -277,9 +277,9 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     if(!compact)rect(g, chip.x, chip.y, chip.w, chip.h, { rx: chip.h / 2, fill: '#ffffff', 'fill-opacity': .8, stroke: '#c9d0e6' });
     if(!compact)label(g, '16B parameters', chip.x + chip.w / 2, chip.y + chip.h / 2 + (mobile ? 7 : 5), { class: 'wd-chip', 'text-anchor': 'middle' });
     const size = {...ROUTING_SIZE[mobile ? 'mobile' : 'desktop']};
-    if(compact && !mobile)size.height=400;
+    if (compact && !mobile) size.height = 404;
 
-    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + 24, y: p.y + (compact ? 166 : 212), ...size };
+    const dit = mobile ? { x: 40, y: p.y + 388, ...size } : { x: p.x + 24, y: p.y + (compact ? 152 : 212), ...size };
     const encoders = [
       { id: 'video', label: 'Video', title: 'VAE + patch embed', tokens: ['#a9c6e2', '#e1eef8', '#e1eef8'], strokes: ['#86a9cc', '#8fb4d2', '#8fb4d2'], frozen: true, note: 'Video frames are encoded by a frozen VAE and embedded into tokens.' },
       { id: 'action', label: 'Action', title: 'Action encoder', tokens: ['#f8e1e9', '#f8e1e9', '#f8e1e9'], strokes: ['#d6a0b6', '#d6a0b6', '#d6a0b6'], note: 'Trainable action encoder: 32D latent actions in human pretraining, 80D robot actions in post-training.' },
@@ -289,7 +289,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     const metrics = mobile ? { boxW: 236, boxH: 52, label: 22, box: 34, token: 18, tokenY: 98 } : { boxW: 172, boxH: 36, label: 18, box: 30, token: 14, tokenY: compact ? 70 : 80 };
     encoders.forEach((encoder, i) => {
       const cx = mobile ? [170, 430][i % 2] : dit.x + dit.width * (i + .5) / 4;
-      const top = mobile ? p.y + 96 + Math.floor(i / 2) * 140 : p.y + (compact ? 60 : 78);
+      const top = mobile ? p.y + 96 + Math.floor(i / 2) * 140 : p.y + (compact ? 46 : 78);
       const group = element('g', { 'data-node': `encoder-${encoder.id}` }, g);
       element('title', {}, group).textContent = encoder.note;
       label(group, encoder.label, cx, top + metrics.label, { class: 'wd-enc-label', 'text-anchor': 'middle' });
@@ -323,7 +323,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
         wire(g, `M${x} ${headY + 71} V${lossY - 3}`, 2, { id: i ? 'action-loss' : 'video-loss' });
       });
     } else {
-      const headY = bottom + (compact ? 14 : 32), mid = headY + 24, video = p.x + 64, loss = p.x + 280, action = p.x + 596;
+      const headY = bottom + (compact ? 12 : 32), mid = headY + 24, video = p.x + 64, loss = p.x + 280, action = p.x + 596;
       box(g, 'video-head', video, headY, 180, 48, 'Video head', '', { fill: '#f1f7fa' });
       box(g, 'loss', loss, headY, 280, 48, 'Flow-matching loss', compact ? '' : 'video + action', { fill: '#f7f9fc', stroke: '#d2deeb' });
       box(g, 'action-decoder', action, headY, 180, 48, 'Action decoder', '', { fill: '#f6f1fa' });
@@ -335,9 +335,9 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     return dit;
   }
   function drawTokenBars(g, x, y, width) {
-    const height = mobile ? 180 : compact ? 100 : 124, pad = mobile ? 18 : 16;
-    const block = element('g', { 'data-node': 'action-only-policy', role: 'img', 'aria-label': compact ? 'Joint inference updates 465 tokens per DiT pass; action-only inference updates 25.' : 'Action-only inference updates 25 tokens per DiT pass instead of 465 in joint mode, 94.6% fewer. Mean server-side latency falls from 751 ms to 260 ms, a 2.9× speedup on one RTX 5090.' }, g);
-    element('title', {}, block).textContent = compact ? 'Token counts per DiT pass at the default input size.' : 'Token counts are for the default input size. Latency is mean server-side inference latency on one RTX 5090 with otherwise identical settings.';
+    const height = mobile ? 180 : 124, pad = mobile ? 18 : 16;
+    const block = element('g', { 'data-node': 'action-only-policy', role: 'img', 'aria-label': 'Action-only inference updates 25 tokens per DiT pass instead of 465 in joint mode, 94.6% fewer. Mean server-side latency falls from 751 ms to 260 ms, a 2.9× speedup on one RTX 5090.' }, g);
+    element('title', {}, block).textContent = 'Token counts are for the default input size. Latency is mean server-side inference latency on one RTX 5090 with otherwise identical settings.';
     rect(block, x, y, width, height, { rx: 16, fill: '#edf6f1', stroke: '#bfd9cb' });
     const head = label(block, 'Action-only inference', x + pad, y + (mobile ? 38 : 27), { class: 'wd-vector-title' });
     head.style.fontWeight = '600';
@@ -359,23 +359,23 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
       return { fill, note, value, videoW };
     });
     const ruleY = y + (mobile ? 128 : 88), lineY = y + (mobile ? 160 : 110);
-    if(!compact)element('path', { d: `M${x + pad} ${ruleY} H${x + width - pad}`, stroke: '#cfe3d8', 'stroke-width': 1 }, block);
-    if(!compact)label(block, '2.9× faster', x + pad, lineY, { class: 'wd-speedup' });
-    if(!compact)label(block, '751 → 260 ms mean latency', x + width - pad, lineY, { class: mobile ? 'wd-small' : 'wd-quiet', 'text-anchor': 'end' });
+    element('path', { d: `M${x + pad} ${ruleY} H${x + width - pad}`, stroke: '#cfe3d8', 'stroke-width': 1 }, block);
+    label(block, '2.9× faster', x + pad, lineY, { class: 'wd-speedup' });
+    label(block, '751 → 260 ms mean latency', x + width - pad, lineY, { class: mobile ? 'wd-small' : 'wd-quiet', 'text-anchor': 'end' });
     tokenBars = { ...rows[1], shown: '' };
     return height;
   }
   function drawDeployment() {
     const g = panel(3), p = layout.parts[3], video = layout.videos.execution;
     const x = mobile ? 60 : p.x + 24, width = mobile ? 480 : p.w - 48, center = x + width / 2;
-    const observationY = p.y + (mobile ? 100 : compact ? 68 : 76), observationH = mobile ? 60 : 38;
-    const blockY = p.y + (mobile ? 196 : compact ? 122 : 132);
+    const observationY = p.y + (mobile ? 100 : compact ? 60 : 76), observationH = mobile ? 60 : 38;
+    const blockY = p.y + (mobile ? 196 : compact ? 112 : 132);
     const input = box(g, 'observed-context', x, observationY, width, observationH, 'Observations · Instruction · Robot state', '', { fill: '#f4f8f6', stroke: '#d2e2d9' });
     input.querySelector('text').style.fontSize = mobile ? '23px' : '16px';
     element('title', {}, input).textContent = 'Observed head-camera frames and retained visual history, a language instruction, and the current 45D proprioceptive state condition action-only inference.';
     wire(g, `M${center} ${observationY + observationH + 2} V${blockY - 3}`, 3, { id: 'context-to-policy' });
     const blockBottom = blockY + drawTokenBars(g, x, blockY, width);
-    const chunkY = p.y + (mobile ? 444 : compact ? 252 : 294);
+    const chunkY = p.y + (mobile ? 444 : compact ? 268 : 294);
     wire(g, `M${center} ${blockBottom + 2} V${chunkY - (mobile ? 27 : 24)}`, 3, { id: 'policy-to-chunk' });
     const chunk = element('g', { 'data-node': 'chunk', 'data-actions': '24', 'data-replan-stride': '12', role: 'img', 'aria-label': 'Real-time chunking: 24-action prediction windows advance by 12 actions and overlap by 50%. Execution continues while a new chunk is predicted; the ready chunk takes over at the current time, without restarting. Animation timing is illustrative.' }, g);
     element('title', {}, chunk).textContent = '24-action windows, 12-action stride, 50% prediction overlap. The line marks the current execution time; rows alternate as ready chunks take over. Guidance decays across the overlap. Inference delay is illustrative, not measured.';
@@ -407,10 +407,10 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     element('path', { d: `M${cursorX} ${rowY[0] - 4} V${rowY[1] + rowH + 4}`, stroke: '#75a894', 'stroke-width': 1.4, 'stroke-linecap': 'round', opacity: .65, 'data-rtc-playhead': 'true' }, chunk);
     const dot = element('circle', { cx: cursorX, cy: rowY[0] + rowH / 2, r: mobile ? 4.5 : 3.3, fill: '#6c9e8b', stroke: '#ffffff', 'stroke-width': 1.3, 'data-rtc-executing': 'true' }, chunk);
     rtc = { chunk, strips, overlap, dot, startX, pitch, rowY, rowH };
-    const vectorY = p.y + (mobile ? 544 : compact ? 321 : 365), vectorH = mobile ? 72 : 58;
+    const vectorY = p.y + (mobile ? 544 : compact ? 330 : 365), vectorH = mobile ? 72 : 58;
     actionVector(g, 'deployment-action', x, vectorY, width, vectorH);
     wire(g, `M${center} ${rowY[1] + rowH + 5} V${vectorY - 5}`, 3, { id: 'chunk-to-vector' });
-    const controlsY = p.y + (mobile ? 664 : compact ? 399 : 462);
+    const controlsY = p.y + (mobile ? 664 : compact ? 402 : 462);
     const controlsH = mobile ? 60 : 44;
     const controlsW = mobile ? 226 : 176;
     const sonicX = x + width - controlsW;
@@ -459,6 +459,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
     parts = []; flows = []; rtc = null; tokenBars = null;
     previousFocus = Symbol();
     layout = geometry(mobile, compact);
+    delete svg.dataset.outputView;
     svg.setAttribute('viewBox', layout.viewBox.join(' '));
     svg.dataset.mobile = String(mobile);
     root = element('g', {}, svg);
@@ -505,7 +506,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
       const videoLabel=root.querySelector('[data-node="video-head"] text'),actionLabel=root.querySelector('[data-node="action-decoder"] text');
       videoLabel.textContent=mode==='infer'?'Video · joint only':'Video head';
       actionLabel.textContent=mode==='infer'?'Actions · both modes':'Action decoder';
-      videoLabel.style.fontSize=actionLabel.style.fontSize=mode==='infer'?'14px':'';
+      videoLabel.style.fontSize=actionLabel.style.fontSize=mode==='infer'?(mobile?'20px':'14px'):'';
     }
     routingVisual?.render({ time, still, active: compact || focus === null || focus >= 2, mode });
     if (tokenBars) {
@@ -557,7 +558,7 @@ export function createMethodDiagram(host, { onFocus, onRouteMode, desktopOnly = 
   }
   function resize() {
     if (destroyed) return;
-    const next = window.matchMedia('(max-width: 760px)').matches;
+    const next = !desktopOnly && window.matchMedia('(max-width: 760px)').matches;
     if (next !== mobile) { mobile = next; build(); render(last); }
     return layout;
   }

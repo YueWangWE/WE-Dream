@@ -1,4 +1,5 @@
-@media(min-width:761px){.hero-content{position:relative;top:var(--hero-shift,0px)}}
+/* With the navigation at the side, the opening text sits just above the middle of the screen. */
+@media(min-width:761px){.hero-content{padding-top:84px;padding-bottom:96px}}
 
 .long-section .section-heading{width:min(var(--wrap),calc(100% - 80px));max-width:var(--wrap)}@media(max-width:760px){.long-section .section-heading{width:calc(100% - 40px)}}
 .video-section{padding-block:64px 48px}.video-section .section-heading{margin-bottom:28px}.overview-video-frame{padding:7px;border:1px solid #fff;border-radius:27px;background:linear-gradient(120deg,#ffffffc9,#e8f0f8a8 60%,#eee7f4a3);box-shadow:0 16px 44px #57728f18;overflow:hidden}.overview-video{display:block;width:100%;aspect-ratio:16/9;border-radius:20px;background:#101822;object-fit:contain}@media(max-width:760px){.video-section{padding-block:42px 30px}.overview-video-frame{padding:4px;border-radius:18px}.overview-video{border-radius:14px}}
@@ -32,3 +33,39 @@
 .overview-video-play:focus-visible{outline:3px solid #fff;outline-offset:5px}
 .overview-video-play[hidden]{display:none}
 @media(max-width:760px){.overview-video-play{width:56px;height:56px}.overview-video-play svg{width:26px;height:26px}}
+
+/* Desktop chapter navigation: a vertical rail at the right edge, clear of the content column. */
+@media(min-width:761px){
+.site-header nav{position:fixed;left:auto;right:10px;top:50%;transform:translateY(-50%);flex-direction:column;align-items:stretch;gap:1px;min-height:0;padding:5px;border-radius:19px;font-size:12px}
+.site-header nav a{justify-content:flex-end;gap:7px;min-height:32px;padding:0 8px 0 10px}
+.site-header nav a::after{content:"";flex:none;width:6px;height:6px;border-radius:3px;background:#a7b9ca;transition:height .22s ease,background .22s ease}
+.site-header nav a[aria-current="location"]::after{height:16px;background:#4a7396}
+/* Nothing floats above the page now, so a section lands with its heading near the top of the window. */
+#method,#dataset,#in-domain,#level-one,#level-two,#results{scroll-margin-top:-50px}
+#demo-overview,#long-horizon{scroll-margin-top:-29px}
+#video{scroll-margin-top:-38px}
+#citation{scroll-margin-top:-24px}
+}
+/* The demonstration galleries are 1280px wide. Where the margin beside them cannot hold the labels,
+   keep the markers and open the labels on hover or keyboard focus. Over the opening screen there is
+   room for the labels, so mid-sized windows show them until the page is scrolled. */
+@media(min-width:761px) and (max-width:1279px){
+.site-header nav{right:3px;padding:4px 3px;border-radius:13px}
+.site-header nav a{font-size:0;gap:0;padding:0 5px}
+.site-header nav:hover a,.site-header nav:focus-within a{font-size:12px;gap:7px;padding:0 8px 0 10px}
+}
+@media(min-width:1280px) and (max-width:1559px){
+.site-header.is-scrolled nav{right:3px;padding:4px 3px;border-radius:13px}
+.site-header.is-scrolled nav a{font-size:0;gap:0;padding:0 5px}
+.site-header.is-scrolled nav:hover a,.site-header.is-scrolled nav:focus-within a{font-size:12px;gap:7px;padding:0 8px 0 10px}
+}
+/* Sections now land at the top of the window. Where the wordmark would sit on the content column, it steps aside once the page is scrolled. */
+.site-header .wordmark{transition:background .2s ease,box-shadow .2s ease,opacity .2s ease,visibility .2s ease}
+@media(min-width:761px) and (max-width:1599px){.site-header.is-scrolled .wordmark{opacity:0;visibility:hidden;pointer-events:none}}
+@media(prefers-reduced-motion:reduce){.site-header nav a::after,.site-header .wordmark{transition:none}}
+/* Title and subtitle share one line on wide screens, leaving more of the window to the section itself. */
+@media(min-width:1101px){
+.section-heading-copy{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:22px;row-gap:6px}
+.section-heading-copy .section-subtitle{margin:0}
+.section-heading{margin-bottom:20px}
+}

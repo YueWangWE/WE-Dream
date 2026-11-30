@@ -68,13 +68,20 @@ export function mountMethodFigure(root){
  const activePart=()=>hovered===undefined?selected:hovered;
  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
  function diagram(host,key){
-  const d=createMethodDiagram(host,{desktopOnly:true,compact:true,onRouteMode:next=>{if(key==='routing'){mode=next;selected=2;hovered=undefined;updateFocus()}},onFocus:i=>{selected=i;hovered=undefined;updateFocus()}}); const svg=host.querySelector('svg');
+  // The model panel has its own stacked layout on phones; deployment keeps the desktop panel, which fits.
+  const d=createMethodDiagram(host,{desktopOnly:key!=='routing',compact:true,onRouteMode:next=>{if(key==='routing'){mode=next;selected=2;hovered=undefined;updateFocus()}},onFocus:i=>{selected=i;hovered=undefined;updateFocus()}}); const svg=host.querySelector('svg');
   svg.style.overflow='hidden';svg.setAttribute('aria-label',key==='routing'?'Shared world-action model architecture':'Real-time action chunking');
-  const p=d.getLayout().parts[key==='routing'?2:3];const box=[p.x,p.y,p.w,p.h];
-  svg.setAttribute('viewBox',box.join(' '));
-  svg.querySelectorAll('.wd-part').forEach(g=>{if(g.dataset.part!==key)g.style.display='none'});
-  svg.querySelector('[data-node="architecture-connections"]').style.display='none';
-  resources.push({render(t){d.render({time:t,focus:activePart(),still:reduce.matches})},destroy:()=>d.destroy(),host});
+  // Show only this panel. The diagram rebuilds when the breakpoint changes, so crop again after each resize.
+  const crop=()=>{
+   const layout=d.getLayout(),p=layout.parts[key==='routing'?2:3];
+   svg.setAttribute('viewBox',[p.x,p.y,p.w,p.h].join(' '));
+   svg.querySelectorAll('.wd-part').forEach(g=>{g.style.display=g.dataset.part===key?'':'none'});
+   svg.querySelector('[data-node="architecture-connections"]').style.display='none';
+   return {layout,p};
+  };
+  crop();
+  resources.push({render(t){d.render({time:t,focus:activePart(),still:reduce.matches})},resize(){d.resize();crop()},destroy:()=>d.destroy(),host});
+  return {crop};
  }
   root.innerHTML=`<div class="mf-parts mo-parts" role="group" aria-label="Highlight a part of the method"><button class="mf-overview-button" data-focus="all" aria-pressed="true">Full method</button>${METHOD_PARTS.map((p,i)=>`<button data-focus="${i}" aria-pressed="false"><span class="mf-part-index">0${i+1}</span><span>${p.label}</span></button>`).join('')}</div>`+expandedStages()+`<div class="mo-all-model"><div class="mo-full-model"></div><div class="mo-full-deploy"></div></div><p class="mo-caption"></p>`;
   const pulsePath=(d,link,owners,color)=>`<g class="mo-flow" data-flow-link="${link}" data-owners="${owners}"><path d="${d}" fill="none" stroke="none"/><circle class="mo-flow-dot" r="2.4" fill="${color}" stroke="white" stroke-width="1.35" opacity="0"/></g>`;
@@ -84,8 +91,10 @@ export function mountMethodFigure(root){
   let stageFlows=[];
   diagram(root.querySelector('.mo-full-model'),'routing');
   // Keep the full deployment animation and overlay its original execution video.
-  const h=root.querySelector('.mo-full-deploy');diagram(h,'deploy');h.insertAdjacentHTML('beforeend',`<div class="mo-full-film">${video('execution')}</div>`);
-  const film=h.querySelector('.mo-full-film');film.style.cssText='left:14.1%;top:72.31%;width:71.8%;height:24.23%;';
+  const h=root.querySelector('.mo-full-deploy');const deploy=diagram(h,'deploy');h.insertAdjacentHTML('beforeend',`<div class="mo-full-film">${video('execution')}</div>`);
+  // Place the film over the slot the diagram reserves for it.
+  {const {layout,p}=deploy.crop(),v=layout.videos.execution,pct=n=>`${(n*100).toFixed(2)}%`;
+   h.querySelector('.mo-full-film').style.cssText=`left:${pct((v.x-p.x)/p.w)};top:${pct((v.y-p.y)/p.h)};width:${pct(v.width/p.w)};height:${pct(v.height/p.h)};`;}
   const bar=root.querySelector('.mo-parts');
   const buttons=[...bar.querySelectorAll('button')];
   for(const b of buttons){const i=b.dataset.focus==='all'?null:Number(b.dataset.focus);b.onclick=()=>{selected=i;hovered=undefined;updateFocus()};b.onpointerenter=e=>{if(e.pointerType!=='touch'){hovered=i;updateFocus()}};b.onfocus=()=>{hovered=i;updateFocus()};}
@@ -156,7 +165,7 @@ export function mountMethodFigure(root){
  document.addEventListener('visibilitychange',sync,{signal});
  reduce.addEventListener('change',sync,{signal});
  window.addEventListener('scroll',()=>{if(visible)syncVideos()},{signal,passive:true});
- window.addEventListener('resize',sync,{signal});
+ window.addEventListener('resize',()=>{resources.forEach(r=>r.resize?.());sync()},{signal});
  sync();
  return {
   selectStage(key){const index=key==='all'?null:METHOD_PARTS.findIndex(part=>part.key===key);if(index===null||index>=0){selected=index;hovered=undefined;updateFocus();draw();}},

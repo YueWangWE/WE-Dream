@@ -46,7 +46,6 @@ document.fonts.ready.then(scheduleUpdate);
 updateCurrentSection();
 
 
-(()=>{function align(){const c=document.querySelector('.hero-content'),h=document.querySelector('.hero'),t=document.querySelector('.hero-tldr');if(!c||!h||!t)return;c.style.setProperty('--hero-shift','0px');if(innerWidth<=760)return;const distance=h.getBoundingClientRect().bottom-t.getBoundingClientRect().bottom-36;c.style.setProperty('--hero-shift',Math.max(0,distance)*(2/3)+'px')}document.fonts.ready.then(align);window.addEventListener('resize',align)})();
 
 
 // Keep the project movie entirely out of the opening-page media requests.

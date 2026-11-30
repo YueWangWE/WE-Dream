@@ -47,10 +47,6 @@
 .mo-a .mo-stages { position:relative;margin-bottom:34px }
 .mo-a .mo-stage:after { content:'↓';position:absolute;bottom:-30px;color:#99afc3;font-size:24px;margin-left:12% }
 .mo-a .mo-all-model { margin-top:0 }
-@media(max-width:760px) {
-.mo-full-model { overflow:auto }
-.mo-full-model>svg { min-width:640px }
-}
 .mo-a .mo-stage:after { display:none }
 .mo-training-connectors { position:absolute;bottom:-34px;height:34px!important;width:100% }
 @media(max-width:760px) {
@@ -192,4 +188,21 @@
 .mo-a .mo-transfer-arrow { width:100%;height:22px;margin-top:7px;overflow:visible }
 @media(max-width:760px) {
 .mo-a .mo-transfer-arrow { width:30px;height:22px;transform:rotate(90deg);margin:0 }
+}
+
+/* Wide screens: tighter chrome around the diagram so the section fits in one window. */
+@media(min-width:1101px) {
+.mo-method.mo-a { padding:12px 20px 14px }
+.mo-a .mo-parts { padding-bottom:8px }
+.mo-a .mo-parts button, .mo-a .mo-parts .mf-overview-button { padding-top:7px;padding-bottom:7px }
+.mo-a .mo-stages-expanded .mo-stage { padding:10px 14px }
+.mo-a .mo-stages-expanded .mo-stage h3 { left:184px;top:10px }
+.mo-a .mo-stage-flow { grid-template-columns:150px minmax(0,1fr) }
+.mo-a .mo-human .mo-flow-node { height:40px;min-height:40px }
+.mo-method .mo-caption { margin-top:10px;padding-top:9px;font-size:14.5px;line-height:1.55 }
+}
+/* Most of the figure scales with its width. In a short window, narrow the section just enough
+   for the heading and figure to fit together: height is about 0.512 x width + 243px. */
+@media(min-width:1101px) {
+#method { width:min(var(--wrap), calc(100% - 80px), max(1000px, calc((100vh - 343px) * 1.952))) }
 }

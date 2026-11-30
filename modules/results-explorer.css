@@ -284,3 +284,46 @@
 }
 
 .results-explorer:not([data-study="routing"]) .rx-toolbar[hidden]+.rx-chart { margin-top:22px; }
+
+/* Wide screens: tighter vertical rhythm so a study fits in one window. */
+@media (min-width:1101px) {
+  .results-explorer { padding-block:20px 18px; }
+  .rx-studies button { min-height:38px; padding-block:7px; }
+  .rx-heading { padding:14px 0 12px; }
+  .rx-heading h3 { margin-bottom:6px; font-size:24px; }
+  .rx-heading p { max-width:none; font-size:15px; line-height:1.65; }
+  .rx-overview-head { margin-bottom:9px; }
+  .rx-level-card { min-height:82px; padding:12px 19px 18px; }
+  .rx-level-card::after { bottom:8px; }
+  .results-explorer:not([data-study="routing"]) .rx-toolbar[hidden]+.rx-chart { margin-top:14px; }
+  .rx-axis { padding-bottom:6px; }
+  .rx-bars { gap:3px; }
+  .rx-bar { min-height:40px; padding-block:5px; }
+  .rx-per-task { margin-top:14px; }
+  .rx-per-task>summary { min-height:40px; padding-block:5px; }
+  .results-explorer[data-study="routing"] .rx-overview-head { margin-bottom:12px; }
+  .rx-route-card { padding:16px 20px; }
+  .rx-route-caption { margin:2px 0 8px; }
+  .rx-route-row { margin-top:3px; padding-block:7px; }
+  .rx-route-scale { margin-top:4px; }
+  .rx-route-note { margin-top:10px; }
+  /* Latency: the statement on the left, the two bars beside it. */
+  .rx-deployment { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.6fr); align-items:center; gap:10px 34px; margin-top:16px; padding:18px 24px; }
+  .rx-deployment-intro { flex-direction:column; align-items:flex-start; gap:10px; }
+  .rx-deployment-intro h4 { margin:3px 0 4px; font-size:23px; }
+  .rx-stream strong { font-size:34px; }
+  .rx-latency-bars { margin-top:0; }
+  .rx-latency-row { margin-top:2px; padding-block:8px; }
+}
+/* Short windows: one more step, so the default study still fits. */
+@media (min-width:1101px) and (max-height:860px) {
+  .results-explorer { padding-block:16px 14px; }
+  .rx-heading { padding:10px 0 9px; }
+  .rx-heading p { line-height:1.55; }
+  .rx-level-card { min-height:74px; padding:9px 19px 15px; }
+  .rx-bar { min-height:35px; padding-block:3px; }
+  .rx-per-task { margin-top:10px; }
+  .rx-route-card { padding:13px 20px; }
+  .rx-route-row { padding-block:5px; }
+  .rx-deployment { margin-top:12px; padding-block:14px; }
+}

@@ -483,8 +483,9 @@ async function boot(){
   // Start the wall before the lower-page data and gallery DOM work.
   const hero=mountHeroWall($('.hero')).catch(error=>console.error('hero',error));
   // Independent sections must not wait for the unrelated evaluation manifests.
-  mountNear($('#method-root'),()=>mountMethodFigure($('#method-root')),{margin:180});
-  const datasetMount=mountNear($('#dataset-root'),()=>mountDatasetFilms($('#dataset-root')),{margin:1200});
+  // Margins are set so that nothing below the opening screen mounts before the reader scrolls.
+  mountNear($('#method-root'),()=>mountMethodFigure($('#method-root')),{margin:100});
+  const datasetMount=mountNear($('#dataset-root'),()=>mountDatasetFilms($('#dataset-root')),{margin:1000});
   document.querySelectorAll('a[href="#dataset"]').forEach(link=>{
     for(const event of ['pointerenter','focus','click'])link.addEventListener(event,()=>datasetMount().then(dataset=>dataset?.prepare?.({intent:event==='click'})));
   });
