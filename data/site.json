@@ -6,5 +6,20 @@
     "height": 840,
     "alt": "WE-Dream project homepage, with its title, authors, affiliations and whole-body humanoid demonstrations.",
     "sourceFingerprint": "8a6feaf337a2afa09df47706a8cf3a985e4db99f5df223fe50f4584d0c1ececf"
+  },
+  "keywords": [
+    "WE-Dream",
+    "humanoid robot",
+    "world-action model",
+    "latent-action pretraining",
+    "routed attention",
+    "whole-body control",
+    "egocentric video",
+    "Unitree G1",
+    "robot learning"
+  ],
+  "video": {
+    "uploadDate": "2026-11-27",
+    "durationSeconds": 320
   }
 }

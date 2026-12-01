@@ -97,7 +97,49 @@ const escapeAttribute = value => String(value).replace(/[&<>"']/g, character => 
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
 
-function metadataBlock(html, config) {
+// Resource buttons that are live links on the page (pending ones have no href).
+function resourceLinks(html) {
+  const block = classElement(html, 'div', 'hero-actions');
+  const links = [];
+  for (const match of block.matchAll(new RegExp(`<a\\b(${attributesPattern})>([\\s\\S]*?)<\\/a\\s*>`, 'gi'))) {
+    const attrs = attributes(match[1]), label = textContent(match[2]);
+    if (!attrs.href || !/^https:/i.test(attrs.href) || !label) continue;
+    links.push({ label, url: httpsURL(attrs.href, `${label} link`).href });
+  }
+  return links;
+}
+
+// The project video is described from its element on the page and dated in data/site.json.
+function projectVideo(html, config, canonical) {
+  if (!config.video) return null;
+  const found = [...html.matchAll(new RegExp(`<video\\b(${attributesPattern})>`, 'gi'))]
+    .map(match => attributes(match[1]))
+    .filter(attrs => (attrs.class || '').split(/\s+/).includes('overview-video'));
+  if (found.length !== 1) throw new Error(`Expected one video.overview-video; found ${found.length}.`);
+  const attrs = found[0];
+  const { uploadDate, durationSeconds } = config.video;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(uploadDate || '') || !Number.isInteger(durationSeconds) || durationSeconds < 1) {
+    throw new Error('video requires uploadDate (YYYY-MM-DD) and a positive integer durationSeconds.');
+  }
+  if (!attrs['data-src'] || !attrs['data-poster'] || !attrs['aria-label']) {
+    throw new Error('video.overview-video needs data-src, data-poster and aria-label.');
+  }
+  const inside = value => {
+    const url = new URL(value, canonical);
+    if (url.origin !== canonical.origin || !url.pathname.startsWith(canonical.pathname)) {
+      throw new Error('The project video and its poster must stay under the canonical project path.');
+    }
+    return url.href;
+  };
+  const minutes = Math.floor(durationSeconds / 60), seconds = durationSeconds % 60;
+  return {
+    name: attrs['aria-label'], contentUrl: inside(attrs['data-src']), thumbnailUrl: inside(attrs['data-poster']),
+    uploadDate, durationSeconds, duration: `PT${minutes ? `${minutes}M` : ''}${seconds ? `${seconds}S` : ''}`,
+  };
+}
+
+// Everything the metadata block and the sitemap share, read once from the page.
+function pageFacts(html, config) {
   const canonical = httpsURL(config.canonicalURL, 'canonicalURL');
   if (canonical.search || canonical.hash || !canonical.pathname.endsWith('/')) {
     throw new Error('canonicalURL must end in / and have no query or fragment.');
@@ -128,23 +170,60 @@ function metadataBlock(html, config) {
   const title = `WE-Dream — ${paperTitle}`;
   const { people, creditText } = contributors(html);
   const searchDescription = [description, creditText].filter(Boolean).join(' ');
+  const keywords = config.keywords ?? [];
+  if (!Array.isArray(keywords) || keywords.some(word => typeof word !== 'string' || !word.trim())) {
+    throw new Error('keywords must be a list of nonempty strings.');
+  }
+  return {
+    canonical, image, imageURL, imageType, paperTitle, subtitle, description, title, people, creditText,
+    searchDescription, keywords, resources: resourceLinks(html), video: projectVideo(html, config, canonical),
+  };
+}
+
+function metadataBlock(html, config) {
+  const {
+    canonical, image, imageURL, imageType, paperTitle, subtitle, description, title, people, creditText,
+    searchDescription, keywords, resources, video,
+  } = pageFacts(html, config);
+  const id = name => `${canonical.href}#${name}`;
+  const code = resources.find(link => new URL(link.url).hostname === 'github.com');
   const page = {
-    '@context': 'https://schema.org', '@type': 'WebPage',
-    '@id': `${canonical.href}#webpage`, url: canonical.href,
-    name: `WE-Dream: ${paperTitle} ${subtitle}`, description,
-    image: { '@type': 'ImageObject', url: imageURL.href, width: image.width, height: image.height, caption: image.alt },
+    '@type': 'WebPage', '@id': id('webpage'), url: canonical.href,
+    name: `WE-Dream: ${paperTitle} ${subtitle}`, description, inLanguage: 'en',
+    isPartOf: { '@id': id('website') },
+    image: { '@type': 'ImageObject', '@id': id('cover'), url: imageURL.href, width: image.width, height: image.height, caption: image.alt },
+    primaryImageOfPage: { '@id': id('cover') },
+    ...(keywords.length ? { keywords: keywords.join(', ') } : {}),
     // These are contributors to the project page, not a scholarly citation's author order.
     contributor: people,
     ...(creditText ? { creditText } : {}),
+    ...(resources.length ? { significantLink: resources.map(link => link.url) } : {}),
+    ...(video ? { video: { '@id': id('video') } } : {}),
   };
+  const graph = [
+    { '@type': 'WebSite', '@id': id('website'), url: canonical.href, name: 'WE-Dream', description, inLanguage: 'en' },
+    page,
+    ...(code ? [{
+      '@type': 'SoftwareSourceCode', '@id': id('code'), name: 'WE-Dream', description,
+      codeRepository: code.url, url: code.url, mainEntityOfPage: { '@id': id('webpage') },
+    }] : []),
+    ...(video ? [{
+      '@type': 'VideoObject', '@id': id('video'), name: video.name, description,
+      thumbnailUrl: video.thumbnailUrl, contentUrl: video.contentUrl, embedUrl: canonical.href,
+      uploadDate: video.uploadDate, duration: video.duration,
+    }] : []),
+  ];
   const meta = (kind, key, value) => `  <meta ${kind}="${key}" content="${escapeAttribute(value)}">`;
-  const json = JSON.stringify(page, null, 2)
+  const json = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }, null, 2)
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
     .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return [
     `  ${startMarker}`,
     `  <title>${escapeAttribute(title)}</title>`,
     meta('name', 'description', searchDescription),
+    ...(keywords.length ? [meta('name', 'keywords', keywords.join(', '))] : []),
+    // Let search results show the large cover and video previews.
+    meta('name', 'robots', 'index, follow, max-image-preview:large, max-video-preview:-1, max-snippet:-1'),
     `  <link rel="canonical" href="${escapeAttribute(canonical.href)}">`,
     meta('property', 'og:type', 'website'),
     meta('property', 'og:site_name', 'WE-Dream'),
@@ -166,6 +245,36 @@ function metadataBlock(html, config) {
     '  </script>',
     `  ${endMarker}`,
   ].join('\n');
+}
+
+const escapeXML = value => String(value).replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
+})[character]);
+
+/** The sitemap lists the page with its cover and project video, from the same facts as the metadata. */
+export function renderSitemap(html, config) {
+  const { canonical, imageURL, description, video } = pageFacts(html, config);
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">',
+    '  <url>',
+    `    <loc>${escapeXML(canonical.href)}</loc>`,
+    '    <image:image>',
+    `      <image:loc>${escapeXML(imageURL.href)}</image:loc>`,
+    '    </image:image>',
+  ];
+  if (video) lines.push(
+    '    <video:video>',
+    `      <video:thumbnail_loc>${escapeXML(video.thumbnailUrl)}</video:thumbnail_loc>`,
+    `      <video:title>${escapeXML(video.name)}</video:title>`,
+    `      <video:description>${escapeXML(description)}</video:description>`,
+    `      <video:content_loc>${escapeXML(video.contentUrl)}</video:content_loc>`,
+    `      <video:duration>${video.durationSeconds}</video:duration>`,
+    `      <video:publication_date>${video.uploadDate}</video:publication_date>`,
+    '    </video:video>',
+  );
+  lines.push('  </url>', '</urlset>', '');
+  return lines.join('\n');
 }
 
 /** Return HTML with a single managed metadata block; the body is byte-preserved. */
@@ -193,7 +302,7 @@ export function renderPageMetadata(html, config) {
       return (attrs.rel || '').toLowerCase().split(/\s+/).includes('canonical') ? '' : tag;
     }
     const key = (attrs.name || attrs.property || '').toLowerCase();
-    return key === 'description' || key.startsWith('og:') || key.startsWith('twitter:') ? '' : tag;
+    return key === 'description' || key === 'keywords' || key === 'robots' || key.startsWith('og:') || key.startsWith('twitter:') ? '' : tag;
   });
   const nextHead = content.replace(/^[ \t]+$/gm, '').replace(/\s*$/, '') + '\n' + metadataBlock(html, config) + '\n';
   const offset = head.index + head[0].indexOf('>') + 1;

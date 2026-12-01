@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rename, rm } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderPageMetadata } from './page-metadata.mjs';
+import { renderPageMetadata, renderSitemap } from './page-metadata.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const esbuildVersion = '0.25.12';
@@ -66,6 +66,8 @@ async function main() {
   const originalHTML = await readFile(htmlPath, 'utf8');
   const siteConfig = JSON.parse(await readFile(join(root, 'data/site.json'), 'utf8'));
   const metadataHTML = renderPageMetadata(originalHTML, siteConfig);
+  // The sitemap names the page, its cover and the project video; it follows the same sources.
+  const sitemap = renderSitemap(originalHTML, siteConfig);
   await readFile(join(root, siteConfig.socialImage.path));
   // Validate the entry structure before invoking the bundler.
   replaceEntry(originalHTML, 'js', 'app.bundle.placeholder.js');
@@ -161,6 +163,10 @@ async function main() {
     if (check) {
       if (!coverFresh) console.error('Sharing cover is stale. Render the current homepage and update its sourceFingerprint in data/site.json.');
       let fresh = nextHTML === originalHTML && coverFresh;
+      if (await readFile(join(root, 'sitemap.xml'), 'utf8').catch(() => null) !== sitemap) {
+        console.error('sitemap.xml is stale.');
+        fresh = false;
+      }
       for (const { name, bytes } of outputs) {
         const existing = await readFile(join(root, name)).catch(error => {
           if (error.code === 'ENOENT') return null;
@@ -185,6 +191,7 @@ async function main() {
         await writeFile(pendingHTML, nextHTML);
         await rename(pendingHTML, htmlPath);
       }
+      await writeFile(join(root, 'sitemap.xml'), sitemap);
       console.log(`Built ${outputs.map(output => output.name).join(' and ')}.`);
       console.log('Synchronized entry URLs and page metadata; visible content, media and historical bundles are unchanged.');
     }

@@ -59,7 +59,9 @@ When packaging the site, omit obsolete generated variants from the published art
 
 ## Search and sharing previews
 
-The build reads the visible title, TL;DR, and linked contributors from `index.html`, then writes canonical, Open Graph, X card, and WebPage structured metadata into the initial HTML. `data/site.json` holds the official page URL and sharing-image settings. Search descriptions and structured credit text also reflect the roles marked next to the visible names. This describes the project page, not a scholarly citation; use the manuscript's formal author order when adding a citation later. `node scripts/page-metadata.mjs --check` checks metadata without rebuilding bundles.
+The build reads the visible title, TL;DR, linked contributors, resource links, and the project video element from `index.html`, then writes the title, description, keywords, robots, canonical, Open Graph, and X card tags and the structured data (website, page, code repository, project video) into the initial HTML. It also writes `sitemap.xml`, which lists the page with its sharing image and project video. `data/site.json` holds the official page URL, the sharing-image settings, the keyword list, and the project video's publication date and length in seconds; update the last two when the video is replaced. Search descriptions and structured credit text also reflect the roles marked next to the visible names. This describes the project page, not a scholarly citation; use the manuscript's formal author order when adding a citation later. `node scripts/page-metadata.mjs --check` checks metadata without rebuilding bundles.
+
+The sitemap is served at `https://yuewangwe.github.io/WE-Dream/sitemap.xml`. A `robots.txt` in this branch would have no effect, because crawlers read it only from the root of the host; submit the sitemap address to search engines directly.
 
 The sharing image is a browser render of the current opening screen, using the same title, typography, names, and actual demonstration posters. Refresh it after each completed editing pass:
 

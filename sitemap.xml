@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+  <url>
+    <loc>https://yuewangwe.github.io/WE-Dream/</loc>
+    <image:image>
+      <image:loc>https://yuewangwe.github.io/WE-Dream/assets/social/homepage-fc34a6351e07.jpg</image:loc>
+    </image:image>
+    <video:video>
+      <video:thumbnail_loc>https://yuewangwe.github.io/WE-Dream/assets/video/we-dream-intro-poster.jpg</video:thumbnail_loc>
+      <video:title>WE-Dream project video</video:title>
+      <video:description>WE-Dream is a WAM pretrained on 10k hours of human egocentric video with latent actions. It uses routed attention for effective training and efficient deployment, and learns whole-body skills that adapt to new conditions and combine familiar skills.</video:description>
+      <video:content_loc>https://yuewangwe.github.io/WE-Dream/assets/video/we-dream-intro.mp4?v=20261127b</video:content_loc>
+      <video:duration>320</video:duration>
+      <video:publication_date>2026-11-27</video:publication_date>
+    </video:video>
+  </url>
+</urlset>
