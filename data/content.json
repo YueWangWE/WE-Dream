@@ -1403,15 +1403,15 @@
               "Turning",
               "Basket placement"
             ],
-            "duration": 58.79,
+            "duration": 48.5,
             "level": "L1",
             "category": "position",
             "task": "position_cloth",
             "taskLabel": "Collect clothes",
-            "src": "assets/media/hd1080/1S49dEAznQzIsN_HqaitC5nLONS7QkKJD.mp4",
+            "src": "assets/media/hd1080/1S49dEAznQzIsN_HqaitC5nLONS7QkKJD_end485.mp4",
             "poster": "assets/media/curated/1S49dEAznQzIsN_HqaitC5nLONS7QkKJD.jpg?v=v38",
             "thumb": "assets/media/thumbs/1S49dEAznQzIsN_HqaitC5nLONS7QkKJD.jpg?v=v38",
-            "hls_src": "assets/media/stream1080/1S49dEAznQzIsN_HqaitC5nLONS7QkKJD_start31/index.m3u8"
+            "hls_src": "assets/media/stream1080/1S49dEAznQzIsN_HqaitC5nLONS7QkKJD_start31_end485/index.m3u8"
           },
           {
             "id": "1es3tihuGqDiWqN9cYK2BT6ioBAL7HeKT",

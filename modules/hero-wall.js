@@ -625,10 +625,10 @@ export async function alignWallHandoff(video, preview, {
 export async function mountHeroWall(root) {
   root.dataset.wallRevealState = 'loading-data';
   root.dataset.wallMountedAt = performance.now().toFixed(1);
-  const wallData = getJSON('assets/media/wall-units.json?v=preview-v5');
+  const wallData = getJSON('assets/media/wall-units.json?v=tail-20261208');
   // Instructions are needed when a visitor explores a tile, not before the
   // first frame. A slower content request must not block the opening wall.
-  const contentData = getJSON('data/content.json?order=v55&v=v38').catch(error => { console.warn('[WE-Dream video wall]', error.message); return null; });
+  const contentData = getJSON('data/content.json?order=v55&v=tail-20261208').catch(error => { console.warn('[WE-Dream video wall]', error.message); return null; });
   const data = await wallData;
   const prompts = new Map();
   const camera = root.querySelector('.wall-camera');

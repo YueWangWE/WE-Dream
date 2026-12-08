@@ -490,8 +490,8 @@ async function boot(){
     for(const event of ['pointerenter','focus','click'])link.addEventListener(event,()=>datasetMount().then(dataset=>dataset?.prepare?.({intent:event==='click'})));
   });
   mountNear($('#results-root'),()=>mountResultsExplorer($('#results-root')));
-  const contentData=()=>getJSON('data/content.json?order=v55&v=v38');
-  const galleryData=()=>Promise.all([contentData(),getJSON('assets/media/manifest.json?v=adaptive-v1')]).then(([content,media])=>{manifest=media;return content;});
+  const contentData=()=>getJSON('data/content.json?order=v55&v=tail-20261208');
+  const galleryData=()=>Promise.all([contentData(),getJSON('assets/media/manifest.json?v=tail-20261208')]).then(([content,media])=>{manifest=media;return content;});
   const chapterData=()=>getJSON('data/chapters.json?v=v38').then(data=>{chapters=data;});
   const skillData=()=>getJSON('data/skill-media.json?v=small-adaptive-v1').then(data=>{skillMedia=data;});
   const galleryMounts=new Map([
