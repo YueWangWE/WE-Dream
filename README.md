@@ -4,7 +4,7 @@
 <h2 align="center">Generalizable Humanoid World-Action Models<br>with Latent-Action Pretraining and Routed Attention</h2>
 
 <p align="center">
-  <img src="assets/readme/arxiv.svg" alt="arXiv" height="24" title="arXiv link coming at release">&nbsp;&nbsp;
+  <a href="https://arxiv.org/abs/2612.10741"><img src="assets/readme/arxiv.svg" alt="arXiv" height="24"></a>&nbsp;&nbsp;
   <a href="https://yuewangwe.github.io/WE-Dream/"><img src="assets/readme/website.svg" alt="Project Page" height="24"></a>&nbsp;&nbsp;
   <a href="https://huggingface.co/collections/we-dream/we-dream-models-6aefa87e77183066b341aabe"><img src="assets/readme/models.svg" alt="Models on Hugging Face" height="24"></a>&nbsp;&nbsp;
   <a href="https://huggingface.co/collections/we-dream/we-dream-datasets-6aefa87f87f725ebce22448b"><img src="assets/readme/datasets.svg" alt="Datasets on Hugging Face" height="24"></a>
@@ -22,6 +22,7 @@ WE-Dream is a humanoid world-action model (WAM) for whole-body control. Through 
 
 ## 📢 News
 
+- **2026-12-08**. Our [paper](https://arxiv.org/abs/2612.10741) is now available on arXiv.
 - **2026-11-16**. [Model checkpoints](https://huggingface.co/collections/we-dream/we-dream-models-6aefa87e77183066b341aabe) and [datasets](https://huggingface.co/collections/we-dream/we-dream-datasets-6aefa87f87f725ebce22448b) are available.
 
 ## 🧭 Table of Contents
@@ -209,7 +210,17 @@ We thank WorldEngine AI for data resources and technical support, and Jiawei Yan
 
 ## 📖 Citation
 
-BibTeX will be available with the arXiv release.
+```bibtex
+@misc{heng2026wedreamgeneralizablehumanoidworldaction,
+  title={WE-Dream: Generalizable Humanoid World-Action Models with Latent-Action Pretraining and Routed Attention},
+  author={Liang Heng and Boqian Li and Weiduo Yuan and Hongyi Jing and Songlin Wei and Jionghao Wang and Xiawei Liu and Muchen Xu and Haoyi Lin and Henghui Bao and Haonan Chang and Di Huang and Yue Wang},
+  year={2026},
+  eprint={2612.10741},
+  archivePrefix={arXiv},
+  primaryClass={cs.RO},
+  url={https://arxiv.org/abs/2612.10741},
+}
+```
 
 ---
 
