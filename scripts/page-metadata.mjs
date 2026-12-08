@@ -118,8 +118,10 @@ function projectVideo(html, config, canonical) {
   if (found.length !== 1) throw new Error(`Expected one video.overview-video; found ${found.length}.`);
   const attrs = found[0];
   const { uploadDate, durationSeconds } = config.video;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(uploadDate || '') || !Number.isInteger(durationSeconds) || durationSeconds < 1) {
-    throw new Error('video requires uploadDate (YYYY-MM-DD) and a positive integer durationSeconds.');
+  // Search engines reject a bare date here: the value needs a time and a UTC offset.
+  const dated = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(uploadDate || '') && !Number.isNaN(Date.parse(uploadDate));
+  if (!dated || !Number.isInteger(durationSeconds) || durationSeconds < 1) {
+    throw new Error('video requires uploadDate (YYYY-MM-DDThh:mm:ss+hh:mm) and a positive integer durationSeconds.');
   }
   if (!attrs['data-src'] || !attrs['data-poster'] || !attrs['aria-label']) {
     throw new Error('video.overview-video needs data-src, data-poster and aria-label.');
