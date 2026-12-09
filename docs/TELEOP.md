@@ -1,6 +1,6 @@
 # G1 teleoperation and recording
 
-Install the pinned [SONIC components](DEPLOYMENT.md), [Pico teleoperation environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/vr_teleop_setup.md) and [recording environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/tutorials/data_collection.md#one-time-setup-workstation) before running the programs below.
+Install the pinned [SONIC components](DEPLOYMENT.md), [Pico teleoperation environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/60a97323f6b41a81fd734474211d807bcd508a81/docs/source/getting_started/vr_teleop_setup.md) and [recording environment](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/60a97323f6b41a81fd734474211d807bcd508a81/docs/source/tutorials/data_collection.md#one-time-setup-workstation) before running the programs below.
 
 The control computer connects to the G1 over wired Ethernet, using `192.168.123.222` and `192.168.123.164`, respectively. The Pico, G1 and control computer also share a WiFi network for body tracking and the headset video stream.
 

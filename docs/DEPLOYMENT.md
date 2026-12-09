@@ -19,8 +19,8 @@ Follow the guides in the table below to install dependencies and download models
 
 | Component | Runs on | Program | Environment | Setup |
 |---|---|---|---|---|
-| Camera and neck service | G1 onboard computer | `zed_server.py` (SONIC repo) | `zed` conda env on the G1 | [G1 camera and neck installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/installation_g1_camera_neck.md) |
-| Whole-body controller | Control computer | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | [Deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/ae8d56c709ee17318583d0005945101bb482fd1a/docs/source/getting_started/download_models.md) |
+| Camera and neck service | G1 onboard computer | `zed_server.py` (SONIC repo) | `zed` conda env on the G1 | [G1 camera and neck installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/60a97323f6b41a81fd734474211d807bcd508a81/docs/source/getting_started/installation_g1_camera_neck.md) |
+| Whole-body controller | Control computer | `gear_sonic_deploy/deploy.sh` (SONIC repo) | `gear_sonic_deploy/scripts/setup_env.sh` | [Deploy installation](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/60a97323f6b41a81fd734474211d807bcd508a81/docs/source/getting_started/installation_deploy.md) and [model download](https://github.com/physical-superintelligence-lab/GR00T-WholeBodyControl/blob/60a97323f6b41a81fd734474211d807bcd508a81/docs/source/getting_started/download_models.md) |
 | Policy server | GPU host (RTX 5090 32 GB) | `scripts/serve/serve.sh` | `we-dream-deploy` | [Installation](../README.md#installation) |
 | Robot client | Control computer | `scripts/serve/g1_sonic_client_rtc.py` or `g1_sonic_client.py` | `we-dream-deploy` | Same as the policy server |
 

@@ -750,7 +750,7 @@ class WANPolicyHead(ActionHead):
             timestep_id = torch.randint(0, self.scheduler.num_train_timesteps, (noise.shape[0], noise.shape[1])) # shape (B, T_latent)
             noise_mode = "STANDARD"
         
-        # 保证同一个 block 内的所有 latent frame 使用相同的 noise timestep
+        # Use the same noise timestep for all latent frames within each block.
         timestep_id_block = timestep_id[:, 1:].reshape(
                     timestep_id.shape[0], -1, self.num_frame_per_block)
         timestep_id_block[:, :, 1:] = timestep_id_block[:, :, 0:1] # shape (B, num_real_blocks=4 (when 33 frames), num_frame_per_block=2)
@@ -822,7 +822,7 @@ class WANPolicyHead(ActionHead):
                 rand_prob = random.SystemRandom().random()
                 action_attend_to_noisy_video = (rand_prob < self.config.action_attend_video_ratio)
                 
-                # 打印日志以供调试观察
+                # Log the sampled route for debugging.
                 if torch.distributed.is_initialized():
                     rank = torch.distributed.get_rank()
                 else:

@@ -1,13 +1,13 @@
 # @package _global_
 #
-# 注意：此处的 index 虽名为 projector_index，但实际模型中 projector 只有 1 个
-# （wan_video_dit_action_casual_chunk.py 中 max_num_embodiments 被硬编码为 1）。
-# 这个 index 的真正用途是作为 embodiment_id 传入 collate 函数
-# （we_dream_cotrain.py）用于匹配不同 embodiment 的 text prefix prompt。
+# Despite the name projector_index, the model has only one projector:
+# max_num_embodiments is hardcoded to 1 in wan_video_dit_action_casual_chunk.py.
+# This index is passed as embodiment_id to the collate function in
+# we_dream_cotrain.py to select each embodiment's text prefix prompt.
 #
-# ⚠️ 如果两个 tag 使用相同的 index，collate 中 elif 链会按顺序匹配，
-# 排在前面的 embodiment 的 prompt 会"覆盖"排在后面的。
-# 因此需要不同 prompt 的 embodiment 必须分配不同的 index。
+# If two tags share an index, the first matching branch in the collate
+# function's elif chain selects the prompt for both.
+# Embodiments requiring different prompts must therefore use distinct indices.
 
 embodiment_tag_to_projector_index:
   real_gr1_arms_only: 0

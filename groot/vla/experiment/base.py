@@ -780,7 +780,7 @@ class BaseExperiment(ABC):
             safetensors_path = os.path.join(ckpt_dir, "model.safetensors")
 
             def _filter_shape_mismatched(state_dict, model):
-                """过滤掉 shape 与模型不匹配的 key，让它们保持随机初始化。"""
+                """Skip keys with mismatched shapes, keeping those parameters randomly initialized."""
                 model_state = model.state_dict()
                 filtered = {}
                 skipped = []
